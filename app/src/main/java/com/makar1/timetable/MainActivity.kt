@@ -10,7 +10,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.lifecycleScope
 import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.FinalApi
@@ -20,8 +19,8 @@ import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SonlinePlace
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
-import com.makar1.timetable.widget.TimetableWidget
 import com.makar1.timetable.widget.WidgetMode
+import com.makar1.timetable.widget.WidgetUpdater
 import com.makar1.timetable.work.RefreshScheduler
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -120,7 +119,7 @@ class MainActivity : AppCompatActivity() {
         // Opening the app is a reliable moment to push the current state to the widget:
         // taps and background refreshes can be deferred by OEM power management.
         lifecycleScope.launch {
-            runCatching { TimetableWidget().updateAll(this@MainActivity) }
+            runCatching { WidgetUpdater.publish(this@MainActivity) }
         }
     }
 
@@ -203,7 +202,7 @@ class MainActivity : AppCompatActivity() {
                 if (prefs.widgetMode != mode.name) {
                     prefs.widgetMode = mode.name
                     lifecycleScope.launch {
-                        runCatching { TimetableWidget().updateAll(this@MainActivity) }
+                        runCatching { WidgetUpdater.publish(this@MainActivity) }
                     }
                 }
             }
@@ -432,7 +431,7 @@ class MainActivity : AppCompatActivity() {
                 .onSuccess { snapshot ->
                     renderSnapshot(snapshot)
                     renderPlaces()
-                    runCatching { TimetableWidget().updateAll(this@MainActivity) }
+                    runCatching { WidgetUpdater.publish(this@MainActivity) }
                 }
                 .onFailure { error ->
                     syncStatus.text = "Ошибка обновления: ${error.message}"

@@ -68,7 +68,8 @@ class ScheduleRepository(context: Context) {
             week = week,
             updatedAt = cached.updatedAt,
             sonlineOk = cached.sonlineOk,
-            message = cached.message
+            message = cached.message,
+            timezone = schedule.timezone
         )
     }
 
@@ -247,7 +248,8 @@ class ScheduleRepository(context: Context) {
             week = week,
             updatedAt = System.currentTimeMillis(),
             sonlineOk = sonlineOk,
-            message = message
+            message = message,
+            timezone = schedule.timezone
         )
         prefs.snapshotJson = json.encodeToString(WidgetSnapshot.serializer(), snapshot)
         prefs.lastMessage = message.orEmpty()

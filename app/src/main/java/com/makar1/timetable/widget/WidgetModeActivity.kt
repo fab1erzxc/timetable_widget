@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.lifecycleScope
 import com.makar1.timetable.data.AppPrefs
 import kotlinx.coroutines.launch
@@ -40,8 +39,8 @@ class WidgetModeActivity : ComponentActivity() {
         if (prefs.widgetMode != mode.name) prefs.widgetMode = mode.name
 
         lifecycleScope.launch {
-            runCatching { TimetableWidget().updateAll(applicationContext) }
-                .onFailure { Log.w(TAG, "mode=$mode: updateAll failed", it) }
+            runCatching { WidgetUpdater.publish(applicationContext) }
+                .onFailure { Log.w(TAG, "mode=$mode: publish failed", it) }
             finish()
         }
     }

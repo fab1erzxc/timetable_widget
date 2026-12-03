@@ -44,7 +44,9 @@ data class WidgetSnapshot(
     val week: List<DayEvents> = emptyList(),
     val updatedAt: Long = 0L,
     val sonlineOk: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    /** Time zone of the study schedule, resolved when the snapshot is built. */
+    val timezone: String = ""
 )
 
 // ---------------------------------------------------------------------------

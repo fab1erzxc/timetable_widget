@@ -6,11 +6,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.Preferences
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
+import androidx.glance.LocalState
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -40,8 +42,6 @@ import com.makar1.timetable.R
 import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.ScheduleEvent
-import com.makar1.timetable.data.ScheduleRepository
-import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
 import java.time.Duration
 import java.time.Instant
@@ -64,15 +64,25 @@ class TimetableWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val prefs = AppPrefs(context)
-        val snapshot = ScheduleRepository(context).snapshotForToday()
-        val zoneName = StudyScheduleRepository(context).load().timezone
-        val mode = WidgetMode.from(prefs.widgetMode)
-        val night = isNight(context)
+        // Values are (re)read inside provideContent: the content lambda is cached for the
+        // whole session, so anything captured out here would stay frozen (see WidgetState).
+        val seeded = WidgetUpdater.seed(context, id)
         provideContent {
-            TimetableContent(snapshot, mode, zoneName, night)
+            val state = LocalState.current as? Preferences
+            val snapshot = freshest(state.toWidgetSnapshot(), seeded.snapshot)
+            val mode = WidgetMode.from(AppPrefs(context).widgetMode)
+            TimetableContent(snapshot, mode, isNight(context))
         }
     }
+
+    /** State wins when it is at least as new as what the session saw at start. */
+    private fun freshest(fromState: WidgetSnapshot?, seeded: WidgetSnapshot?): WidgetSnapshot =
+        when {
+            fromState == null -> seeded ?: WidgetSnapshot()
+            seeded == null -> fromState
+            fromState.updatedAt >= seeded.updatedAt -> fromState
+            else -> seeded
+        }
 
     private fun isNight(context: Context): Boolean {
         val mode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -161,10 +171,9 @@ private fun palette(night: Boolean): Palette = if (night) {
 private fun TimetableContent(
     snapshot: WidgetSnapshot,
     mode: WidgetMode,
-    zoneName: String,
     night: Boolean
 ) {
-    val zone = runCatching { ZoneId.of(zoneName) }.getOrDefault(ZoneId.systemDefault())
+    val zone = runCatching { ZoneId.of(snapshot.timezone) }.getOrDefault(ZoneId.systemDefault())
     val now = LocalDateTime.now(zone)
     val size = LocalSize.current
     val pal = palette(night)

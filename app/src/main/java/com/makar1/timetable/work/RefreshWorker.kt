@@ -1,11 +1,10 @@
 package com.makar1.timetable.work
 
 import android.content.Context
-import androidx.glance.appwidget.updateAll
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.makar1.timetable.data.ScheduleRepository
-import com.makar1.timetable.widget.TimetableWidget
+import com.makar1.timetable.widget.WidgetUpdater
 
 class RefreshWorker(
     appContext: Context,
@@ -15,11 +14,11 @@ class RefreshWorker(
     override suspend fun doWork(): Result {
         return try {
             ScheduleRepository(applicationContext).refresh()
-            TimetableWidget().updateAll(applicationContext)
+            WidgetUpdater.publish(applicationContext)
             Result.success()
         } catch (e: Exception) {
             // Still refresh the widget so it can render the cached/study-only state.
-            runCatching { TimetableWidget().updateAll(applicationContext) }
+            runCatching { WidgetUpdater.publish(applicationContext) }
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
     }
