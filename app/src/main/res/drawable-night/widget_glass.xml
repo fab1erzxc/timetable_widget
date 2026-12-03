@@ -5,13 +5,13 @@
             <corners android:radius="28dp" />
             <gradient
                 android:angle="315"
-                android:centerColor="#DB121620"
-                android:endColor="#E20D1119"
-                android:startColor="#D4171D2A"
+                android:centerColor="#AD141B29"
+                android:endColor="#B80F1521"
+                android:startColor="#A3192233"
                 android:type="linear" />
             <stroke
                 android:width="1dp"
-                android:color="#2BFFFFFF" />
+                android:color="#42FFFFFF" />
         </shape>
     </item>
     <item>
@@ -21,7 +21,7 @@
                 android:angle="270"
                 android:centerColor="#00FFFFFF"
                 android:endColor="#00000000"
-                android:startColor="#1AFFFFFF"
+                android:startColor="#24FFFFFF"
                 android:type="linear" />
         </shape>
     </item>

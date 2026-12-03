@@ -48,6 +48,82 @@ object EventFormat {
         return !now.isBefore(start) && now.isBefore(end)
     }
 
+    /** Progress [0.04..0.96] when [event] is currently ongoing, or null otherwise. */
+    fun eventProgress(event: ScheduleEvent, now: LocalDateTime): Float? {
+        val start = parse(event.start) ?: return null
+        val end = parse(event.end) ?: return null
+        if (now.isBefore(start) || !now.isBefore(end)) return null
+        val total = Duration.between(start, end).toMinutes().coerceAtLeast(1)
+        val elapsed = Duration.between(start, now).toMinutes().coerceAtLeast(0)
+        return (elapsed.toFloat() / total.toFloat()).coerceIn(0.04f, 0.96f)
+    }
+
+    /**
+     * Picks up to [maxSlots] events prioritizing upcoming ones; if room remains, includes
+     * at most 1 most recent past event in chronological order.
+     */
+    fun pickVisibleWithRecentPast(
+        events: List<ScheduleEvent>,
+        now: LocalDateTime,
+        maxSlots: Int,
+        excludeId: String? = null
+    ): List<ScheduleEvent> {
+        if (maxSlots <= 0) return emptyList()
+        val pool = if (excludeId == null) events else events.filter { it.id != excludeId }
+        val upcoming = pool.filter { isUpcoming(it, now) }
+        if (upcoming.size >= maxSlots) return upcoming.take(maxSlots)
+        val recentPast = pool.lastOrNull { !isUpcoming(it, now) }
+        return if (recentPast != null) listOf(recentPast) + upcoming else upcoming
+    }
+
+    enum class TimelineSlot { FREE, STUDY, WORK }
+
+    private const val TIMELINE_START_MIN = 8 * 60
+    private const val TIMELINE_END_MIN = 23 * 60
+    private const val TIMELINE_BUCKET_MIN = 30
+    const val TIMELINE_SLOT_COUNT = 30
+
+    /** Maps a day's events onto 30 half-hour buckets (08:00–23:00) for week timeline bars. */
+    fun buildTimelineSlots(events: List<ScheduleEvent>): List<TimelineSlot> {
+        val slots = MutableList(TIMELINE_SLOT_COUNT) { TimelineSlot.FREE }
+        for (event in events) {
+            if (isCanceled(event)) continue
+            val start = parse(event.start) ?: continue
+            val end = parse(event.end) ?: start
+            val sMin = start.hour * 60 + start.minute
+            val eMin = (end.hour * 60 + end.minute).coerceAtLeast(sMin + 1)
+
+            val firstIdx: Int
+            val lastIdx: Int
+            when {
+                eMin <= TIMELINE_START_MIN -> {
+                    firstIdx = 0
+                    lastIdx = 0
+                }
+                sMin >= TIMELINE_END_MIN -> {
+                    firstIdx = TIMELINE_SLOT_COUNT - 1
+                    lastIdx = TIMELINE_SLOT_COUNT - 1
+                }
+                else -> {
+                    val sClamped = sMin.coerceIn(TIMELINE_START_MIN, TIMELINE_END_MIN - 1)
+                    val eClamped = eMin.coerceIn(sClamped + 1, TIMELINE_END_MIN)
+                    firstIdx = ((sClamped - TIMELINE_START_MIN) / TIMELINE_BUCKET_MIN)
+                        .coerceIn(0, TIMELINE_SLOT_COUNT - 1)
+                    lastIdx = ((eClamped - TIMELINE_START_MIN - 1) / TIMELINE_BUCKET_MIN)
+                        .coerceIn(firstIdx, TIMELINE_SLOT_COUNT - 1)
+                }
+            }
+
+            val kind = if (event.isStudy) TimelineSlot.STUDY else TimelineSlot.WORK
+            for (i in firstIdx..lastIdx) {
+                if (slots[i] == TimelineSlot.FREE || kind == TimelineSlot.WORK) {
+                    slots[i] = kind
+                }
+            }
+        }
+        return slots
+    }
+
     /**
      * Splits Final-style uppercase titles like "ELEE426 EMBEDDED SYSTEMS" into
      * readable ("Embedded Systems", "ELEE426"). Preserves mixed-case titles as-is.
