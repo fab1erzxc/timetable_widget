@@ -1,0 +1,35 @@
+{
+  "timezone": "Europe/Bucharest",
+  "semesterStart": "2026-09-01",
+  "semesterEnd": "2026-12-27",
+  "parityAnchor": "2026-09-01",
+  "lessons": [
+    {"weekday": 1, "start": "08:30", "end": "10:00", "title": "Математический анализ", "room": "312", "teacher": "доц. Иванова", "parity": "all"},
+    {"weekday": 1, "start": "10:10", "end": "11:40", "title": "Линейная алгебра", "room": "214", "teacher": "проф. Смирнов", "parity": "all"},
+    {"weekday": 1, "start": "12:10", "end": "13:40", "title": "Программирование", "room": "лаб. 105", "teacher": "ст. преп. Кузнецов", "parity": "odd"},
+
+    {"weekday": 2, "start": "08:30", "end": "10:00", "title": "Физика", "room": "401", "teacher": "доц. Петров", "parity": "all"},
+    {"weekday": 2, "start": "10:10", "end": "11:40", "title": "Дискретная математика", "room": "218", "teacher": "доц. Соколова", "parity": "all"},
+
+    {"weekday": 3, "start": "08:30", "end": "10:00", "title": "Иностранный язык", "room": "12", "teacher": "преп. Морозова", "parity": "all"},
+    {"weekday": 3, "start": "10:10", "end": "11:40", "title": "Теория вероятностей", "room": "306", "teacher": "проф. Волков", "parity": "even"},
+    {"weekday": 3, "start": "12:10", "end": "13:40", "title": "Базы данных", "room": "лаб. 108", "teacher": "доц. Лебедева", "parity": "odd"},
+
+    {"weekday": 4, "start": "08:30", "end": "10:00", "title": "Архитектура ЭВМ", "room": "220", "teacher": "доц. Новиков", "parity": "all"},
+    {"weekday": 4, "start": "10:10", "end": "11:40", "title": "Операционные системы", "room": "лаб. 102", "teacher": "ст. преп. Егоров", "parity": "all"},
+
+    {"weekday": 5, "start": "08:30", "end": "10:00", "title": "Математический анализ", "room": "312", "teacher": "доц. Иванова", "parity": "all"},
+    {"weekday": 5, "start": "10:10", "end": "11:40", "title": "Физика", "room": "лаб. 405", "teacher": "доц. Петров", "parity": "even"},
+    {"weekday": 5, "start": "12:10", "end": "13:40", "title": "Физическая культура", "room": "спортзал", "teacher": "", "parity": "all"},
+
+    {"weekday": 6, "start": "09:00", "end": "10:30", "title": "Проектная работа", "room": "501", "teacher": "доц. Орлов", "parity": "odd"}
+  ],
+  "exceptions": [
+    {"date": "2026-10-17", "start": "09:00", "end": "12:00", "title": "Интенсив по проектной работе", "room": "501", "teacher": "доц. Орлов", "canceled": false},
+    {"date": "2026-12-05", "start": "08:30", "end": "10:00", "title": "Консультация по матанализу", "room": "312", "teacher": "доц. Иванова", "canceled": false}
+  ],
+  "holidays": [
+    "2026-11-04",
+    "2026-12-31"
+  ]
+}

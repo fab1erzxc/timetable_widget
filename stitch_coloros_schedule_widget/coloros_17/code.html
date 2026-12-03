@@ -1,0 +1,1763 @@
+<!DOCTYPE html><html lang="ru"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ColorOS 17 · Рабочий стол с виджетами</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Manrope:wght@600;700;800&amp;display=swap" rel="stylesheet">
+  <style data-stitch-css-vh="8c73a5e7cf5aef33===
+    :root {
+      --glass-alpha: 0.12;
+      --glass-alpha-elevated: 0.22;
+      --glass-alpha-subtle: 0.08;
+      --glass-blur: 14px;
+      --glass-refract-opacity: 0.65;
+
+      --text-primary: #090F1D;
+      --text-secondary: rgba(15, 23, 42, 0.88);
+      --text-muted: rgba(15, 23, 42, 0.82);
+
+      --glass-bg: rgba(255, 255, 255, var(--glass-alpha));
+      --glass-bg-elevated: rgba(255, 255, 255, var(--glass-alpha-elevated));
+      --glass-bg-subtle: rgba(255, 255, 255, var(--glass-alpha-subtle));
+      --glass-border: rgba(255, 255, 255, 0.52);
+      --glass-highlight: rgba(255, 255, 255, 0.92);
+      --glass-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.18);
+
+      --seg-bg: rgba(255, 255, 255, 0.16);
+      --seg-active: rgba(255, 255, 255, 0.68);
+
+      --uni-accent: #1E40AF;
+      --uni-soft: rgba(30, 64, 175, 0.14);
+      --work-accent: #7C2D12;
+      --work-soft: rgba(124, 45, 18, 0.16);
+      --status-text: #0F172A;
+    }
+
+    body.dark {
+      --text-primary: #F8FAFC;
+      --text-secondary: rgba(241, 245, 249, 0.86);
+      --text-muted: rgba(226, 232, 240, 0.72);
+
+      --glass-bg: rgba(12, 18, 34, var(--glass-alpha));
+      --glass-bg-elevated: rgba(24, 34, 60, var(--glass-alpha-elevated));
+      --glass-bg-subtle: rgba(10, 15, 28, var(--glass-alpha-subtle));
+      --glass-border: rgba(255, 255, 255, 0.24);
+      --glass-highlight: rgba(255, 255, 255, 0.42);
+      --glass-shadow: 0 22px 48px -14px rgba(0, 0, 0, 0.52);
+
+      --seg-bg: rgba(15, 23, 42, 0.28);
+      --seg-active: rgba(255, 255, 255, 0.18);
+
+      --uni-accent: #60A5FA;
+      --uni-soft: rgba(96, 165, 250, 0.20);
+      --work-accent: #FBBF24;
+      --work-soft: rgba(251, 191, 36, 0.20);
+      --status-text: #F8FAFC;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100vh;
+      font-family: &#39;Inter&#39;, -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text-primary);
+      user-select: none;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Phone Canvas / Wallpaper */
+    .phone-screen {
+      position: relative;
+      width: 100%;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 14px 18px 20px;
+      overflow: hidden;
+      background-color: #dbeafe;
+    }
+
+    .wallpaper {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      transition: opacity 0.35s ease;
+    }
+
+    .wallpaper-dark {
+      opacity: 0;
+    }
+
+    body.dark .wallpaper-dark {
+      opacity: 1;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--status-text);
+    }
+
+    .status-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .theme-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+    }
+
+    /* Home Grid */
+    .home-grid {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-top: 6px;
+      flex: 1;
+    }
+
+    /* Top row: 1x2 ultra-rounded widget + 2 ColorOS squircle icons */
+    .top-widget-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+
+    /* 1x2 Minimal Liquid Glass Widget — super rounded pill-squircle */
+    .widget-1x2 {
+      position: relative;
+      height: 102px;
+      border-radius: 34px;
+      padding: 13px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      overflow: hidden;
+      background: var(--glass-bg);
+      backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        inset 0 1.5px 1px var(--glass-highlight),
+        inset 0 -1.5px 2px rgba(255, 255, 255, 0.24),
+        inset 1.5px 0 3px rgba(125, 211, 252, var(--glass-refract-opacity)),
+        inset -1.5px 0 3px rgba(196, 181, 253, var(--glass-refract-opacity)),
+        var(--glass-shadow);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .widget-1x2:active {
+      transform: scale(0.97);
+    }
+
+    .w12-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .dot-indicator {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--uni-accent);
+      flex-shrink: 0;
+    }
+
+    .widget-1x2.is-work .dot-indicator {
+      background: var(--work-accent);
+    }
+
+    .w12-countdown {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--uni-accent);
+      letter-spacing: -0.01em;
+    }
+
+    .widget-1x2.is-work .w12-countdown {
+      color: var(--work-accent);
+    }
+
+    .w12-title {
+      font-family: &#39;Manrope&#39;, &#39;Inter&#39;, sans-serif;
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .w12-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    /* Companion Home Icons beside 1x2 widget */
+    .icon-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      padding: 0 4px;
+    }
+
+    .app-slot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .app-squircle {
+      width: 58px;
+      height: 58px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass-bg-elevated);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight), 0 10px 22px -10px rgba(15, 23, 42, 0.22);
+      color: var(--text-primary);
+    }
+
+    .app-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--status-text);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    /* Large 4xN Liquid Glass Schedule Widget */
+    .widget-4xn {
+      position: relative;
+      border-radius: 30px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: hidden;
+      background: var(--glass-bg);
+      backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        inset 0 1.5px 1px var(--glass-highlight),
+        inset 0 -1.5px 2px rgba(255, 255, 255, 0.24),
+        inset 1.5px 0 3px rgba(125, 211, 252, var(--glass-refract-opacity)),
+        inset -1.5px 0 3px rgba(196, 181, 253, var(--glass-refract-opacity)),
+        var(--glass-shadow);
+    }
+
+    .w4-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .w4-date-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10B981;
+      box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.22);
+    }
+
+    .w4-date {
+      font-family: &#39;Manrope&#39;, &#39;Inter&#39;, sans-serif;
+      font-size: 15.5px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    /* Segmented Pill */
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--seg-bg);
+      border: 1px solid var(--glass-border);
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      padding: 4.5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .seg-btn.active {
+      color: var(--text-primary);
+      background: var(--seg-active);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+
+    .view-panel {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .view-panel.active {
+      display: flex;
+    }
+
+    /* Minimal Hero Event Card */
+    .hero-card {
+      border-radius: 22px;
+      padding: 13px 14px;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--uni-accent);
+    }
+
+    .hero-countdown {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--uni-accent);
+      background: var(--uni-soft);
+      padding: 2.5px 9px;
+      border-radius: 999px;
+    }
+
+    .hero-title {
+      font-family: &#39;Manrope&#39;, &#39;Inter&#39;, sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .hero-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    /* Minimal Event Rows */
+    .event-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .event-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 18px;
+      background: var(--glass-bg-subtle);
+      border: 1px solid var(--glass-border);
+    }
+
+    .event-accent {
+      width: 3px;
+      height: 26px;
+      border-radius: 4px;
+      background: var(--uni-accent);
+      flex-shrink: 0;
+    }
+
+    .event-row.is-work .event-accent {
+      background: var(--work-accent);
+    }
+
+    .event-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .event-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .event-time {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .event-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .event-cd {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--uni-accent);
+    }
+
+    .event-row.is-work .event-cd {
+      color: var(--work-accent);
+    }
+
+    .event-room {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    /* 2 Days &amp; Week */
+    .day-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      padding: 2px 4px 0;
+    }
+
+    .week-strip {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 5px;
+    }
+
+    .week-pill {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 6px 2px;
+      border-radius: 14px;
+      background: var(--glass-bg-subtle);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+
+    .week-pill.active {
+      background: var(--glass-bg-elevated);
+      border-color: var(--glass-border);
+    }
+
+    .wp-name {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .wp-num {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .wp-dots {
+      display: flex;
+      gap: 3px;
+      height: 4px;
+    }
+
+    .dot-u { width: 4px; height: 4px; border-radius: 50%; background: var(--uni-accent); }
+    .dot-w { width: 4px; height: 4px; border-radius: 50%; background: var(--work-accent); }
+
+    /* Bottom Dock */
+    .dock-wrap {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .page-dots {
+      display: flex;
+      gap: 6px;
+    }
+
+    .page-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.45);
+    }
+
+    .page-dot.active {
+      width: 16px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+    }
+
+    .dock {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 30px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      justify-items: center;
+      background: var(--glass-bg);
+      backdrop-filter: blur(28px) saturate(185%);
+      -webkit-backdrop-filter: blur(28px) saturate(185%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    }
+
+    .dock-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border);
+      color: var(--text-primary);
+    }
+
+    /* Glass Settings Button &amp; Sheet */
+    .settings-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(180%);
+      -webkit-backdrop-filter: blur(18px) saturate(180%);
+      color: var(--text-primary);
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+    }
+
+    .glass-sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      background: rgba(15, 23, 42, 0.22);
+      display: none;
+      align-items: flex-end;
+      padding: 14px;
+    }
+
+    .glass-sheet-backdrop.open {
+      display: flex;
+    }
+
+    .glass-sheet {
+      width: 100%;
+      border-radius: 28px;
+      padding: 16px 18px 18px;
+      background: var(--glass-bg-elevated);
+      backdrop-filter: blur(28px) saturate(200%);
+      -webkit-backdrop-filter: blur(28px) saturate(200%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1.5px 0 var(--glass-highlight), 0 24px 48px rgba(15, 23, 42, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .sheet-title {
+      font-family: &#39;Manrope&#39;, &#39;Inter&#39;, sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+
+    .sheet-close {
+      border: none;
+      background: var(--seg-bg);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .slider-input {
+      width: 100%;
+      accent-color: var(--uni-accent);
+      cursor: pointer;
+    }
+  ">
+    :root {
+      --glass-alpha: 0.12;
+      --glass-alpha-elevated: 0.22;
+      --glass-alpha-subtle: 0.08;
+      --glass-blur: 14px;
+      --glass-refract-opacity: 0.65;
+
+      --text-primary: #090F1D;
+      --text-secondary: rgba(15, 23, 42, 0.88);
+      --text-muted: rgba(15, 23, 42, 0.82);
+
+      --glass-bg: rgba(255, 255, 255, var(--glass-alpha));
+      --glass-bg-elevated: rgba(255, 255, 255, var(--glass-alpha-elevated));
+      --glass-bg-subtle: rgba(255, 255, 255, var(--glass-alpha-subtle));
+      --glass-border: rgba(255, 255, 255, 0.52);
+      --glass-highlight: rgba(255, 255, 255, 0.92);
+      --glass-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.18);
+
+      --seg-bg: rgba(255, 255, 255, 0.16);
+      --seg-active: rgba(255, 255, 255, 0.68);
+
+      --uni-accent: #1E40AF;
+      --uni-soft: rgba(30, 64, 175, 0.14);
+      --work-accent: #7C2D12;
+      --work-soft: rgba(124, 45, 18, 0.16);
+      --status-text: #0F172A;
+    }
+
+    body.dark {
+      --text-primary: #F8FAFC;
+      --text-secondary: rgba(241, 245, 249, 0.86);
+      --text-muted: rgba(226, 232, 240, 0.72);
+
+      --glass-bg: rgba(12, 18, 34, var(--glass-alpha));
+      --glass-bg-elevated: rgba(24, 34, 60, var(--glass-alpha-elevated));
+      --glass-bg-subtle: rgba(10, 15, 28, var(--glass-alpha-subtle));
+      --glass-border: rgba(255, 255, 255, 0.24);
+      --glass-highlight: rgba(255, 255, 255, 0.42);
+      --glass-shadow: 0 22px 48px -14px rgba(0, 0, 0, 0.52);
+
+      --seg-bg: rgba(15, 23, 42, 0.28);
+      --seg-active: rgba(255, 255, 255, 0.18);
+
+      --uni-accent: #60A5FA;
+      --uni-soft: rgba(96, 165, 250, 0.20);
+      --work-accent: #FBBF24;
+      --work-soft: rgba(251, 191, 36, 0.20);
+      --status-text: #F8FAFC;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 884px;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--text-primary);
+      user-select: none;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Phone Canvas / Wallpaper */
+    .phone-screen {
+      position: relative;
+      width: 100%;
+      min-height: 884px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 14px 18px 20px;
+      overflow: hidden;
+      background-color: #dbeafe;
+    }
+
+    .wallpaper {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: 0;
+      transition: opacity 0.35s ease;
+    }
+
+    .wallpaper-dark {
+      opacity: 0;
+    }
+
+    body.dark .wallpaper-dark {
+      opacity: 1;
+    }
+
+    /* Status Bar */
+    .status-bar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--status-text);
+    }
+
+    .status-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .theme-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: blur(20px) saturate(180%);
+      -webkit-backdrop-filter: blur(20px) saturate(180%);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+    }
+
+    /* Home Grid */
+    .home-grid {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      margin-top: 6px;
+      flex: 1;
+    }
+
+    /* Top row: 1x2 ultra-rounded widget + 2 ColorOS squircle icons */
+    .top-widget-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      align-items: center;
+    }
+
+    /* 1x2 Minimal Liquid Glass Widget — super rounded pill-squircle */
+    .widget-1x2 {
+      position: relative;
+      height: 102px;
+      border-radius: 34px;
+      padding: 13px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      overflow: hidden;
+      background: var(--glass-bg);
+      backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        inset 0 1.5px 1px var(--glass-highlight),
+        inset 0 -1.5px 2px rgba(255, 255, 255, 0.24),
+        inset 1.5px 0 3px rgba(125, 211, 252, var(--glass-refract-opacity)),
+        inset -1.5px 0 3px rgba(196, 181, 253, var(--glass-refract-opacity)),
+        var(--glass-shadow);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .widget-1x2:active {
+      transform: scale(0.97);
+    }
+
+    .w12-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .dot-indicator {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--uni-accent);
+      flex-shrink: 0;
+    }
+
+    .widget-1x2.is-work .dot-indicator {
+      background: var(--work-accent);
+    }
+
+    .w12-countdown {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--uni-accent);
+      letter-spacing: -0.01em;
+    }
+
+    .widget-1x2.is-work .w12-countdown {
+      color: var(--work-accent);
+    }
+
+    .w12-title {
+      font-family: 'Manrope', 'Inter', sans-serif;
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .w12-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    /* Companion Home Icons beside 1x2 widget */
+    .icon-pair {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      padding: 0 4px;
+    }
+
+    .app-slot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .app-squircle {
+      width: 58px;
+      height: 58px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass-bg-elevated);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight), 0 10px 22px -10px rgba(15, 23, 42, 0.22);
+      color: var(--text-primary);
+    }
+
+    .app-label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--status-text);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+    }
+
+    /* Large 4xN Liquid Glass Schedule Widget */
+    .widget-4xn {
+      position: relative;
+      border-radius: 30px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: hidden;
+      background: var(--glass-bg);
+      backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(215%) contrast(1.06);
+      border: 1px solid var(--glass-border);
+      box-shadow:
+        inset 0 1.5px 1px var(--glass-highlight),
+        inset 0 -1.5px 2px rgba(255, 255, 255, 0.24),
+        inset 1.5px 0 3px rgba(125, 211, 252, var(--glass-refract-opacity)),
+        inset -1.5px 0 3px rgba(196, 181, 253, var(--glass-refract-opacity)),
+        var(--glass-shadow);
+    }
+
+    .w4-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .w4-date-wrap {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .live-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #10B981;
+      box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.22);
+    }
+
+    .w4-date {
+      font-family: 'Manrope', 'Inter', sans-serif;
+      font-size: 15.5px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    /* Segmented Pill */
+    .segmented {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--seg-bg);
+      border: 1px solid var(--glass-border);
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      padding: 4.5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .seg-btn.active {
+      color: var(--text-primary);
+      background: var(--seg-active);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+
+    .view-panel {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .view-panel.active {
+      display: flex;
+    }
+
+    /* Minimal Hero Event Card */
+    .hero-card {
+      border-radius: 22px;
+      padding: 13px 14px;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--uni-accent);
+    }
+
+    .hero-countdown {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--uni-accent);
+      background: var(--uni-soft);
+      padding: 2.5px 9px;
+      border-radius: 999px;
+    }
+
+    .hero-title {
+      font-family: 'Manrope', 'Inter', sans-serif;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .hero-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    /* Minimal Event Rows */
+    .event-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .event-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 18px;
+      background: var(--glass-bg-subtle);
+      border: 1px solid var(--glass-border);
+    }
+
+    .event-accent {
+      width: 3px;
+      height: 26px;
+      border-radius: 4px;
+      background: var(--uni-accent);
+      flex-shrink: 0;
+    }
+
+    .event-row.is-work .event-accent {
+      background: var(--work-accent);
+    }
+
+    .event-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .event-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .event-time {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .event-right {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 2px;
+      flex-shrink: 0;
+    }
+
+    .event-cd {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--uni-accent);
+    }
+
+    .event-row.is-work .event-cd {
+      color: var(--work-accent);
+    }
+
+    .event-room {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    /* 2 Days & Week */
+    .day-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      padding: 2px 4px 0;
+    }
+
+    .week-strip {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 5px;
+    }
+
+    .week-pill {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      padding: 6px 2px;
+      border-radius: 14px;
+      background: var(--glass-bg-subtle);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+
+    .week-pill.active {
+      background: var(--glass-bg-elevated);
+      border-color: var(--glass-border);
+    }
+
+    .wp-name {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .wp-num {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .wp-dots {
+      display: flex;
+      gap: 3px;
+      height: 4px;
+    }
+
+    .dot-u { width: 4px; height: 4px; border-radius: 50%; background: var(--uni-accent); }
+    .dot-w { width: 4px; height: 4px; border-radius: 50%; background: var(--work-accent); }
+
+    /* Bottom Dock */
+    .dock-wrap {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      margin-top: 14px;
+    }
+
+    .page-dots {
+      display: flex;
+      gap: 6px;
+    }
+
+    .page-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.45);
+    }
+
+    .page-dot.active {
+      width: 16px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+    }
+
+    .dock {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 30px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      justify-items: center;
+      background: var(--glass-bg);
+      backdrop-filter: blur(28px) saturate(185%);
+      -webkit-backdrop-filter: blur(28px) saturate(185%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+    }
+
+    .dock-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border);
+      color: var(--text-primary);
+    }
+
+    /* Glass Settings Button & Sheet */
+    .settings-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: blur(18px) saturate(180%);
+      -webkit-backdrop-filter: blur(18px) saturate(180%);
+      color: var(--text-primary);
+      cursor: pointer;
+      box-shadow: inset 0 1px 0 var(--glass-highlight);
+    }
+
+    .glass-sheet-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      background: rgba(15, 23, 42, 0.22);
+      display: none;
+      align-items: flex-end;
+      padding: 14px;
+    }
+
+    .glass-sheet-backdrop.open {
+      display: flex;
+    }
+
+    .glass-sheet {
+      width: 100%;
+      border-radius: 28px;
+      padding: 16px 18px 18px;
+      background: var(--glass-bg-elevated);
+      backdrop-filter: blur(28px) saturate(200%);
+      -webkit-backdrop-filter: blur(28px) saturate(200%);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1.5px 0 var(--glass-highlight), 0 24px 48px rgba(15, 23, 42, 0.35);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .sheet-title {
+      font-family: 'Manrope', 'Inter', sans-serif;
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text-primary);
+    }
+
+    .sheet-close {
+      border: none;
+      background: var(--seg-bg);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .slider-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .slider-input {
+      width: 100%;
+      accent-color: var(--uni-accent);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="phone-screen">
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrDXSicQZjySsmrNuhJuFYgNsKjF8rNKKui3gFZCNrPWA1IA6grchSwCAJNqTrNj-jqjtxYOEJmxkbWdnBIv83PkOl4pS9oAfSNf-lYlU6eMDj3FvvWlr_25SETaa9vJM7hrgFoaPW1qWintm_e0m60mly4j01mvv51i2uIq7n71vxFI7ce1pwFO0WvGmEb06XrmjJleVHu7KeR8PLF15aBVNGAGYH8xDyd1AaJq8XzH_Axtq9LYGtmWBBk" alt class="wallpaper wallpaper-light">
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrAXmc7T602-HzWLM22yR7fcCR7dKf0yY99MnkhJ9GUYDPyFwLHYDXhtoptJpEvMZCwLVYCm89tSDYCYF8e4m24jTSfeLuVpqCyO7xuJ56A5XD_a8AV1EsLZw50FzO2C6_zrpfqE4zOogyrHYYumj9GtAXU_wrep1cwD8Hmbf0ozSCkh718iiGhQ55hkVmdVO8svgY5Rn3gI4tcSxDtpadff68g84bX5PEUJr564JXMjpH2vpaJmp8NGWQ" alt class="wallpaper wallpaper-dark">
+
+    <!-- Status Bar -->
+    <header class="status-bar">
+      <span class="tabular">09:28</span>
+      <div class="status-right">
+        <button class="theme-pill" id="themeToggle" type="button">
+          <span id="themeIcon">☀</span>
+          <span id="themeLabel">Авто · Светлая</span>
+        </button>
+        <button class="settings-pill" id="glassSettingsBtn" type="button" title="Настройки стекла виджетов" aria-label="Настройки стекла">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Home Screen Content -->
+    <section class="home-grid">
+      <!-- Row 1: Ultra-rounded Minimal 1x2 Widget + 2 App Icons -->
+      <div class="top-widget-row">
+        <div class="widget-1x2" id="widget1x2" title="Нажмите для переключения">
+          <div class="w12-top">
+            <span class="dot-indicator"></span>
+            <span class="w12-countdown tabular" id="w12Countdown">через 18 мин</span>
+          </div>
+          <div class="w12-title" id="w12Title">Математический анализ</div>
+          <div class="w12-bottom tabular">
+            <span id="w12Time">10:15–11:50</span>
+            <span id="w12Room">Ауд. 412Б</span>
+          </div>
+        </div>
+
+        <div class="icon-pair">
+          <div class="app-slot">
+            <div class="app-squircle">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="18" rx="4"></rect>
+                <path d="M16 2v4M8 2v4M3 10h18"></path>
+              </svg>
+            </div>
+            <span class="app-label">Календарь</span>
+          </div>
+          <div class="app-slot">
+            <div class="app-squircle">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="16" y1="13" x2="8" y2="13"></line>
+                <line x1="16" y1="17" x2="8" y2="17"></line>
+              </svg>
+            </div>
+            <span class="app-label">Заметки</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: Large 4xN Schedule Widget (no "парсинг" word) -->
+      <div class="widget-4xn">
+        <div class="w4-header">
+          <div class="w4-date-wrap">
+            <span class="live-dot" title="Синхронизировано"></span>
+            <span class="w4-date">Четверг, 3 дек</span>
+          </div>
+          <div class="segmented" role="tablist">
+            <button class="seg-btn active" data-tab="day" type="button">День</button>
+            <button class="seg-btn" data-tab="two" type="button">2 дня</button>
+            <button class="seg-btn" data-tab="week" type="button">Неделя</button>
+          </div>
+        </div>
+
+        <!-- TAB: ДЕНЬ -->
+        <div class="view-panel active" id="panel-day">
+          <div class="hero-card">
+            <div class="hero-top">
+              <span class="hero-tag">Учёба · Далее</span>
+              <span class="hero-countdown tabular">через 18 мин</span>
+            </div>
+            <div class="hero-title">Математический анализ</div>
+            <div class="hero-meta tabular">
+              <span>10:15 – 11:50</span>
+              <span>Ауд. 412Б</span>
+            </div>
+          </div>
+
+          <div class="event-list">
+            <div class="event-row">
+              <span class="event-accent"></span>
+              <div class="event-main">
+                <div class="event-name">Проектный практикум</div>
+                <div class="event-time tabular">12:10 – 13:45</div>
+              </div>
+              <div class="event-right">
+                <span class="event-cd tabular">через 2 ч 12 м</span>
+                <span class="event-room">Корп. 2 · 204</span>
+              </div>
+            </div>
+
+            <div class="event-row is-work">
+              <span class="event-accent"></span>
+              <div class="event-main">
+                <div class="event-name">Смена · Бариста</div>
+                <div class="event-time tabular">15:00 – 20:00</div>
+              </div>
+              <div class="event-right">
+                <span class="event-cd tabular">через 5 ч 02 м</span>
+                <span class="event-room">ТЦ Метрополис</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: 2 ДНЯ -->
+        <div class="view-panel" id="panel-two">
+          <div class="day-label">Сегодня · Чт, 3 дек</div>
+          <div class="event-list">
+            <div class="event-row">
+              <span class="event-accent"></span>
+              <div class="event-main">
+                <div class="event-name">Математический анализ</div>
+                <div class="event-time tabular">10:15 – 11:50</div>
+              </div>
+              <div class="event-right">
+                <span class="event-cd tabular">через 18 мин</span>
+                <span class="event-room">Ауд. 412Б</span>
+              </div>
+            </div>
+            <div class="event-row">
+              <span class="event-accent"></span>
+              <div class="event-main">
+                <div class="event-name">Проектный практикум</div>
+                <div class="event-time tabular">12:10 – 13:45</div>
+              </div>
+              <div class="event-right">
+                <span class="event-cd tabular">через 2 ч 12 м</span>
+                <span class="event-room">Корп. 2 · 204</span>
+              </div>
+            </div>
+            <div class="event-row is-work">
+              <span class="event-accent"></span>
+              <div class="event-main">
+                <div class="event-name">Смена · Бариста</div>
+                <div class="event-time tabular">15:00 – 20:00</div>
+              </div>
+              <div class="event-right">
+                <span class="event-cd tabular">через 5 ч 02 м</span>
+                <span class="event-room">ТЦ Метрополис</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="day-label">Завтра · Пт, 4 дек</div>
+          <div class="event-list">
+            <div class="event-row">
+              <span class="event-accent"></span>
+              <div class="event-main">
+                <div class="event-name">Алгоритмы и структуры данных</div>
+                <div class="event-time tabular">09:00 – 10:35</div>
+              </div>
+              <div class="event-right">
+                <span class="event-cd tabular">через 23 ч</span>
+                <span class="event-room">Ауд. 308</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: НЕДЕЛЯ -->
+        <div class="view-panel" id="panel-week">
+          <div class="week-strip" id="weekStrip">
+            <div class="week-pill" data-wday="0"><span class="wp-name">Пн</span><span class="wp-num tabular">30</span><span class="wp-dots"><span class="dot-u"></span></span></div>
+            <div class="week-pill" data-wday="1"><span class="wp-name">Вт</span><span class="wp-num tabular">1</span><span class="wp-dots"><span class="dot-u"></span><span class="dot-w"></span></span></div>
+            <div class="week-pill" data-wday="2"><span class="wp-name">Ср</span><span class="wp-num tabular">2</span><span class="wp-dots"><span class="dot-u"></span></span></div>
+            <div class="week-pill active" data-wday="3"><span class="wp-name">Чт</span><span class="wp-num tabular">3</span><span class="wp-dots"><span class="dot-u"></span><span class="dot-w"></span></span></div>
+            <div class="week-pill" data-wday="4"><span class="wp-name">Пт</span><span class="wp-num tabular">4</span><span class="wp-dots"><span class="dot-u"></span></span></div>
+            <div class="week-pill" data-wday="5"><span class="wp-name">Сб</span><span class="wp-num tabular">5</span><span class="wp-dots"><span class="dot-w"></span></span></div>
+            <div class="week-pill" data-wday="6"><span class="wp-name">Вс</span><span class="wp-num tabular">6</span><span class="wp-dots"><span class="dot-w"></span></span></div>
+          </div>
+          <div class="event-list" id="weekEvents"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Dock -->
+    <footer class="dock-wrap">
+      <div class="page-dots">
+        <span class="page-dot active"></span>
+        <span class="page-dot"></span>
+        <span class="page-dot"></span>
+      </div>
+      <div class="dock">
+        <div class="dock-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+        </div>
+        <div class="dock-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+        </div>
+        <div class="dock-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+        </div>
+        <div class="dock-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>
+        </div>
+      </div>
+    </footer>
+    <!-- Glass Settings Sheet -->
+    <div class="glass-sheet-backdrop" id="glassSheetBackdrop">
+      <div class="glass-sheet">
+        <div class="sheet-head">
+          <span class="sheet-title">Настройки стекла виджетов</span>
+          <button class="sheet-close" id="closeGlassSheet" type="button">Готово</button>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Прозрачность (меньше мути)</span>
+            <span class="tabular" id="alphaVal">12%</span>
+          </div>
+          <input class="slider-input" id="alphaSlider" type="range" min="4" max="45" value="12">
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Размытие</span>
+            <span class="tabular" id="blurVal">14 px</span>
+          </div>
+          <input class="slider-input" id="blurSlider" type="range" min="0" max="36" value="14">
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Искажение и преломление</span>
+            <span class="tabular" id="refractVal">65%</span>
+          </div>
+          <input class="slider-input" id="refractSlider" type="range" min="0" max="100" value="65">
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    // Glass Settings Sheet
+    const glassBtn = document.getElementById('glassSettingsBtn');
+    const sheetBackdrop = document.getElementById('glassSheetBackdrop');
+    const closeSheetBtn = document.getElementById('closeGlassSheet');
+    const alphaSlider = document.getElementById('alphaSlider');
+    const blurSlider = document.getElementById('blurSlider');
+    const refractSlider = document.getElementById('refractSlider');
+
+    glassBtn.addEventListener('click', () => sheetBackdrop.classList.add('open'));
+    closeSheetBtn.addEventListener('click', () => sheetBackdrop.classList.remove('open'));
+    sheetBackdrop.addEventListener('click', (e) => {
+      if (e.target === sheetBackdrop) sheetBackdrop.classList.remove('open');
+    });
+
+    alphaSlider.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.documentElement.style.setProperty('--glass-alpha', (v / 100).toFixed(2));
+      document.documentElement.style.setProperty('--glass-alpha-elevated', Math.min(0.6, (v + 10) / 100).toFixed(2));
+      document.documentElement.style.setProperty('--glass-alpha-subtle', Math.max(0.03, (v - 4) / 100).toFixed(2));
+      document.getElementById('alphaVal').textContent = `${v}%`;
+    });
+
+    blurSlider.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.documentElement.style.setProperty('--glass-blur', `${v}px`);
+      document.getElementById('blurVal').textContent = `${v} px`;
+    });
+
+    refractSlider.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.documentElement.style.setProperty('--glass-refract-opacity', (v / 100).toFixed(2));
+      document.getElementById('refractVal').textContent = `${v}%`;
+    });
+    // Light / Dark theme toggle (simulating ColorOS scheduled theme)
+    const themeToggle = document.getElementById('themeToggle');
+    const themeIcon = document.getElementById('themeIcon');
+    const themeLabel = document.getElementById('themeLabel');
+    themeToggle.addEventListener('click', () => {
+      const isDark = document.body.classList.toggle('dark');
+      themeIcon.textContent = isDark ? '☾' : '☀';
+      themeLabel.textContent = isDark ? 'Авто · Тёмная' : 'Авто · Светлая';
+    });
+
+    // 1x2 Widget toggle
+    const w12 = document.getElementById('widget1x2');
+    const w12Events = [
+      { type: 'uni', cd: 'через 18 мин', title: 'Математический анализ', time: '10:15–11:50', room: 'Ауд. 412Б' },
+      { type: 'work', cd: 'через 5 ч 02 м', title: 'Смена · Бариста', time: '15:00–20:00', room: 'Метрополис' }
+    ];
+    let w12Idx = 0;
+    w12.addEventListener('click', () => {
+      w12Idx = (w12Idx + 1) % w12Events.length;
+      const ev = w12Events[w12Idx];
+      w12.classList.toggle('is-work', ev.type === 'work');
+      document.getElementById('w12Countdown').textContent = ev.cd;
+      document.getElementById('w12Title').textContent = ev.title;
+      document.getElementById('w12Time').textContent = ev.time;
+      document.getElementById('w12Room').textContent = ev.room;
+    });
+
+    // 4xN Tabs
+    const tabs = document.querySelectorAll('.seg-btn');
+    const panels = {
+      day: document.getElementById('panel-day'),
+      two: document.getElementById('panel-two'),
+      week: document.getElementById('panel-week')
+    };
+    tabs.forEach(btn => {
+      btn.addEventListener('click', () => {
+        tabs.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.tab;
+        Object.keys(panels).forEach(k => panels[k].classList.toggle('active', k === target));
+      });
+    });
+
+    // Week Data
+    const weekData = {
+      0: [
+        { type: 'uni', name: 'Линейная алгебра', time: '09:00 – 10:35', cd: 'прошла', room: 'Ауд. 210' },
+        { type: 'uni', name: 'Физика · Лабораторная', time: '10:50 – 12:25', cd: 'прошла', room: 'Лаб. 14' }
+      ],
+      1: [
+        { type: 'uni', name: 'Базы данных', time: '10:15 – 11:50', cd: 'прошла', room: 'Ауд. 502' },
+        { type: 'work', name: 'Смена · Бариста', time: '14:00 – 19:00', cd: 'прошла', room: 'ТЦ Метрополис' }
+      ],
+      2: [
+        { type: 'uni', name: 'Операционные системы', time: '12:10 – 13:45', cd: 'прошла', room: 'Ауд. 319' }
+      ],
+      3: [
+        { type: 'uni', name: 'Математический анализ', time: '10:15 – 11:50', cd: 'через 18 мин', room: 'Ауд. 412Б' },
+        { type: 'uni', name: 'Проектный практикум', time: '12:10 – 13:45', cd: 'через 2 ч 12 м', room: 'Корп. 2 · 204' },
+        { type: 'work', name: 'Смена · Бариста', time: '15:00 – 20:00', cd: 'через 5 ч 02 м', room: 'ТЦ Метрополис' }
+      ],
+      4: [
+        { type: 'uni', name: 'Алгоритмы и структуры данных', time: '09:00 – 10:35', cd: 'через 23 ч', room: 'Ауд. 308' },
+        { type: 'uni', name: 'Английский язык (B2)', time: '10:50 – 12:25', cd: 'через 1 д 1 ч', room: 'Ауд. 115' }
+      ],
+      5: [
+        { type: 'work', name: 'Смена · Бариста', time: '11:00 – 18:00', cd: 'через 2 д', room: 'ТЦ Метрополис' }
+      ],
+      6: [
+        { type: 'work', name: 'Смена · Вечерняя', time: '16:00 – 21:00', cd: 'через 3 д', room: 'ТЦ Метрополис' }
+      ]
+    };
+
+    const weekEventsEl = document.getElementById('weekEvents');
+    const weekPills = document.querySelectorAll('.week-pill');
+    function renderWeek(idx) {
+      weekEventsEl.innerHTML = (weekData[idx] || []).map(item => `
+        <div class="event-row ${item.type === 'work' ? 'is-work' : ''}">
+          <span class="event-accent"></span>
+          <div class="event-main">
+            <div class="event-name">${item.name}</div>
+            <div class="event-time tabular">${item.time}</div>
+          </div>
+          <div class="event-right">
+            <span class="event-cd tabular">${item.cd}</span>
+            <span class="event-room">${item.room}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+    weekPills.forEach(pill => {
+      pill.addEventListener('click', () => {
+        weekPills.forEach(p => p.classList.remove('active'));
+        pill.classList.add('active');
+        renderWeek(Number(pill.dataset.wday));
+      });
+    });
+    renderWeek(3);
+  </script>
+
+
+</body></html>

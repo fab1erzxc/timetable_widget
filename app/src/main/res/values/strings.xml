@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Расписание</string>
+    <string name="app_subtitle">Учёба и записи Sonline Pro в одном виджете</string>
+
+    <string name="section_sonline">Sonline Pro</string>
+    <string name="not_connected">Не подключено</string>
+    <string name="hint_login">Логин Sonline</string>
+    <string name="hint_password">Пароль</string>
+    <string name="action_login">Войти</string>
+    <string name="action_relogin">Переподключить</string>
+    <string name="action_logout">Выйти</string>
+    <string name="hint_place">Салон</string>
+    <string name="action_refresh">Обновить сейчас</string>
+
+    <string name="section_interval">Автообновление</string>
+    <string name="section_widget_mode">Что показывает виджет</string>
+    <string name="hint_widget_mode">Режим можно переключить и на самом виджете — нажатием на подпись справа сверху.</string>
+    <string name="section_study">Учебное расписание</string>
+    <string name="section_final">Университет Final</string>
+    <string name="final_hint">Один снимок недельного расписания. Пароль не сохраняется; обновлять можно вручную.</string>
+    <string name="hint_final_student">Логин Final (например, name.surname)</string>
+    <string name="hint_final_password">Пароль СИС</string>
+    <string name="hint_semester_start">Начало семестра</string>
+    <string name="hint_semester_end">Конец семестра</string>
+    <string name="action_final_sync">Загрузить расписание</string>
+    <string name="action_import">Импорт JSON</string>
+    <string name="action_export">Экспорт</string>
+    <string name="action_reset">Сброс</string>
+    <string name="section_today">Сегодня</string>
+    <string name="action_widget_help">Как добавить виджет</string>
+    <string name="disclaimer">Личный клиент внутреннего API Sonline Pro. Не является официальным приложением. Данные хранятся только на устройстве.</string>
+
+    <string name="widget_label">Расписание</string>
+    <string name="widget_description">Учёба и рабочие записи Sonline Pro</string>
+</resources>

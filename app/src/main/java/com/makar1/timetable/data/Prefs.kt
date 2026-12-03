@@ -1,0 +1,134 @@
+package com.makar1.timetable.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+
+/** Non-sensitive settings and cached widget state. */
+class AppPrefs(context: Context) {
+    private val p: SharedPreferences =
+        context.applicationContext.getSharedPreferences("timetable_prefs", Context.MODE_PRIVATE)
+
+    var snapshotJson: String
+        get() = p.getString("snapshot_json", "") ?: ""
+        set(value) = p.edit().putString("snapshot_json", value).apply()
+
+    var mapsJson: String
+        get() = p.getString("maps_json", "") ?: ""
+        set(value) = p.edit().putString("maps_json", value).apply()
+
+    var userName: String
+        get() = p.getString("user_name", "") ?: ""
+        set(value) = p.edit().putString("user_name", value).apply()
+
+    var userLogin: String
+        get() = p.getString("user_login", "") ?: ""
+        set(value) = p.edit().putString("user_login", value).apply()
+
+    var userId: Long
+        get() = p.getLong("user_id", 0L)
+        set(value) = p.edit().putLong("user_id", value).apply()
+
+    var staffId: Long
+        get() = p.getLong("staff_id", 0L)
+        set(value) = p.edit().putLong("staff_id", value).apply()
+
+    var placeId: Long
+        get() = p.getLong("place_id", 0L)
+        set(value) = p.edit().putLong("place_id", value).apply()
+
+    var placeTitle: String
+        get() = p.getString("place_title", "") ?: ""
+        set(value) = p.edit().putString("place_title", value).apply()
+
+    var placesJson: String
+        get() = p.getString("places_json", "") ?: ""
+        set(value) = p.edit().putString("places_json", value).apply()
+
+    var intervalMinutes: Long
+        get() = p.getLong("interval_minutes", 30L)
+        set(value) = p.edit().putLong("interval_minutes", value.coerceIn(15L, 360L)).apply()
+
+    /** TODAY | TWO_DAYS | WEEK */
+    var widgetMode: String
+        get() = p.getString("widget_mode", "TODAY") ?: "TODAY"
+        set(value) = p.edit().putString("widget_mode", value).apply()
+
+    var finalStudent: String
+        get() = p.getString("final_student", "") ?: ""
+        set(value) = p.edit().putString("final_student", value).apply()
+
+    var semesterStart: String
+        get() = p.getString("semester_start", "") ?: ""
+        set(value) = p.edit().putString("semester_start", value).apply()
+
+    var semesterEnd: String
+        get() = p.getString("semester_end", "") ?: ""
+        set(value) = p.edit().putString("semester_end", value).apply()
+
+    var finalLastSync: Long
+        get() = p.getLong("final_last_sync", 0L)
+        set(value) = p.edit().putLong("final_last_sync", value).apply()
+
+    var lastMessage: String
+        get() = p.getString("last_message", "") ?: ""
+        set(value) = p.edit().putString("last_message", value).apply()
+
+    fun clearSession() {
+        p.edit()
+            .remove("user_name")
+            .remove("user_login")
+            .remove("user_id")
+            .remove("staff_id")
+            .remove("place_id")
+            .remove("place_title")
+            .remove("places_json")
+            .remove("maps_json")
+            .apply()
+    }
+}
+
+/**
+ * Credentials and the access token.
+ *
+ * EncryptedSharedPreferences keeps the master key in the Android Keystore. If the
+ * keystore is unavailable (broken/restored device), we fall back to a private
+ * preferences file so the app keeps working; see README for the trade-off.
+ */
+class SecurePrefs(context: Context) {
+    private val appContext = context.applicationContext
+
+    private val p: SharedPreferences by lazy {
+        runCatching {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                appContext,
+                "sonline_secure",
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse {
+            appContext.getSharedPreferences("sonline_secure_fallback", Context.MODE_PRIVATE)
+        }
+    }
+
+    var token: String
+        get() = p.getString("token", "") ?: ""
+        set(value) = p.edit().putString("token", value).apply()
+
+    var login: String
+        get() = p.getString("login", "") ?: ""
+        set(value) = p.edit().putString("login", value).apply()
+
+    var password: String
+        get() = p.getString("password", "") ?: ""
+        set(value) = p.edit().putString("password", value).apply()
+
+    fun clear() {
+        p.edit().clear().apply()
+    }
+}

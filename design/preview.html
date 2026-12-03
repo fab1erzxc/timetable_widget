@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<title>ColorOS 17 · Расписание — превью</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
+  :root {
+    --text: #0F172A; --muted: #475569; --faint: #64748B;
+    --study: #1D4ED8; --work: #B45309;
+    --glass-border: rgba(255,255,255,.74);
+  }
+  body {
+    width: 1240px; min-height: 1560px; padding: 44px 40px 56px;
+    font-family: 'Inter', sans-serif; color: var(--text);
+    background:
+      radial-gradient(900px 700px at 8% 4%, #bfe9ff 0%, rgba(191,233,255,0) 60%),
+      radial-gradient(900px 700px at 92% 10%, #d8ccff 0%, rgba(216,204,255,0) 55%),
+      radial-gradient(800px 800px at 70% 96%, #ffe0c7 0%, rgba(255,224,199,0) 55%),
+      linear-gradient(150deg, #eef6ff 0%, #e8e5ff 48%, #fff2e8 100%);
+  }
+  .page-title { font-family: 'Manrope', sans-serif; font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
+  .page-sub { margin-top: 6px; color: var(--muted); font-size: 13px; font-weight: 500; }
+  .grid { display: flex; gap: 34px; align-items: flex-start; margin-top: 30px; flex-wrap: wrap; }
+  .col { display: flex; flex-direction: column; gap: 14px; }
+  .caption { font-size: 11px; font-weight: 700; color: #334155; letter-spacing: .02em; text-transform: uppercase; }
+  .caption span { color: #64748B; font-weight: 500; text-transform: none; letter-spacing: 0; }
+
+  /* ---------- glass base ---------- */
+  .glass {
+    position: relative; overflow: hidden; color: var(--text);
+    background:
+      radial-gradient(110% 80% at 6% 0%, rgba(125,211,252,.42) 0%, rgba(255,255,255,0) 56%),
+      radial-gradient(90% 90% at 96% 18%, rgba(167,139,250,.28) 0%, rgba(255,255,255,0) 52%),
+      radial-gradient(85% 80% at 80% 100%, rgba(253,224,71,.22) 0%, rgba(255,255,255,0) 55%),
+      linear-gradient(155deg, rgba(246,250,255,.86) 0%, rgba(229,238,250,.74) 100%);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    border: 1px solid var(--glass-border);
+    box-shadow: inset 0 1.5px 0 rgba(255,255,255,.94), inset 0 -1px 0 rgba(148,163,184,.24), 0 20px 44px -14px rgba(15,23,42,.18);
+  }
+  .glass::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(140deg, rgba(255,255,255,.92) 0%, rgba(255,255,255,.14) 45%, rgba(255,255,255,.58) 100%);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+
+  /* ---------- compact 1x2 ---------- */
+  .w12 { width: 232px; height: 116px; border-radius: 26px; padding: 12px 14px; display: flex; flex-direction: column; justify-content: space-between; }
+  .w12.work {
+    background:
+      radial-gradient(120% 100% at 8% 0%, rgba(253,224,71,.36) 0%, rgba(255,255,255,0) 58%),
+      radial-gradient(100% 100% at 95% 100%, rgba(251,146,60,.28) 0%, rgba(255,255,255,0) 55%),
+      linear-gradient(145deg, rgba(255,250,242,.86) 0%, rgba(248,236,224,.74) 100%);
+  }
+  .top-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .source { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; color: #1E3A8A; }
+  .work .source { color: #9A3412; }
+  .sync-dot { width: 6px; height: 6px; border-radius: 50%; background: #10B981; box-shadow: 0 0 0 2px rgba(16,185,129,.22); }
+  .countdown { padding: 2.5px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: #0369A1; background: rgba(255,255,255,.68); border: 1px solid rgba(255,255,255,.88); }
+  .work .countdown { color: #B45309; }
+  .subject { font-family: 'Manrope', sans-serif; font-size: 14.5px; font-weight: 800; line-height: 1.2; letter-spacing: -.02em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .bottom { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .time { font-size: 11.5px; font-weight: 600; color: #334155; }
+  .badge { padding: 2px 7px; border-radius: 8px; font-size: 11px; font-weight: 600; color: #1E293B; background: rgba(255,255,255,.52); border: 1px solid rgba(255,255,255,.72); white-space: nowrap; }
+
+  /* ---------- full 4xN ---------- */
+  .w4 { width: 380px; border-radius: 28px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .w4.tall { height: 640px; }
+  .w4.mid { height: 410px; }
+  .header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .date-title { font-family: 'Manrope', sans-serif; font-size: 16px; font-weight: 800; letter-spacing: -.025em; line-height: 1.15; }
+  .sync { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 10px; font-weight: 500; color: #475569; }
+  .mode-pill { padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.55); border: 1px solid rgba(255,255,255,.75); font-size: 10px; font-weight: 700; color: #475569; white-space: nowrap; }
+  .hero { border-radius: 20px; padding: 12px; background: rgba(255,255,255,.72); border: 1px solid rgba(255,255,255,.9); box-shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 8px 20px -10px rgba(14,165,233,.24); display: flex; flex-direction: column; gap: 7px; }
+  .hero-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .tag { padding: 3px 8px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+  .tag.u { color: #1D4ED8; background: rgba(59,130,246,.14); border: 1px solid rgba(59,130,246,.22); }
+  .tag.w { color: #B45309; background: rgba(245,158,11,.16); border: 1px solid rgba(245,158,11,.24); }
+  .hero-title { font-family: 'Manrope', sans-serif; font-size: 15.5px; font-weight: 800; letter-spacing: -.02em; line-height: 1.25; }
+  .hero-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; font-weight: 600; color: #334155; }
+  .room { padding: 3px 8px; border-radius: 9px; background: rgba(255,255,255,.72); border: 1px solid rgba(255,255,255,.9); font-size: 10.5px; font-weight: 600; color: #1E293B; }
+  .list { display: flex; flex-direction: column; gap: 7px; }
+  .row { display: flex; align-items: center; gap: 9px; padding: 9px 11px; border-radius: 16px; background: rgba(255,255,255,.46); border: 1px solid rgba(255,255,255,.72); }
+  .bar { width: 3px; height: 28px; border-radius: 3px; flex-shrink: 0; }
+  .bar.u { background: linear-gradient(180deg, #3B82F6, #6366F1); }
+  .bar.w { background: linear-gradient(180deg, #F59E0B, #EA580C); }
+  .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .row-title { font-size: 12.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-sub { font-size: 10px; font-weight: 500; color: #475569; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-right { margin-left: auto; font-size: 9.5px; font-weight: 600; color: #64748B; text-align: right; }
+  .row-count { font-size: 10px; font-weight: 700; color: #0284C7; }
+  .section-label { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; font-weight: 700; color: #334155; padding: 0 2px; }
+  .section-count { font-size: 9px; font-weight: 600; color: #64748B; }
+
+  /* week */
+  .week-row { display: flex; align-items: center; gap: 9px; padding: 6px 2px; border-bottom: 1px solid rgba(15,23,42,.08); }
+  .week-row:last-child { border-bottom: none; }
+  .wd { width: 42px; flex-shrink: 0; }
+  .wd-name { font-size: 9.5px; font-weight: 700; color: #64748B; }
+  .wd-num { font-size: 13px; font-weight: 800; }
+  .week-main { flex: 1; min-width: 0; }
+  .week-title { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .week-time { font-size: 9.5px; color: #64748B; }
+  .week-count { margin-left: auto; font-size: 9px; font-weight: 600; color: #64748B; white-space: nowrap; }
+
+  .footer { margin-top: auto; display: flex; align-items: center; gap: 9px; padding-top: 2px; font-size: 9px; font-weight: 600; color: #64748B; }
+  .dot { width: 5px; height: 5px; border-radius: 50%; }
+  .open { margin-left: auto; color: #475569; font-weight: 600; }
+
+  /* dark */
+  .dark { color: #E3E1EB; --text: #E3E1EB; --muted: #C4C5D5; --faint: #8E909F; --glass-border: rgba(255,255,255,.2); }
+  .dark.glass, .dark .glass {
+    background:
+      radial-gradient(110% 80% at 6% 0%, rgba(56,189,248,.30) 0%, rgba(255,255,255,0) 56%),
+      radial-gradient(90% 90% at 96% 18%, rgba(167,139,250,.26) 0%, rgba(255,255,255,0) 52%),
+      radial-gradient(85% 80% at 80% 100%, rgba(253,224,71,.10) 0%, rgba(255,255,255,0) 55%),
+      linear-gradient(155deg, rgba(20,28,46,.90) 0%, rgba(12,18,34,.90) 100%);
+    border-color: rgba(255,255,255,.2);
+    box-shadow: inset 0 1.5px 0 rgba(255,255,255,.22), inset 0 -1px 0 rgba(0,0,0,.3), 0 20px 44px -14px rgba(0,0,0,.5);
+  }
+  .dark .date-title, .dark .hero-title, .dark .subject, .dark .row-title, .dark .wd-num, .dark .week-title { color: #E3E1EB; }
+  .dark .sync, .dark .row-sub, .dark .week-time, .dark .section-label, .dark .time, .dark .footer { color: #C4C5D5; }
+  .dark .mode-pill, .dark .badge, .dark .room { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.18); color: #E3E1EB; }
+  .dark .hero { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.2); }
+  .dark .row { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.16); }
+  .dark .tag.u { color: #B8C4FF; background: rgba(184,196,255,.18); border-color: rgba(184,196,255,.24); }
+  .dark .tag.w { color: #FFB59E; background: rgba(255,181,158,.16); border-color: rgba(255,181,158,.22); }
+  .dark .week-row { border-bottom-color: rgba(255,255,255,.08); }
+  .dark .week-count, .dark .section-count, .dark .row-right { color: #8E909F; }
+
+  .dark-panel { margin-top: 36px; padding: 30px; border-radius: 34px; background: #070B14; }
+</style>
+</head>
+<body>
+  <div class="page-title">Расписание · ColorOS 17 Liquid Glass</div>
+  <div class="page-sub">Одно общее расписание: синий — учёба, янтарный — работа. Пример: утро четверга, 3 декабря.</div>
+
+  <div class="grid">
+    <div class="col">
+      <div class="caption">1×2 <span>· ближайшее событие</span></div>
+      <div class="widget glass w12">
+        <div class="top-row">
+          <div class="source"><span class="sync-dot"></span>Учёба · Далее</div>
+          <div class="countdown">через 18 мин</div>
+        </div>
+        <div class="subject">Операционные системы</div>
+        <div class="bottom">
+          <span class="time">10:10 – 11:40</span>
+          <span class="badge">лаб. 102</span>
+        </div>
+      </div>
+
+      <div class="caption" style="margin-top:8px">1×2 <span>· работа</span></div>
+      <div class="widget glass w12 work">
+        <div class="top-row">
+          <div class="source"><span class="sync-dot"></span>Работа · Далее</div>
+          <div class="countdown">через 5 ч</div>
+        </div>
+        <div class="subject">Стрижка мужская</div>
+        <div class="bottom">
+          <span class="time">17:00 – 18:00</span>
+          <span class="badge">Саша</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="caption">4×6 <span>· режим «Сегодня»</span></div>
+      <div class="widget glass w4 tall">
+        <div class="header">
+          <div>
+            <div class="date-title">Четверг, 3 декабря</div>
+            <div class="sync"><span class="sync-dot"></span>Sonline · обновлено 09:41</div>
+          </div>
+          <div class="mode-pill">Сегодня</div>
+        </div>
+
+        <div class="hero">
+          <div class="hero-top">
+            <span class="tag u">Учёба</span>
+            <span class="countdown">через 18 мин</span>
+          </div>
+          <div class="hero-title">Операционные системы</div>
+          <div class="hero-meta">
+            <span>10:10 – 11:40</span>
+            <span class="room">лаб. 102</span>
+          </div>
+        </div>
+
+        <div class="list">
+          <div class="row">
+            <div class="bar u"></div>
+            <div class="row-main">
+              <div class="row-title">Архитектура ЭВМ</div>
+              <div class="row-sub">08:30 – 10:00</div>
+            </div>
+            <div class="row-right">прошло</div>
+          </div>
+          <div class="row">
+            <div class="bar w"></div>
+            <div class="row-main">
+              <div class="row-title">Стрижка мужская</div>
+              <div class="row-sub">17:00 – 18:00 · завтра</div>
+            </div>
+            <div class="row-right">через 1 д 7 ч</div>
+          </div>
+        </div>
+
+        <div class="section-label" style="margin-top:2px"><span>Завтра · Пт, 4 дек</span><span class="section-count">1 запись</span></div>
+        <div class="list">
+          <div class="row">
+            <div class="bar w"></div>
+            <div class="row-main">
+              <div class="row-title">Стрижка мужская</div>
+              <div class="row-sub">17:00 – 18:00</div>
+            </div>
+            <div class="row-right">через 1 д 7 ч</div>
+          </div>
+        </div>
+
+        <div class="footer">
+          <span class="dot" style="background:#1D4ED8"></span>Учёба
+          <span class="dot" style="background:#F59E0B;margin-left:4px"></span>Работа
+          <span class="open">Открыть</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="caption">4×6 <span>· режим «Неделя»</span></div>
+      <div class="widget glass w4 tall">
+        <div class="header">
+          <div>
+            <div class="date-title">Четверг, 3 декабря</div>
+            <div class="sync"><span class="sync-dot"></span>Sonline · обновлено 09:41</div>
+          </div>
+          <div class="mode-pill">Неделя</div>
+        </div>
+
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Пн</div><div class="wd-num">30</div></div>
+          <div class="week-main"><div class="week-title">Математический анализ</div><div class="week-time">08:30 – 10:00</div></div>
+          <div class="week-count">2 пары · 1 смена</div>
+        </div>
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Вт</div><div class="wd-num">1</div></div>
+          <div class="week-main"><div class="week-title">Физика</div><div class="week-time">08:30 – 10:00</div></div>
+          <div class="week-count">2 пары</div>
+        </div>
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Ср</div><div class="wd-num">2</div></div>
+          <div class="week-main"><div class="week-title">Иностранный язык</div><div class="week-time">08:30 – 10:00</div></div>
+          <div class="week-count">1 пара</div>
+        </div>
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Чт</div><div class="wd-num">3</div></div>
+          <div class="week-main"><div class="week-title">Операционные системы</div><div class="week-time">10:10 – 11:40</div></div>
+          <div class="week-count">2 пары</div>
+        </div>
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Пт</div><div class="wd-num">4</div></div>
+          <div class="week-main"><div class="week-title">Стрижка мужская</div><div class="week-time">17:00 – 18:00</div></div>
+          <div class="week-count">1 смена</div>
+        </div>
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Сб</div><div class="wd-num">5</div></div>
+          <div class="week-main"><div class="week-title">Свободно</div><div class="week-time">—</div></div>
+          <div class="week-count">—</div>
+        </div>
+        <div class="week-row">
+          <div class="wd"><div class="wd-name">Вс</div><div class="wd-num">6</div></div>
+          <div class="week-main"><div class="week-title">Свободно</div><div class="week-time">—</div></div>
+          <div class="week-count">—</div>
+        </div>
+
+        <div class="footer">
+          <span class="dot" style="background:#1D4ED8"></span>Учёба
+          <span class="dot" style="background:#F59E0B;margin-left:4px"></span>Работа
+          <span class="open">Открыть</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dark-panel">
+    <div class="page-title" style="color:#E3E1EB;font-size:22px">Тёмная тема · автоматически вечером</div>
+    <div class="page-sub" style="color:#8E909F">Та же композиция, стекло темнее, акценты мягче.</div>
+
+    <div class="grid" style="margin-top:22px">
+      <div class="col dark">
+        <div class="caption" style="color:#8E909F">1×2</div>
+        <div class="widget glass w12">
+          <div class="top-row">
+            <div class="source" style="color:#B8C4FF"><span class="sync-dot"></span>Учёба · Далее</div>
+            <div class="countdown">через 18 мин</div>
+          </div>
+          <div class="subject">Операционные системы</div>
+          <div class="bottom">
+            <span class="time">10:10 – 11:40</span>
+            <span class="badge">лаб. 102</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="col dark">
+        <div class="caption" style="color:#8E909F">4×4 · «Сегодня»</div>
+        <div class="widget glass w4 mid">
+          <div class="header">
+            <div>
+              <div class="date-title">Четверг, 3 декабря</div>
+              <div class="sync"><span class="sync-dot"></span>Sonline · обновлено 19:41</div>
+            </div>
+            <div class="mode-pill">Сегодня</div>
+          </div>
+          <div class="hero">
+            <div class="hero-top">
+              <span class="tag u">Учёба</span>
+              <span class="countdown">через 18 мин</span>
+            </div>
+            <div class="hero-title">Операционные системы</div>
+            <div class="hero-meta"><span>10:10 – 11:40</span><span class="room">лаб. 102</span></div>
+          </div>
+          <div class="list">
+            <div class="row">
+              <div class="bar u"></div>
+              <div class="row-main"><div class="row-title">Архитектура ЭВМ</div><div class="row-sub">08:30 – 10:00</div></div>
+              <div class="row-right">прошло</div>
+            </div>
+            <div class="row">
+              <div class="bar w"></div>
+              <div class="row-main"><div class="row-title">Стрижка мужская</div><div class="row-sub">17:00 – 18:00 · завтра</div></div>
+              <div class="row-right">через 1 д</div>
+            </div>
+          </div>
+          <div class="footer">
+            <span class="dot" style="background:#B8C4FF"></span>Учёба
+            <span class="dot" style="background:#FFB59E;margin-left:4px"></span>Работа
+            <span class="open">Открыть</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
