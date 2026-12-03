@@ -24,8 +24,8 @@ data class ScheduleEvent(
         const val KIND_STUDY = "STUDY"
         const val KIND_WORK = "WORK"
 
-        const val COLOR_STUDY = 0xFF3B82F6L
-        const val COLOR_WORK = 0xFF10B981L
+        const val COLOR_STUDY = 0xFF2563EBL
+        const val COLOR_WORK = 0xFFD97706L
     }
 }
 
