@@ -2,7 +2,6 @@ package com.makar1.timetable.widget
 
 import android.content.Context
 import android.content.res.Configuration
-import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -10,19 +9,16 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
-import androidx.glance.action.Action
-import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity as actionStartActivityIntent
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
-import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -47,7 +43,6 @@ import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
-import com.makar1.timetable.work.RefreshScheduler
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -87,54 +82,6 @@ class TimetableWidget : GlanceAppWidget() {
 
 class TimetableWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TimetableWidget()
-}
-
-class RefreshAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
-    ) {
-        RefreshScheduler.refreshNow(context)
-        TimetableWidget().update(context, glanceId)
-    }
-}
-
-/** Mode switching from the widget itself: one tap = one explicit mode, never a cycle. */
-class SetTodayAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) =
-        switchMode(context, glanceId, WidgetMode.TODAY)
-}
-
-class SetTwoDaysAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) =
-        switchMode(context, glanceId, WidgetMode.TWO_DAYS)
-}
-
-class SetWeekAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) =
-        switchMode(context, glanceId, WidgetMode.WEEK)
-}
-
-private const val TAG = "TimetableWidget"
-
-/**
- * Persists [mode] and re-renders the widget.
- *
- * Two steps on purpose: with [SizeMode.Responsive] every size has its own session, and
- * `update(glanceId)` is the only call guaranteed to refresh the variant the user tapped;
- * `updateAll` then covers other instances/sizes. Both read the new mode from prefs, so
- * the order only affects latency.
- */
-private suspend fun switchMode(context: Context, glanceId: GlanceId, mode: WidgetMode) {
-    val prefs = AppPrefs(context)
-    if (prefs.widgetMode != mode.name) prefs.widgetMode = mode.name
-
-    val widget = TimetableWidget()
-    runCatching { widget.update(context, glanceId) }
-        .onFailure { Log.w(TAG, "mode=$mode: update(glanceId) failed", it) }
-    runCatching { widget.updateAll(context) }
-        .onFailure { Log.w(TAG, "mode=$mode: updateAll failed", it) }
 }
 
 enum class WidgetMode(val label: String) {
@@ -417,9 +364,13 @@ private fun Header(snapshot: WidgetSnapshot, mode: WidgetMode, pal: Palette) {
 /**
  * Three explicit segments instead of a single cycling label: the current mode is filled,
  * so the state is readable without tapping, and one tap always means one known outcome.
+ *
+ * Taps open [WidgetModeActivity] rather than an [ActionCallback]: see that class for why a
+ * plain click broadcast is unreliable on OEM builds that freeze widget-only processes.
  */
 @androidx.compose.runtime.Composable
 private fun ModeSwitcher(mode: WidgetMode, pal: Palette) {
+    val context = LocalContext.current
     Row(
         modifier = GlanceModifier
             .background(ColorProvider(pal.pillTint))
@@ -430,7 +381,7 @@ private fun ModeSwitcher(mode: WidgetMode, pal: Palette) {
         WidgetMode.entries.forEach { entry ->
             val active = entry == mode
             var segment = GlanceModifier
-                .clickable(modeAction(entry))
+                .clickable(actionStartActivityIntent(WidgetModeActivity.intentFor(context, entry)))
                 .padding(start = 6.dp, top = 4.dp, end = 6.dp, bottom = 4.dp)
             if (active) {
                 segment = segment
@@ -449,12 +400,6 @@ private fun ModeSwitcher(mode: WidgetMode, pal: Palette) {
             )
         }
     }
-}
-
-private fun modeAction(mode: WidgetMode): Action = when (mode) {
-    WidgetMode.TODAY -> actionRunCallback<SetTodayAction>()
-    WidgetMode.TWO_DAYS -> actionRunCallback<SetTwoDaysAction>()
-    WidgetMode.WEEK -> actionRunCallback<SetWeekAction>()
 }
 
 @androidx.compose.runtime.Composable

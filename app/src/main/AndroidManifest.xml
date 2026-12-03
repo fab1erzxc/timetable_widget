@@ -24,6 +24,16 @@
             </intent-filter>
         </activity>
 
+        <!-- Invisible handler for widget mode taps: wakes the app instead of relying on a
+             click broadcast, which OEM power management can defer for minutes. -->
+        <activity
+            android:name=".widget.WidgetModeActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Timetable.WidgetTap" />
+
         <receiver
             android:name=".widget.TimetableWidgetReceiver"
             android:exported="true"

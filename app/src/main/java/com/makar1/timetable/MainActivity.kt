@@ -117,6 +117,11 @@ class MainActivity : AppCompatActivity() {
             modeSpinner.setSelection(mode.ordinal, false)
         }
         renderSnapshot(repo.snapshotForToday())
+        // Opening the app is a reliable moment to push the current state to the widget:
+        // taps and background refreshes can be deferred by OEM power management.
+        lifecycleScope.launch {
+            runCatching { TimetableWidget().updateAll(this@MainActivity) }
+        }
     }
 
     private fun bindViews() {
