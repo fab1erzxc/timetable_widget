@@ -1,7 +1,6 @@
 package com.makar1.timetable.widget
 
 import android.content.Context
-import android.content.res.Configuration
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -17,17 +16,20 @@ import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity as actionStartActivityIntent
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
+import androidx.glance.color.ColorProvider
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -43,7 +45,7 @@ import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.WidgetSnapshot
-import java.time.Duration
+import com.makar1.timetable.util.EventFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -64,18 +66,17 @@ class TimetableWidget : GlanceAppWidget() {
     )
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        // Values are (re)read inside provideContent: the content lambda is cached for the
-        // whole session, so anything captured out here would stay frozen (see WidgetState).
         val seeded = WidgetUpdater.seed(context, id)
         provideContent {
             val state = LocalState.current as? Preferences
             val snapshot = freshest(state.toWidgetSnapshot(), seeded.snapshot)
-            val mode = WidgetMode.from(AppPrefs(context).widgetMode)
-            TimetableContent(snapshot, mode, isNight(context))
+            val prefs = AppPrefs(context)
+            val mode = WidgetMode.from(state?.get(WidgetState.MODE) ?: prefs.widgetMode)
+            val showClients = state?.get(WidgetState.SHOW_CLIENTS) ?: prefs.showClientsInWidget
+            TimetableContent(snapshot, mode, showClients)
         }
     }
 
-    /** State wins when it is at least as new as what the session saw at start. */
     private fun freshest(fromState: WidgetSnapshot?, seeded: WidgetSnapshot?): WidgetSnapshot =
         when {
             fromState == null -> seeded ?: WidgetSnapshot()
@@ -83,21 +84,16 @@ class TimetableWidget : GlanceAppWidget() {
             fromState.updatedAt >= seeded.updatedAt -> fromState
             else -> seeded
         }
-
-    private fun isNight(context: Context): Boolean {
-        val mode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        return mode == Configuration.UI_MODE_NIGHT_YES
-    }
 }
 
 class TimetableWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = TimetableWidget()
 }
 
-enum class WidgetMode(val label: String) {
-    TODAY("Сегодня"),
-    TWO_DAYS("2 дня"),
-    WEEK("Неделя");
+enum class WidgetMode(val label: String, val chipLabel: String) {
+    TODAY("Сегодня", "День"),
+    TWO_DAYS("2 дня", "2 дня"),
+    WEEK("Неделя", "Нед");
 
     companion object {
         fun from(value: String): WidgetMode =
@@ -106,61 +102,32 @@ enum class WidgetMode(val label: String) {
 }
 
 // ---------------------------------------------------------------------------
-// Palette
+// Day/Night-aware Palette (resolved by the launcher at render time)
 // ---------------------------------------------------------------------------
 
-private data class Palette(
-    val text: Color,
-    val muted: Color,
-    val faint: Color,
-    val study: Color,
-    val work: Color,
-    val studyTint: Color,
-    val workTint: Color,
-    val rowTint: Color,
-    val heroTint: Color,
-    val pillTint: Color,
-    val divider: Color,
-    val sync: Color,
-    val syncOff: Color,
-    /** Fill of the selected segment in the mode switcher. */
-    val modeActive: Color
-)
+private object WidgetPalette {
+    val text = ColorProvider(day = Color(0xFF090D16), night = Color(0xFFF8FAFC))
+    val muted = ColorProvider(day = Color(0xFF334155), night = Color(0xFFCBD5E1))
+    val faint = ColorProvider(day = Color(0xFF475569), night = Color(0xFF94A3B8))
+    val pastText = ColorProvider(day = Color(0xFF64748B), night = Color(0xFF94A3B8))
+    val pastBar = ColorProvider(day = Color(0x6664748B), night = Color(0x6694A3B8))
 
-private fun palette(night: Boolean): Palette = if (night) {
-    Palette(
-        text = Color(0xFFE3E1EB),
-        muted = Color(0xFFC4C5D5),
-        faint = Color(0xFF8E909F),
-        study = Color(0xFFB8C4FF),
-        work = Color(0xFFFFB59E),
-        studyTint = Color(0xFF7C9CFF),
-        workTint = Color(0xFFFFB59E),
-        rowTint = Color(0x1FFFFFFF),
-        heroTint = Color(0x26FFFFFF),
-        pillTint = Color(0x1FFFFFFF),
-        divider = Color(0x1FFFFFFF),
-        sync = Color(0xFF34D399),
-        syncOff = Color(0xFFFBBF24),
-        modeActive = Color(0x40FFFFFF)
-    )
-} else {
-    Palette(
-        text = Color(0xFF0F172A),
-        muted = Color(0xFF475569),
-        faint = Color(0xFF64748B),
-        study = Color(0xFF1D4ED8),
-        work = Color(0xFFB45309),
-        studyTint = Color(0xFF2563EB),
-        workTint = Color(0xFFF59E0B),
-        rowTint = Color(0x8CFFFFFF),
-        heroTint = Color(0xB8FFFFFF),
-        pillTint = Color(0x8CFFFFFF),
-        divider = Color(0x1A0F172A),
-        sync = Color(0xFF10B981),
-        syncOff = Color(0xFFD97706),
-        modeActive = Color(0xF2FFFFFF)
-    )
+    val study = ColorProvider(day = Color(0xFF1D4ED8), night = Color(0xFF93C5FD))
+    val work = ColorProvider(day = Color(0xFFB45309), night = Color(0xFFFCD34D))
+    val studyBar = ColorProvider(day = Color(0xFF2563EB), night = Color(0xFF60A5FA))
+    val workBar = ColorProvider(day = Color(0xFFD97706), night = Color(0xFFFBBF24))
+
+    val studySoft = ColorProvider(day = Color(0x1C2563EB), night = Color(0x3360A5FA))
+    val workSoft = ColorProvider(day = Color(0x1ED97706), night = Color(0x30FBBF24))
+    val pastSoft = ColorProvider(day = Color(0x140F172A), night = Color(0x22FFFFFF))
+
+    val track = ColorProvider(day = Color(0x140F172A), night = Color(0x24FFFFFF))
+    val divider = ColorProvider(day = Color(0x120F172A), night = Color(0x1FFFFFFF))
+    val sync = ColorProvider(day = Color(0xFF059669), night = Color(0xFF34D399))
+    val syncOff = ColorProvider(day = Color(0xFFD97706), night = Color(0xFFFBBF24))
+
+    val modeActive = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0x3DFFFFFF))
+    val todayChip = ColorProvider(day = Color(0x1F2563EB), night = Color(0x3860A5FA))
 }
 
 // ---------------------------------------------------------------------------
@@ -171,20 +138,12 @@ private fun palette(night: Boolean): Palette = if (night) {
 private fun TimetableContent(
     snapshot: WidgetSnapshot,
     mode: WidgetMode,
-    night: Boolean
+    showClients: Boolean
 ) {
     val zone = runCatching { ZoneId.of(snapshot.timezone) }.getOrDefault(ZoneId.systemDefault())
     val now = LocalDateTime.now(zone)
     val size = LocalSize.current
-    val pal = palette(night)
     val nearest = nearestEvent(snapshot, now)
-    val accent = when {
-        nearest?.isStudy == true -> pal.study
-        nearest != null -> pal.work
-        else -> pal.study
-    }
-    val compact = size.height < 150.dp || size.width < 210.dp
-    val tintAlpha = if (night) 0.16f else 0.10f
 
     Box(modifier = GlanceModifier.fillMaxSize()) {
         Box(
@@ -192,78 +151,88 @@ private fun TimetableContent(
                 .fillMaxSize()
                 .background(ImageProvider(R.drawable.widget_glass), ContentScale.FillBounds)
         ) { }
-        Box(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(ColorProvider(accent.copy(alpha = tintAlpha)))
-                .cornerRadius(28.dp)
-        ) { }
 
-        if (compact) {
-            CompactContent(snapshot, nearest, now, pal, size)
-        } else {
-            FullContent(snapshot, mode, now, pal, size, night)
+        when {
+            size.width < 210.dp -> Compact1x2(snapshot, nearest, now, size, showClients)
+            size.height < 150.dp -> Wide4x2(snapshot, nearest, now, size, showClients)
+            else -> FullContent(snapshot, mode, now, size, showClients)
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Compact 1x2 / 4x2
+// 1x2 Compact
 // ---------------------------------------------------------------------------
 
 @androidx.compose.runtime.Composable
-private fun CompactContent(
+private fun Compact1x2(
     snapshot: WidgetSnapshot,
     next: ScheduleEvent?,
     now: LocalDateTime,
-    pal: Palette,
-    size: DpSize
+    size: DpSize,
+    showClients: Boolean
 ) {
+    val openApp = GlanceModifier.clickable(actionStartActivity<MainActivity>())
     if (next == null) {
-        Box(
-            modifier = GlanceModifier.fillMaxSize().padding(14.dp),
-            contentAlignment = Alignment.CenterStart
+        Column(
+            modifier = GlanceModifier.fillMaxSize().then(openApp).padding(14.dp)
         ) {
             Text(
+                text = EventFormat.dayLabelShort(snapshot.date),
+                style = ts(WidgetPalette.faint, 11.sp, FontWeight.Bold),
+                maxLines = 1
+            )
+            Spacer(modifier = GlanceModifier.defaultWeight())
+            Text(
                 text = "Свободно",
-                style = ts(color = pal.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                style = ts(WidgetPalette.text, 15.5.sp, FontWeight.Bold),
+                maxLines = 1
+            )
+            Spacer(modifier = GlanceModifier.height(2.dp))
+            Text(
+                text = "Нет ближайших событий",
+                style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
+                maxLines = 1
             )
         }
         return
     }
 
-    val accent = if (next.isStudy) pal.study else pal.work
-    val ultra = size.height < 92.dp
+    val accent = accentColor(next)
+    val softBg = softAccentColor(next)
+    val startLabel = compactStartLabel(next, snapshot.date)
 
-    if (ultra) {
+    if (size.height < 92.dp) {
         Row(
-            modifier = GlanceModifier.fillMaxSize().padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .then(openApp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Vertical.CenterVertically
         ) {
+            Dot(accent, 6)
+            Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
-                text = hhmm(next.start),
-                modifier = GlanceModifier.width(38.dp),
-                style = ts(color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                text = EventFormat.hhmm(next.start),
+                style = ts(WidgetPalette.text, 12.sp, FontWeight.Bold),
                 maxLines = 1
             )
             Spacer(modifier = GlanceModifier.width(7.dp))
             Text(
-                text = next.title,
+                text = EventFormat.displayTitle(next),
                 modifier = GlanceModifier.defaultWeight(),
-                style = ts(color = pal.text, fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                style = ts(WidgetPalette.text, 12.5.sp, FontWeight.Medium),
                 maxLines = 1
             )
             Spacer(modifier = GlanceModifier.width(6.dp))
-            Text(
-                text = countdownShort(next, now),
-                style = ts(color = pal.muted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
+            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
         }
         return
     }
 
-    Column(modifier = GlanceModifier.fillMaxSize().padding(14.dp)) {
+    Column(
+        modifier = GlanceModifier.fillMaxSize().then(openApp).padding(14.dp)
+    ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.Vertical.CenterVertically
@@ -271,37 +240,224 @@ private fun CompactContent(
             Dot(accent, 6)
             Spacer(modifier = GlanceModifier.width(5.dp))
             Text(
-                text = categoryLabel(next, snapshot.date),
-                style = ts(color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                text = startLabel,
+                style = ts(accent, 11.sp, FontWeight.Bold),
                 maxLines = 1
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
-            CountdownPill(countdown(next, now), accent, pal)
+            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
         }
 
         Spacer(modifier = GlanceModifier.defaultWeight())
 
         Text(
-            text = next.title,
-            style = ts(color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+            text = EventFormat.displayTitle(next),
+            style = ts(WidgetPalette.text, 15.sp, FontWeight.Bold),
             maxLines = 2
         )
 
         Spacer(modifier = GlanceModifier.defaultWeight())
 
+        val place = EventFormat.rightLabel(next, showClients)
+        val meta = if (place != null) "${EventFormat.timeRange(next)} · $place" else EventFormat.timeRange(next)
+        Text(
+            text = meta,
+            style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
+            maxLines = 1
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4x2 Wide Asymmetric Split
+// ---------------------------------------------------------------------------
+
+@androidx.compose.runtime.Composable
+private fun Wide4x2(
+    snapshot: WidgetSnapshot,
+    next: ScheduleEvent?,
+    now: LocalDateTime,
+    size: DpSize,
+    showClients: Boolean
+) {
+    val openApp = GlanceModifier.clickable(actionStartActivity<MainActivity>())
+
+    if (size.height < 92.dp) {
+        if (next == null) {
+            Row(
+                modifier = GlanceModifier.fillMaxSize().then(openApp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.Vertical.CenterVertically
+            ) {
+                Text(
+                    text = EventFormat.dayLabelShort(snapshot.date),
+                    style = ts(WidgetPalette.text, 13.sp, FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(modifier = GlanceModifier.width(10.dp))
+                Text(
+                    text = "Свободно",
+                    style = ts(WidgetPalette.muted, 12.5.sp, FontWeight.Medium),
+                    maxLines = 1
+                )
+            }
+            return
+        }
+        val accent = accentColor(next)
+        val softBg = softAccentColor(next)
         Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .then(openApp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Vertical.CenterVertically
         ) {
+            Dot(accent, 6)
+            Spacer(modifier = GlanceModifier.width(7.dp))
             Text(
-                text = timeRange(next),
-                style = ts(color = pal.muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                text = EventFormat.timeRange(next),
+                style = ts(WidgetPalette.muted, 11.5.sp, FontWeight.Bold),
                 maxLines = 1
             )
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            val place = next.location?.takeIf { it.isNotBlank() }
-            if (place != null) {
-                Badge(place, pal)
+            Spacer(modifier = GlanceModifier.width(10.dp))
+            Text(
+                text = EventFormat.displayTitle(next),
+                modifier = GlanceModifier.defaultWeight(),
+                style = ts(WidgetPalette.text, 13.sp, FontWeight.Bold),
+                maxLines = 1
+            )
+            EventFormat.rightLabel(next, showClients)?.let { place ->
+                Spacer(modifier = GlanceModifier.width(8.dp))
+                Text(
+                    text = place,
+                    style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = GlanceModifier.width(8.dp))
+            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
+        }
+        return
+    }
+
+    val upcomingList = (snapshot.events + snapshot.tomorrow)
+        .filter { EventFormat.isUpcoming(it, now) && it.id != next?.id }
+        .take(3)
+
+    Row(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .then(openApp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Vertical.CenterVertically
+    ) {
+        val heroBg = if (next != null) heroDrawable(next) else R.drawable.widget_hero
+        Column(
+            modifier = GlanceModifier
+                .defaultWeight()
+                .fillMaxHeight()
+                .background(ImageProvider(heroBg), ContentScale.FillBounds)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            if (next == null) {
+                Text(
+                    text = EventFormat.dayLabelShort(snapshot.date),
+                    style = ts(WidgetPalette.faint, 10.5.sp, FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(modifier = GlanceModifier.defaultWeight())
+                Text(
+                    text = "Свободно",
+                    style = ts(WidgetPalette.text, 15.sp, FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = "Ближайших событий нет",
+                    style = ts(WidgetPalette.muted, 11.sp),
+                    maxLines = 1
+                )
+            } else {
+                val accent = accentColor(next)
+                val softBg = softAccentColor(next)
+                val progress = EventFormat.eventProgress(next, now)
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Vertical.CenterVertically
+                ) {
+                    Text(
+                        text = EventFormat.categoryLabel(next, snapshot.date),
+                        style = ts(accent, 10.5.sp, FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Spacer(modifier = GlanceModifier.defaultWeight())
+                    CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
+                }
+                Spacer(modifier = GlanceModifier.defaultWeight())
+                Text(
+                    text = EventFormat.displayTitle(next),
+                    style = ts(WidgetPalette.text, 14.sp, FontWeight.Bold),
+                    maxLines = 2
+                )
+                Spacer(modifier = GlanceModifier.defaultWeight())
+                val place = EventFormat.rightLabel(next, showClients)
+                val meta = if (place != null) "${EventFormat.timeRange(next)} · $place" else EventFormat.timeRange(next)
+                Text(
+                    text = meta,
+                    style = ts(WidgetPalette.muted, 10.5.sp, FontWeight.Medium),
+                    maxLines = 1
+                )
+                if (progress != null) {
+                    Spacer(modifier = GlanceModifier.height(5.dp))
+                    LinearProgressIndicator(
+                        progress = progress,
+                        modifier = GlanceModifier.fillMaxWidth().height(3.dp).cornerRadius(999.dp),
+                        color = barColor(next),
+                        backgroundColor = WidgetPalette.track
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = GlanceModifier.width(12.dp))
+
+        Column(modifier = GlanceModifier.width(142.dp).fillMaxHeight().padding(vertical = 4.dp)) {
+            Text(
+                text = "Далее",
+                style = ts(WidgetPalette.faint, 10.5.sp, FontWeight.Bold),
+                maxLines = 1
+            )
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            if (upcomingList.isEmpty()) {
+                Text(
+                    text = "Больше нет",
+                    style = ts(WidgetPalette.faint, 11.sp),
+                    maxLines = 1
+                )
+            } else {
+                upcomingList.forEachIndexed { index, item ->
+                    Row(
+                        modifier = GlanceModifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Vertical.CenterVertically
+                    ) {
+                        Text(
+                            text = EventFormat.hhmm(item.start),
+                            modifier = GlanceModifier.width(36.dp),
+                            style = ts(WidgetPalette.muted, 11.sp, FontWeight.Bold),
+                            maxLines = 1
+                        )
+                        Dot(barColor(item), 5)
+                        Spacer(modifier = GlanceModifier.width(5.dp))
+                        Text(
+                            text = EventFormat.displayTitle(item),
+                            modifier = GlanceModifier.defaultWeight(),
+                            style = ts(WidgetPalette.text, 11.5.sp, FontWeight.Medium),
+                            maxLines = 1
+                        )
+                    }
+                    if (index < upcomingList.lastIndex) {
+                        Spacer(modifier = GlanceModifier.height(6.dp))
+                    }
+                }
             }
         }
     }
@@ -316,93 +472,96 @@ private fun FullContent(
     snapshot: WidgetSnapshot,
     mode: WidgetMode,
     now: LocalDateTime,
-    pal: Palette,
     size: DpSize,
-    night: Boolean
+    showClients: Boolean
 ) {
     val height = if (size.height.value.isFinite()) size.height.value else 250f
-    val maxRows = when (mode) {
-        WidgetMode.TODAY -> (((height - 190f) / 52f).toInt()).coerceIn(1, 6)
-        WidgetMode.TWO_DAYS -> (((height - 100f) / 52f).toInt()).coerceIn(2, 10)
-        WidgetMode.WEEK -> (((height - 60f) / 44f).toInt()).coerceIn(3, 7)
-    }
+    val maxExtraToday = ((height - 160f) / 34f).toInt().coerceIn(1, 7)
+    val maxTwoDaysRows = ((height - 118f) / 33f).toInt().coerceIn(2, 10)
+    val maxWeekRows = ((height - 74f) / 36f).toInt().coerceIn(3, 7)
 
-    Column(modifier = GlanceModifier.fillMaxSize().padding(16.dp)) {
-        Header(snapshot, mode, pal)
+    Column(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Header(snapshot, mode)
         Spacer(modifier = GlanceModifier.height(10.dp))
 
         when (mode) {
-            WidgetMode.TODAY -> TodayBody(snapshot, now, pal, maxRows, night)
-            WidgetMode.TWO_DAYS -> TwoDaysBody(snapshot, now, pal, maxRows)
-            WidgetMode.WEEK -> WeekBody(snapshot, now, pal, maxRows)
+            WidgetMode.TODAY -> TodayBody(snapshot, now, maxExtraToday, showClients, height)
+            WidgetMode.TWO_DAYS -> TwoDaysBody(snapshot, now, maxTwoDaysRows, showClients)
+            WidgetMode.WEEK -> WeekBody(snapshot, now, maxWeekRows)
         }
-
-        Spacer(modifier = GlanceModifier.defaultWeight())
-        Footer(pal)
     }
 }
 
 @androidx.compose.runtime.Composable
-private fun Header(snapshot: WidgetSnapshot, mode: WidgetMode, pal: Palette) {
+private fun Header(snapshot: WidgetSnapshot, mode: WidgetMode) {
+    val stale = snapshot.updatedAt > 0L && (System.currentTimeMillis() - snapshot.updatedAt) > 2 * 60 * 60 * 1000L
+    val showStatusLine = !snapshot.sonlineOk || stale
+
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.Vertical.CenterVertically
     ) {
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                text = dayLabelShort(snapshot.date),
-                style = ts(color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Spacer(modifier = GlanceModifier.height(2.dp))
+        Column(
+            modifier = GlanceModifier
+                .defaultWeight()
+                .clickable(actionStartActivity<MainActivity>())
+        ) {
             Row(verticalAlignment = Alignment.Vertical.CenterVertically) {
-                Dot(if (snapshot.sonlineOk) pal.sync else pal.syncOff, 5)
-                Spacer(modifier = GlanceModifier.width(5.dp))
                 Text(
-                    text = syncText(snapshot),
-                    style = ts(color = pal.muted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                    text = EventFormat.dayLabelShort(snapshot.date),
+                    style = ts(WidgetPalette.text, 16.5.sp, FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(modifier = GlanceModifier.width(7.dp))
+                Dot(if (snapshot.sonlineOk) WidgetPalette.sync else WidgetPalette.syncOff, 6)
+            }
+            if (showStatusLine) {
+                Spacer(modifier = GlanceModifier.height(1.dp))
+                Text(
+                    text = syncWarningText(snapshot),
+                    style = ts(
+                        color = if (snapshot.sonlineOk) WidgetPalette.faint else WidgetPalette.work,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
                     maxLines = 1
                 )
             }
         }
         Spacer(modifier = GlanceModifier.width(8.dp))
-        ModeSwitcher(mode, pal)
+        ModeSwitcher(mode)
     }
 }
 
-/**
- * Three explicit segments instead of a single cycling label: the current mode is filled,
- * so the state is readable without tapping, and one tap always means one known outcome.
- *
- * Taps open [WidgetModeActivity] rather than an [ActionCallback]: see that class for why a
- * plain click broadcast is unreliable on OEM builds that freeze widget-only processes.
- */
 @androidx.compose.runtime.Composable
-private fun ModeSwitcher(mode: WidgetMode, pal: Palette) {
+private fun ModeSwitcher(mode: WidgetMode) {
     val context = LocalContext.current
     Row(
         modifier = GlanceModifier
-            .background(ColorProvider(pal.pillTint))
-            .cornerRadius(999.dp)
-            .padding(2.dp),
+            .background(ImageProvider(R.drawable.widget_mode_track), ContentScale.FillBounds)
+            .padding(3.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically
     ) {
         WidgetMode.entries.forEach { entry ->
             val active = entry == mode
             var segment = GlanceModifier
                 .clickable(actionStartActivityIntent(WidgetModeActivity.intentFor(context, entry)))
-                .padding(start = 6.dp, top = 4.dp, end = 6.dp, bottom = 4.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
             if (active) {
                 segment = segment
-                    .background(ColorProvider(pal.modeActive))
+                    .background(WidgetPalette.modeActive)
                     .cornerRadius(999.dp)
             }
             Text(
-                text = entry.label,
+                text = entry.chipLabel,
                 modifier = segment,
                 style = ts(
-                    color = if (active) pal.text else pal.faint,
-                    fontSize = 9.5.sp,
+                    color = if (active) WidgetPalette.text else WidgetPalette.muted,
+                    fontSize = 10.5.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                 ),
                 maxLines = 1
@@ -415,104 +574,184 @@ private fun ModeSwitcher(mode: WidgetMode, pal: Palette) {
 private fun TodayBody(
     snapshot: WidgetSnapshot,
     now: LocalDateTime,
-    pal: Palette,
-    maxRows: Int,
-    night: Boolean
+    maxExtraRows: Int,
+    showClients: Boolean,
+    widgetHeightDp: Float
 ) {
-    val today = snapshot.events
-    val hero = today.firstOrNull { isUpcoming(it, now) } ?: nearestEvent(snapshot, now)
+    val todayUpcoming = snapshot.events.filter { EventFormat.isUpcoming(it, now) }
 
-    Column {
-        if (hero == null) {
-            EmptyLine("Ближайших событий нет", pal)
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        if (todayUpcoming.isNotEmpty()) {
+            val hero = todayUpcoming.first()
+            Hero(hero, snapshot.date, now, showClients)
+
+            val slots = EventFormat.pickVisibleWithRecentPast(
+                events = snapshot.events,
+                now = now,
+                maxSlots = maxExtraRows,
+                excludeId = hero.id
+            )
+            val detailedMeta = widgetHeightDp >= 280f && slots.size <= 3
+
+            if (slots.isNotEmpty()) {
+                Spacer(modifier = GlanceModifier.height(10.dp))
+                SlotList(slots, now, showClients, allowTwoLines = detailedMeta)
+            }
+
+            val totalRest = todayUpcoming.size - 1
+            val shownUpcomingCount = slots.count { EventFormat.isUpcoming(it, now) }
+            val hidden = totalRest - shownUpcomingCount
+            if (hidden > 0) {
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                MoreRow("Ещё $hidden →")
+            } else {
+                val remainingBudget = maxExtraRows - slots.size
+                if (remainingBudget >= 1 && widgetHeightDp >= 245f && snapshot.tomorrow.isNotEmpty()) {
+                    val tomorrowDate = snapshot.tomorrow.first().start.take(10)
+                    Spacer(modifier = GlanceModifier.height(10.dp))
+                    SectionTitle(
+                        title = "Завтра · ${EventFormat.shortDate(tomorrowDate)}",
+                        count = EventFormat.countsCompact(snapshot.tomorrow)
+                    )
+                    Spacer(modifier = GlanceModifier.height(5.dp))
+                    val tomorrowShown = snapshot.tomorrow.take(remainingBudget)
+                    SlotList(tomorrowShown, now, showClients, allowTwoLines = false)
+                    val tomorrowHidden = snapshot.tomorrow.size - tomorrowShown.size
+                    if (tomorrowHidden > 0) {
+                        Spacer(modifier = GlanceModifier.height(4.dp))
+                        MoreRow("Ещё $tomorrowHidden завтра →")
+                    }
+                }
+            }
             return@Column
         }
 
-        if (hero.start.take(10) != snapshot.date) {
-            Text(
-                text = if (today.isEmpty()) "Сегодня свободно" else "На сегодня всё",
-                style = ts(color = pal.muted, fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-            Spacer(modifier = GlanceModifier.height(6.dp))
+        // Evening / free today: show at most 1 recent past event + next upcoming Hero.
+        val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
+        val statusTitle = if (snapshot.events.isEmpty()) "Сегодня свободно" else "На сегодня всё"
+        val next = nearestEvent(snapshot, now)
+
+        if (next == null) {
+            if (recentPast != null) {
+                Text(
+                    text = statusTitle,
+                    style = ts(WidgetPalette.muted, 11.sp, FontWeight.Bold),
+                    maxLines = 1
+                )
+                Spacer(modifier = GlanceModifier.height(6.dp))
+                EventSlotRow(recentPast, now, showClients, showMetaLine = false)
+                Spacer(modifier = GlanceModifier.height(8.dp))
+            }
+            EmptyState(statusTitle, "На ближайшие дни событий нет")
+            return@Column
         }
 
-        Hero(hero, now, pal, night)
-        Spacer(modifier = GlanceModifier.height(10.dp))
+        val nextDate = next.start.take(10)
+        val headerLabel = if (recentPast != null && widgetHeightDp < 245f) {
+            "$statusTitle · последнее ${EventFormat.hhmm(recentPast.start)}"
+        } else {
+            statusTitle
+        }
+        Text(
+            text = headerLabel,
+            style = ts(WidgetPalette.muted, 11.sp, FontWeight.Bold),
+            maxLines = 1
+        )
 
-        val rest = today
-            .filter { it.id != hero.id && isUpcoming(it, now) }
-            .ifEmpty { if (hero.start.take(10) == snapshot.date) emptyList() else snapshot.tomorrow.filter { it.id != hero.id } }
-
-        val shown = rest.take((maxRows - 1).coerceAtLeast(1))
-        shown.forEach { event ->
-            EventRow(event, now, pal)
-            Spacer(modifier = GlanceModifier.height(6.dp))
+        if (recentPast != null && widgetHeightDp >= 245f) {
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            EventSlotRow(recentPast, now, showClients, showMetaLine = false)
         }
 
-        val hidden = rest.size - shown.size
+        Spacer(modifier = GlanceModifier.height(8.dp))
+        Hero(next, snapshot.date, now, showClients)
+
+        val sameDaySource = snapshot.week.firstOrNull { it.date == nextDate }?.events ?: snapshot.tomorrow
+        val afterNext = sameDaySource.filter { it.id != next.id && EventFormat.isUpcoming(it, now) }
+        val extraCap = if (recentPast != null && widgetHeightDp >= 245f) (maxExtraRows - 1).coerceAtLeast(0) else maxExtraRows
+        val shown = afterNext.take(extraCap)
+        if (shown.isNotEmpty()) {
+            Spacer(modifier = GlanceModifier.height(10.dp))
+            SlotList(shown, now, showClients, allowTwoLines = false)
+        }
+        val hidden = afterNext.size - shown.size
         if (hidden > 0) {
-            Text(
-                text = "ещё $hidden →",
-                modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>()),
-                style = ts(color = pal.muted, fontSize = 10.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            MoreRow("Ещё $hidden →")
         }
     }
 }
 
 @androidx.compose.runtime.Composable
-private fun Hero(event: ScheduleEvent, now: LocalDateTime, pal: Palette, night: Boolean) {
-    val accent = if (event.isStudy) pal.study else pal.work
-    val tag = if (event.isStudy) "Учёба" else "Работа"
+private fun Hero(
+    event: ScheduleEvent,
+    todayIso: String,
+    now: LocalDateTime,
+    showClients: Boolean
+) {
+    val accent = accentColor(event)
+    val softBg = softAccentColor(event)
+    val canceled = EventFormat.isCanceled(event)
+    val right = EventFormat.rightLabel(event, showClients)
+    val detail = EventFormat.metaLine(event, showClients, includeClientInLine = false)
+    val progress = EventFormat.eventProgress(event, now)
+
+    val topMeta = buildString {
+        append(EventFormat.categoryLabel(event, todayIso))
+        if (right != null) {
+            append(" · ")
+            append(right)
+        }
+    }
 
     Column(
         modifier = GlanceModifier
             .fillMaxWidth()
-            .background(ColorProvider(pal.heroTint))
-            .cornerRadius(20.dp)
-            .padding(12.dp)
+            .background(ImageProvider(heroDrawable(event)), ContentScale.FillBounds)
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.Vertical.CenterVertically
         ) {
+            Dot(barColor(event), 6)
+            Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
-                text = tag,
-                modifier = GlanceModifier
-                    .background(ColorProvider(accent.copy(alpha = if (night) 0.22f else 0.14f)))
-                    .cornerRadius(999.dp)
-                    .padding(start = 8.dp, top = 3.dp, end = 8.dp, bottom = 3.dp),
-                style = ts(color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                text = topMeta,
+                modifier = GlanceModifier.defaultWeight(),
+                style = ts(accent, 11.sp, FontWeight.Bold),
                 maxLines = 1
             )
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            CountdownPill(countdown(event, now), accent, pal)
+            Spacer(modifier = GlanceModifier.width(6.dp))
+            CountdownPill(EventFormat.countdown(event, now), accent, softBg)
         }
 
         Spacer(modifier = GlanceModifier.height(6.dp))
 
         Text(
-            text = event.title,
-            style = ts(color = pal.text, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+            text = EventFormat.displayTitle(event),
+            style = ts(if (canceled) WidgetPalette.pastText else WidgetPalette.text, 16.sp, FontWeight.Bold),
             maxLines = 2
         )
 
-        Spacer(modifier = GlanceModifier.height(6.dp))
+        Spacer(modifier = GlanceModifier.height(5.dp))
 
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Vertical.CenterVertically
-        ) {
-            Text(
-                text = timeRange(event),
-                style = ts(color = pal.muted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
+        val bottomLine = if (detail != null) "${EventFormat.timeRange(event)} · $detail" else EventFormat.timeRange(event)
+        Text(
+            text = bottomLine,
+            style = ts(WidgetPalette.muted, 11.5.sp, FontWeight.Medium),
+            maxLines = 1
+        )
+
+        if (progress != null) {
+            Spacer(modifier = GlanceModifier.height(7.dp))
+            LinearProgressIndicator(
+                progress = progress,
+                modifier = GlanceModifier.fillMaxWidth().height(3.5.dp).cornerRadius(999.dp),
+                color = barColor(event),
+                backgroundColor = WidgetPalette.track
             )
-            Spacer(modifier = GlanceModifier.defaultWeight())
-            val place = event.location?.takeIf { it.isNotBlank() }
-            if (place != null) Badge(place, pal)
         }
     }
 }
@@ -521,68 +760,74 @@ private fun Hero(event: ScheduleEvent, now: LocalDateTime, pal: Palette, night: 
 private fun TwoDaysBody(
     snapshot: WidgetSnapshot,
     now: LocalDateTime,
-    pal: Palette,
-    maxRows: Int
+    maxRows: Int,
+    showClients: Boolean
 ) {
-    val todayRows = (maxRows / 2).coerceAtLeast(1)
-    val tomorrowRows = (maxRows - todayRows).coerceAtLeast(1)
+    val todayUpcomingCount = snapshot.events.count { EventFormat.isUpcoming(it, now) }
+    val hasRecentPast = snapshot.events.any { !EventFormat.isUpcoming(it, now) }
+    val todayPotential = todayUpcomingCount + if (hasRecentPast) 1 else 0
+    val (todayBudget, tomorrowBudget) = splitBudget(maxRows, todayPotential, snapshot.tomorrow.size)
 
-    Column {
-        DaySection("Сегодня · ${shortDate(snapshot.date)}", snapshot.events, now, pal, todayRows)
-        if (snapshot.tomorrow.isNotEmpty()) {
-            Spacer(modifier = GlanceModifier.height(8.dp))
-            DaySection(
-                "Завтра · ${shortDate(snapshot.tomorrow.first().start.take(10))}",
-                snapshot.tomorrow,
-                now,
-                pal,
-                tomorrowRows
-            )
-        }
+    val todayShown = EventFormat.pickVisibleWithRecentPast(
+        events = snapshot.events,
+        now = now,
+        maxSlots = todayBudget
+    )
+
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        DaySection(
+            title = "Сегодня · ${EventFormat.shortDate(snapshot.date)}",
+            countText = EventFormat.countsLabel(snapshot.events),
+            shown = todayShown,
+            totalRelevant = snapshot.events.count { EventFormat.isUpcoming(it, now) }.coerceAtLeast(todayShown.size),
+            now = now,
+            showClients = showClients
+        )
+
+        Spacer(modifier = GlanceModifier.height(10.dp))
+
+        val tomorrowIso = snapshot.tomorrow.firstOrNull()?.start?.take(10)
+            ?: runCatching { LocalDate.parse(snapshot.date).plusDays(1).toString() }.getOrDefault("")
+        val tomorrowShown = snapshot.tomorrow.take(tomorrowBudget)
+        DaySection(
+            title = "Завтра · ${EventFormat.shortDate(tomorrowIso)}",
+            countText = EventFormat.countsLabel(snapshot.tomorrow),
+            shown = tomorrowShown,
+            totalRelevant = snapshot.tomorrow.size,
+            now = now,
+            showClients = showClients
+        )
     }
 }
 
 @androidx.compose.runtime.Composable
 private fun DaySection(
     title: String,
-    events: List<ScheduleEvent>,
+    countText: String,
+    shown: List<ScheduleEvent>,
+    totalRelevant: Int,
     now: LocalDateTime,
-    pal: Palette,
-    maxRows: Int
+    showClients: Boolean
 ) {
-    Column {
-        Row(
-            modifier = GlanceModifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Vertical.CenterVertically
-        ) {
-            Text(
-                text = title,
-                modifier = GlanceModifier.defaultWeight(),
-                style = ts(color = pal.muted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Text(
-                text = countsLabel(events),
-                style = ts(color = pal.faint, fontSize = 9.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1
-            )
-        }
-        Spacer(modifier = GlanceModifier.height(5.dp))
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        SectionTitle(title, countText)
+        Spacer(modifier = GlanceModifier.height(6.dp))
 
-        if (events.isEmpty()) {
-            EmptyLine("Свободно", pal)
+        if (shown.isEmpty()) {
+            Text(
+                text = "Свободно",
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .clickable(actionStartActivity<MainActivity>())
+                    .padding(vertical = 3.dp),
+                style = ts(WidgetPalette.faint, 12.sp, FontWeight.Medium),
+                maxLines = 1
+            )
         } else {
-            events.take(maxRows).forEach { event ->
-                EventRow(event, now, pal)
-                Spacer(modifier = GlanceModifier.height(5.dp))
-            }
-            if (events.size > maxRows) {
-                Text(
-                    text = "ещё ${events.size - maxRows} →",
-                    modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>()),
-                    style = ts(color = pal.faint, fontSize = 9.5.sp),
-                    maxLines = 1
-                )
+            SlotList(shown, now, showClients, allowTwoLines = false)
+            if (totalRelevant > shown.size) {
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                MoreRow("Ещё ${totalRelevant - shown.size} →")
             }
         }
     }
@@ -592,7 +837,6 @@ private fun DaySection(
 private fun WeekBody(
     snapshot: WidgetSnapshot,
     now: LocalDateTime,
-    pal: Palette,
     maxRows: Int
 ) {
     val week = snapshot.week.ifEmpty {
@@ -601,349 +845,417 @@ private fun WeekBody(
             DayEvents(snapshot.tomorrow.firstOrNull()?.start?.take(10) ?: "", snapshot.tomorrow)
         )
     }
+    val visible = week.take(maxRows)
 
-    Column {
-        week.take(maxRows).forEachIndexed { index, day ->
-            WeekRow(day, now, pal)
-            if (index < minOf(week.size, maxRows) - 1) {
-                Box(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(ColorProvider(pal.divider))
-                ) { }
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        visible.forEachIndexed { index, day ->
+            WeekRow(day, day.date == snapshot.date || index == 0, now)
+            if (index < visible.lastIndex) {
+                Spacer(modifier = GlanceModifier.height(6.dp))
             }
         }
-        if (week.size > maxRows) {
-            Text(
-                text = "ещё ${week.size - maxRows} дн. →",
-                modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>()),
-                style = ts(color = pal.faint, fontSize = 9.5.sp),
-                maxLines = 1
-            )
+        if (week.size > visible.size) {
+            Spacer(modifier = GlanceModifier.height(6.dp))
+            MoreRow("Ещё ${week.size - visible.size} дн. →")
         }
     }
 }
 
 @androidx.compose.runtime.Composable
-private fun WeekRow(day: DayEvents, now: LocalDateTime, pal: Palette) {
+private fun WeekRow(
+    day: DayEvents,
+    isToday: Boolean,
+    now: LocalDateTime
+) {
     val date = runCatching { LocalDate.parse(day.date) }.getOrNull()
-    val next = day.events.firstOrNull { isUpcoming(it, now) } ?: day.events.firstOrNull()
-
-    Row(
-        modifier = GlanceModifier.fillMaxWidth().padding(vertical = 5.dp),
-        verticalAlignment = Alignment.Vertical.CenterVertically
-    ) {
-        Column(modifier = GlanceModifier.width(42.dp)) {
-            Text(
-                text = weekdayShort(date),
-                style = ts(color = pal.faint, fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-            Text(
-                text = date?.dayOfMonth?.toString() ?: "—",
-                style = ts(color = pal.text, fontSize = 13.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1
-            )
-        }
-        Spacer(modifier = GlanceModifier.width(8.dp))
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                text = next?.title ?: "Свободно",
-                style = ts(
-                    color = if (next == null) pal.faint else pal.text,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
-                ),
-                maxLines = 1
-            )
-            if (next != null) {
-                Text(
-                    text = timeRange(next),
-                    style = ts(color = pal.muted, fontSize = 9.5.sp),
-                    maxLines = 1
-                )
-            }
-        }
-        Text(
-            text = countsLabel(day.events),
-            style = ts(color = pal.faint, fontSize = 9.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1
-        )
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun EventRow(event: ScheduleEvent, now: LocalDateTime, pal: Palette) {
-    val accent = if (event.isStudy) pal.study else pal.work
-    val past = !isUpcoming(event, now)
+    val lead = day.events.firstOrNull { EventFormat.isUpcoming(it, now) } ?: day.events.firstOrNull()
+    val span = EventFormat.daySpan(day.events)
+    val slots = EventFormat.buildTimelineSlots(day.events)
 
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
-            .background(ColorProvider(pal.rowTint))
-            .cornerRadius(16.dp)
-            .padding(10.dp),
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically
     ) {
+        var dateBadge = GlanceModifier
+            .width(38.dp)
+            .padding(vertical = 3.dp)
+        if (isToday) {
+            dateBadge = dateBadge
+                .background(WidgetPalette.todayChip)
+                .cornerRadius(10.dp)
+        }
+
+        Column(
+            modifier = dateBadge,
+            horizontalAlignment = Alignment.Horizontal.CenterHorizontally
+        ) {
+            Text(
+                text = EventFormat.weekdayShort(date),
+                style = ts(if (isToday) WidgetPalette.study else WidgetPalette.faint, 9.5.sp, FontWeight.Bold),
+                maxLines = 1
+            )
+            Text(
+                text = date?.dayOfMonth?.toString() ?: "—",
+                style = ts(if (isToday) WidgetPalette.study else WidgetPalette.text, 12.5.sp, FontWeight.Bold),
+                maxLines = 1
+            )
+        }
+
+        Spacer(modifier = GlanceModifier.width(10.dp))
+
+        Column(modifier = GlanceModifier.defaultWeight()) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically
+            ) {
+                Text(
+                    text = lead?.let { EventFormat.displayTitle(it) } ?: "Свободно",
+                    modifier = GlanceModifier.defaultWeight(),
+                    style = ts(
+                        color = if (lead == null) WidgetPalette.faint else WidgetPalette.text,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (lead == null) FontWeight.Normal else FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+                Spacer(modifier = GlanceModifier.width(6.dp))
+                Text(
+                    text = if (day.events.isEmpty()) "—" else EventFormat.countsCompact(day.events),
+                    style = ts(WidgetPalette.muted, 10.5.sp, FontWeight.Medium),
+                    maxLines = 1
+                )
+            }
+
+            Spacer(modifier = GlanceModifier.height(4.dp))
+
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Vertical.CenterVertically
+            ) {
+                WeekTimelineBar(
+                    slots = slots,
+                    modifier = GlanceModifier.defaultWeight()
+                )
+                if (span != null) {
+                    Spacer(modifier = GlanceModifier.width(8.dp))
+                    Text(
+                        text = span,
+                        style = ts(WidgetPalette.faint, 10.sp, FontWeight.Medium),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 30 half-hour slots (08:00–23:00) grouped in 3 equal rows of 10 so every Glance
+ * container respects the 10-child RemoteViews layout cap.
+ */
+@androidx.compose.runtime.Composable
+private fun WeekTimelineBar(
+    slots: List<EventFormat.TimelineSlot>,
+    modifier: GlanceModifier = GlanceModifier
+) {
+    Row(
+        modifier = modifier
+            .height(6.dp)
+            .background(WidgetPalette.track)
+            .cornerRadius(999.dp)
+    ) {
+        for (group in 0 until 3) {
+            Row(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+                val base = group * 10
+                for (offset in 0 until 10) {
+                    val slot = slots.getOrElse(base + offset) { EventFormat.TimelineSlot.FREE }
+                    when (slot) {
+                        EventFormat.TimelineSlot.FREE ->
+                            Box(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) { }
+                        EventFormat.TimelineSlot.STUDY ->
+                            Box(
+                                modifier = GlanceModifier
+                                    .defaultWeight()
+                                    .fillMaxHeight()
+                                    .background(WidgetPalette.studyBar)
+                            ) { }
+                        EventFormat.TimelineSlot.WORK ->
+                            Box(
+                                modifier = GlanceModifier
+                                    .defaultWeight()
+                                    .fillMaxHeight()
+                                    .background(WidgetPalette.workBar)
+                            ) { }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Clean Single-Level Slots
+// ---------------------------------------------------------------------------
+
+@androidx.compose.runtime.Composable
+private fun SlotList(
+    events: List<ScheduleEvent>,
+    now: LocalDateTime,
+    showClients: Boolean,
+    allowTwoLines: Boolean
+) {
+    Column(modifier = GlanceModifier.fillMaxWidth()) {
+        events.forEachIndexed { index, event ->
+            EventSlotRow(event, now, showClients, showMetaLine = allowTwoLines)
+            if (index < events.lastIndex) {
+                Spacer(modifier = GlanceModifier.height(6.dp))
+            }
+        }
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun EventSlotRow(
+    event: ScheduleEvent,
+    now: LocalDateTime,
+    showClients: Boolean,
+    showMetaLine: Boolean
+) {
+    val past = !EventFormat.isUpcoming(event, now)
+    val canceled = EventFormat.isCanceled(event)
+    val dimmed = past || canceled
+    val accent = if (dimmed) WidgetPalette.pastBar else barColor(event)
+    val right = when {
+        canceled -> "отмена"
+        past -> "прошло"
+        else -> EventFormat.rightLabel(event, showClients)
+    }
+    val meta = if (showMetaLine && !dimmed) {
+        EventFormat.metaLine(event, showClients, includeClientInLine = false)
+    } else {
+        null
+    }
+
+    Row(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.Vertical.CenterVertically
+    ) {
+        Text(
+            text = EventFormat.hhmm(event.start),
+            modifier = GlanceModifier.width(42.dp),
+            style = ts(if (dimmed) WidgetPalette.pastText else WidgetPalette.text, 12.5.sp, FontWeight.Bold),
+            maxLines = 1
+        )
+
         Box(
             modifier = GlanceModifier
                 .width(3.dp)
-                .height(28.dp)
-                .background(ColorProvider(if (past) pal.faint else accent))
+                .height(if (meta != null) 28.dp else 18.dp)
+                .background(accent)
                 .cornerRadius(2.dp)
         ) { }
+
         Spacer(modifier = GlanceModifier.width(8.dp))
+
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
-                text = event.title,
+                text = EventFormat.displayTitle(event),
                 style = ts(
-                    color = if (past) pal.muted else pal.text,
-                    fontSize = 12.5.sp,
+                    color = if (dimmed) WidgetPalette.pastText else WidgetPalette.text,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 ),
                 maxLines = 1
             )
-            Text(
-                text = timeRange(event),
-                style = ts(color = pal.muted, fontSize = 10.sp),
-                maxLines = 1
-            )
+            if (meta != null) {
+                Text(
+                    text = meta,
+                    style = ts(WidgetPalette.faint, 11.sp),
+                    maxLines = 1
+                )
+            }
         }
-        event.location?.takeIf { it.isNotBlank() }?.let { place ->
+
+        if (right != null) {
+            Spacer(modifier = GlanceModifier.width(8.dp))
             Text(
-                text = place,
-                style = ts(color = pal.faint, fontSize = 9.sp),
+                text = right,
+                style = ts(if (dimmed) WidgetPalette.pastText else WidgetPalette.muted, 11.sp, FontWeight.Medium),
                 maxLines = 1
             )
         }
     }
 }
 
+// ---------------------------------------------------------------------------
+// Small Building Blocks & Helpers
+// ---------------------------------------------------------------------------
+
 @androidx.compose.runtime.Composable
-private fun Footer(pal: Palette) {
+private fun SectionTitle(title: String, count: String) {
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.Vertical.CenterVertically
     ) {
-        Dot(pal.study, 5)
-        Spacer(modifier = GlanceModifier.width(4.dp))
         Text(
-            text = "Учёба",
-            style = ts(color = pal.faint, fontSize = 9.sp, fontWeight = FontWeight.Medium),
+            text = title,
+            modifier = GlanceModifier.defaultWeight(),
+            style = ts(WidgetPalette.muted, 11.sp, FontWeight.Bold),
             maxLines = 1
         )
-        Spacer(modifier = GlanceModifier.width(9.dp))
-        Dot(pal.work, 5)
-        Spacer(modifier = GlanceModifier.width(4.dp))
         Text(
-            text = "Работа",
-            style = ts(color = pal.faint, fontSize = 9.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1
-        )
-        Spacer(modifier = GlanceModifier.defaultWeight())
-        Text(
-            text = "Открыть",
-            modifier = GlanceModifier.clickable(actionStartActivity<MainActivity>()),
-            style = ts(color = pal.muted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+            text = count,
+            style = ts(WidgetPalette.faint, 10.5.sp, FontWeight.Medium),
             maxLines = 1
         )
     }
 }
 
-// ---------------------------------------------------------------------------
-// Small building blocks
-// ---------------------------------------------------------------------------
+@androidx.compose.runtime.Composable
+private fun MoreRow(text: String) {
+    Text(
+        text = text,
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(vertical = 2.dp),
+        style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
+        maxLines = 1
+    )
+}
 
 @androidx.compose.runtime.Composable
-private fun Dot(color: Color, sizeDp: Int) {
+private fun EmptyState(title: String, subtitle: String) {
+    Column(
+        modifier = GlanceModifier
+            .fillMaxWidth()
+            .background(ImageProvider(R.drawable.widget_hero), ContentScale.FillBounds)
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(14.dp)
+    ) {
+        Text(
+            text = title,
+            style = ts(WidgetPalette.text, 14.sp, FontWeight.Bold),
+            maxLines = 1
+        )
+        Spacer(modifier = GlanceModifier.height(3.dp))
+        Text(
+            text = subtitle,
+            style = ts(WidgetPalette.muted, 11.5.sp),
+            maxLines = 1
+        )
+    }
+}
+
+@androidx.compose.runtime.Composable
+private fun Dot(color: ColorProvider, sizeDp: Int) {
     Box(
         modifier = GlanceModifier
             .width(sizeDp.dp)
             .height(sizeDp.dp)
-            .background(ColorProvider(color))
+            .background(color)
             .cornerRadius((sizeDp / 2).dp)
     ) { }
 }
 
 @androidx.compose.runtime.Composable
-private fun CountdownPill(text: String, accent: Color, pal: Palette) {
+private fun CountdownPill(text: String, accent: ColorProvider, softBg: ColorProvider) {
     Text(
         text = text,
         modifier = GlanceModifier
-            .background(ColorProvider(pal.pillTint))
+            .background(softBg)
             .cornerRadius(999.dp)
-            .padding(start = 8.dp, top = 3.dp, end = 8.dp, bottom = 3.dp),
-        style = ts(color = accent, fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+            .padding(horizontal = 8.dp, vertical = 2.5.dp),
+        style = ts(color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
         maxLines = 1
     )
 }
 
-@androidx.compose.runtime.Composable
-private fun Badge(text: String, pal: Palette) {
-    Text(
-        text = text,
-        modifier = GlanceModifier
-            .background(ColorProvider(pal.pillTint))
-            .cornerRadius(9.dp)
-            .padding(start = 7.dp, top = 2.dp, end = 7.dp, bottom = 2.dp),
-        style = ts(color = pal.muted, fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
-        maxLines = 1
-    )
+private fun heroDrawable(event: ScheduleEvent): Int = when {
+    EventFormat.isCanceled(event) -> R.drawable.widget_hero
+    event.isStudy -> R.drawable.widget_hero_study
+    else -> R.drawable.widget_hero_work
 }
 
-@androidx.compose.runtime.Composable
-private fun EmptyLine(text: String, pal: Palette) {
-    Text(
-        text = text,
-        style = ts(color = pal.faint, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-        maxLines = 1
-    )
+private fun accentColor(event: ScheduleEvent): ColorProvider = when {
+    EventFormat.isCanceled(event) -> WidgetPalette.pastText
+    event.isStudy -> WidgetPalette.study
+    else -> WidgetPalette.work
 }
 
-// ---------------------------------------------------------------------------
-// Time / labels
-// ---------------------------------------------------------------------------
+private fun barColor(event: ScheduleEvent): ColorProvider = when {
+    EventFormat.isCanceled(event) -> WidgetPalette.pastBar
+    event.isStudy -> WidgetPalette.studyBar
+    else -> WidgetPalette.workBar
+}
 
-private fun parse(value: String): LocalDateTime? =
-    runCatching { LocalDateTime.parse(value) }.getOrNull()
+private fun softAccentColor(event: ScheduleEvent): ColorProvider = when {
+    EventFormat.isCanceled(event) -> WidgetPalette.pastSoft
+    event.isStudy -> WidgetPalette.studySoft
+    else -> WidgetPalette.workSoft
+}
 
-private fun isUpcoming(event: ScheduleEvent, now: LocalDateTime): Boolean =
-    parse(event.end)?.isAfter(now) == true
+private fun compactStartLabel(event: ScheduleEvent, todayIso: String): String {
+    val date = event.start.take(10)
+    val hhmm = EventFormat.hhmm(event.start)
+    val tomorrow = runCatching { LocalDate.parse(todayIso).plusDays(1).toString() }.getOrDefault("")
+    return when (date) {
+        todayIso -> hhmm
+        tomorrow -> "Завтра · $hhmm"
+        else -> "${EventFormat.shortDate(date)} · $hhmm"
+    }
+}
+
+private fun splitBudget(total: Int, firstSize: Int, secondSize: Int): Pair<Int, Int> {
+    if (total <= 1) return 1 to 0
+    if (firstSize == 0) return 0 to (total - 1).coerceAtLeast(1)
+    if (secondSize == 0) return (total - 1).coerceAtLeast(1) to 0
+    if (firstSize + secondSize <= total) return firstSize to secondSize
+    val half = total / 2
+    return when {
+        firstSize <= half -> firstSize to (total - firstSize)
+        secondSize <= half -> (total - secondSize) to secondSize
+        else -> half to (total - half)
+    }
+}
 
 private fun nearestEvent(snapshot: WidgetSnapshot, now: LocalDateTime): ScheduleEvent? {
     val fromWeek = snapshot.week.asSequence()
         .flatMap { it.events.asSequence() }
-        .filter { isUpcoming(it, now) }
+        .filter { EventFormat.isUpcoming(it, now) && !EventFormat.isCanceled(it) }
         .minByOrNull { it.start }
     if (fromWeek != null) return fromWeek
     return (snapshot.events + snapshot.tomorrow)
-        .filter { isUpcoming(it, now) }
+        .filter { EventFormat.isUpcoming(it, now) && !EventFormat.isCanceled(it) }
         .minByOrNull { it.start }
         ?: (snapshot.events + snapshot.tomorrow).firstOrNull()
 }
 
-private fun hhmm(value: String): String {
-    val time = value.substringAfter('T', "")
-    return if (time.length >= 5) time.take(5) else value.takeLast(5)
-}
-
-private fun timeRange(event: ScheduleEvent): String = "${hhmm(event.start)} – ${hhmm(event.end)}"
-
-private fun countdown(event: ScheduleEvent, now: LocalDateTime): String {
-    val start = parse(event.start) ?: return ""
-    val end = parse(event.end) ?: start
-    if (!now.isBefore(start) && !now.isAfter(end)) return "сейчас"
-    if (now.isAfter(end)) return "прошло"
-
-    val minutes = Duration.between(now, start).toMinutes()
-    return when {
-        minutes < 1 -> "сейчас"
-        minutes < 60 -> "через $minutes мин"
-        minutes < 24 * 60 -> {
-            val h = minutes / 60
-            val m = minutes % 60
-            if (m == 0L) "через $h ч" else "через $h ч $m м"
-        }
-        else -> {
-            val days = minutes / (24 * 60)
-            val h = (minutes % (24 * 60)) / 60
-            if (h == 0L) "через $days д" else "через $days д $h ч"
-        }
-    }
-}
-
-private fun countdownShort(event: ScheduleEvent, now: LocalDateTime): String {
-    val start = parse(event.start) ?: return ""
-    val minutes = Duration.between(now, start).toMinutes()
-    return when {
-        minutes < 0 -> hhmm(event.start)
-        minutes < 60 -> "$minutes мин"
-        minutes < 24 * 60 -> "${minutes / 60} ч"
-        else -> "${minutes / (24 * 60)} д"
-    }
-}
-
-private fun categoryLabel(event: ScheduleEvent, today: String): String {
-    val kind = if (event.isStudy) "Учёба" else "Работа"
-    val date = event.start.take(10)
-    return when (date) {
-        today -> "$kind · Далее"
-        runCatching { LocalDate.parse(today).plusDays(1).toString() }.getOrDefault("") -> "$kind · Завтра"
-        else -> "$kind · ${shortDate(date)}"
-    }
-}
-
-private val MONTHS_SHORT = arrayOf(
-    "янв", "фев", "мар", "апр", "мая", "июн",
-    "июл", "авг", "сен", "окт", "ноя", "дек"
-)
-
-/** Header date, e.g. «Чт, 3 дек» — compact enough to leave room for the mode switcher. */
-private fun dayLabelShort(iso: String): String {
-    val date = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return "Сегодня"
-    return "${weekdayShort(date)}, ${date.dayOfMonth} ${MONTHS_SHORT[date.monthValue - 1]}"
-}
-
-private fun shortDate(iso: String): String {
-    val date = runCatching { LocalDate.parse(iso) }.getOrNull() ?: return "—"
-    return "${date.dayOfMonth} ${MONTHS_SHORT[date.monthValue - 1]}"
-}
-
-private fun weekdayShort(date: LocalDate?): String {
-    if (date == null) return "—"
-    return when (date.dayOfWeek.value) {
-        1 -> "Пн"
-        2 -> "Вт"
-        3 -> "Ср"
-        4 -> "Чт"
-        5 -> "Пт"
-        6 -> "Сб"
-        else -> "Вс"
-    }
-}
-
-private fun countsLabel(events: List<ScheduleEvent>): String {
-    if (events.isEmpty()) return "—"
-    val study = events.count { it.isStudy }
-    val work = events.count { !it.isStudy }
-    val parts = ArrayList<String>(2)
-    if (study > 0) parts += "$study ${plural(study, "пара", "пары", "пар")}"
-    if (work > 0) parts += "$work ${plural(work, "смена", "смены", "смен")}"
-    return parts.joinToString(" · ")
-}
-
-private fun plural(n: Int, one: String, few: String, many: String): String {
-    val mod10 = n % 10
-    val mod100 = n % 100
-    return when {
-        mod10 == 1 && mod100 != 11 -> one
-        mod10 in 2..4 && mod100 !in 12..14 -> few
-        else -> many
-    }
-}
-
-private fun syncText(snapshot: WidgetSnapshot): String {
+private fun syncWarningText(snapshot: WidgetSnapshot): String {
     if (snapshot.sonlineOk) {
         val time = runCatching {
             Instant.ofEpochMilli(snapshot.updatedAt)
                 .atZone(ZoneId.systemDefault())
                 .format(DateTimeFormatter.ofPattern("HH:mm"))
         }.getOrDefault("—")
-        return "Sonline · $time"
+        return "обновлено $time"
     }
     val message = snapshot.message?.removePrefix("Sonline: ")?.take(22)
-    return message?.takeIf { it.isNotBlank() } ?: "Sonline · нет связи"
+    return message?.takeIf { it.isNotBlank() } ?: "нет связи"
 }
 
-
-// Glance's TextStyle requires a ColorProvider; the palette keeps plain Colors.
 private fun ts(
-    color: Color,
+    color: ColorProvider,
     fontSize: androidx.compose.ui.unit.TextUnit,
     fontWeight: FontWeight = FontWeight.Normal
 ): TextStyle = TextStyle(
-    color = ColorProvider(color),
+    color = color,
     fontSize = fontSize,
     fontWeight = fontWeight
 )

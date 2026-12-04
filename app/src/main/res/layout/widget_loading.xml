@@ -2,14 +2,14 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B1220"
-    android:padding="14dp">
+    android:background="@drawable/widget_glass"
+    android:padding="16dp">
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:text="Расписание загружается…"
-        android:textColor="#94A3B8"
+        android:text="Обновление расписания…"
+        android:textColor="@color/muted"
         android:textSize="12sp" />
 </FrameLayout>

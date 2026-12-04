@@ -55,6 +55,10 @@ class AppPrefs(context: Context) {
         get() = p.getString("widget_mode", "TODAY") ?: "TODAY"
         set(value) = p.edit().putString("widget_mode", value).apply()
 
+    var showClientsInWidget: Boolean
+        get() = p.getBoolean("show_clients_in_widget", true)
+        set(value) = p.edit().putBoolean("show_clients_in_widget", value).apply()
+
     var finalStudent: String
         get() = p.getString("final_student", "") ?: ""
         set(value) = p.edit().putString("final_student", value).apply()

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0B0E14</color>
+    <color name="card">#141923</color>
+    <color name="card_subtle">#1D2432</color>
+    <color name="text">#F1F5F9</color>
+    <color name="muted">#94A3B8</color>
+    <color name="stroke">#262F40</color>
+    <color name="primary">#7CA4FF</color>
+    <color name="primary_container">#1E2E4F</color>
+    <color name="on_primary_container">#DBEAFE</color>
+    <color name="study">#7CA4FF</color>
+    <color name="study_soft">#247CA4FF</color>
+    <color name="work">#FBBF24</color>
+    <color name="work_soft">#24FBBF24</color>
+    <color name="sync">#34D399</color>
+    <color name="error">#F87171</color>
+    <color name="ic_launcher_background">#182032</color>
+</resources>
