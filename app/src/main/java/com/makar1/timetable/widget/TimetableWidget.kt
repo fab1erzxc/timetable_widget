@@ -52,18 +52,13 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-class TimetableWidget : GlanceAppWidget() {
+class TimetableWidget : GlanceAppWidget(R.layout.widget_error) {
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(
-            DpSize(140.dp, 60.dp),    // 1x2
-            DpSize(250.dp, 110.dp),   // 4x2
-            DpSize(250.dp, 180.dp),   // 4x3
-            DpSize(250.dp, 250.dp),   // 4x4
-            DpSize(250.dp, 320.dp),   // 4x5
-            DpSize(250.dp, 390.dp)    // 4x6
-        )
-    )
+    // Exact gives the composition the real widget size instead of a snapped bucket, and needs a
+    // single layout instead of one per candidate size. With SizeMode.Responsive Glance built a
+    // layout for every entry in the set (17 of them) on each update, which failed the whole
+    // update on device and left the launcher showing "Can't display content".
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val seeded = WidgetUpdater.seed(context, id)
@@ -142,6 +137,7 @@ private fun TimetableContent(
 ) {
     val zone = runCatching { ZoneId.of(snapshot.timezone) }.getOrDefault(ZoneId.systemDefault())
     val now = LocalDateTime.now(zone)
+    // SizeMode.Exact -> LocalSize is the real widget area, not a snapped bucket.
     val size = LocalSize.current
     val nearest = nearestEvent(snapshot, now)
 
@@ -153,29 +149,40 @@ private fun TimetableContent(
         ) { }
 
         when {
-            size.width < 210.dp -> Compact1x2(snapshot, nearest, now, size, showClients)
-            size.height < 150.dp -> Wide4x2(snapshot, nearest, now, size, showClients)
+            size.width < 210.dp || size.height < 92.dp ->
+                CompactCard(snapshot, nearest, now, size)
+            size.height < 150.dp -> Wide4x2(snapshot, nearest, now, showClients)
             else -> FullContent(snapshot, mode, now, size, showClients)
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 1x2 Compact
+// Compact card: 1x2, 1x3, 1x4 and short wide tiles
 // ---------------------------------------------------------------------------
 
+/**
+ * One card for every small widget: [dot + start time + countdown] on the first line, the
+ * lesson/service name underneath. No end time and no client name on purpose — at this size they
+ * only steal characters from the title. Extra height grows and centres the title instead of
+ * adding rows, so 1x2, 1x3 and 1x4 read as the same card.
+ */
 @androidx.compose.runtime.Composable
-private fun Compact1x2(
+private fun CompactCard(
     snapshot: WidgetSnapshot,
     next: ScheduleEvent?,
     now: LocalDateTime,
-    size: DpSize,
-    showClients: Boolean
+    size: DpSize
 ) {
     val openApp = GlanceModifier.clickable(actionStartActivity<MainActivity>())
+    val height = size.height.value
+
     if (next == null) {
         Column(
-            modifier = GlanceModifier.fillMaxSize().then(openApp).padding(14.dp)
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .then(openApp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Text(
                 text = EventFormat.dayLabelShort(snapshot.date),
@@ -185,86 +192,71 @@ private fun Compact1x2(
             Spacer(modifier = GlanceModifier.defaultWeight())
             Text(
                 text = "Свободно",
-                style = ts(WidgetPalette.text, 15.5.sp, FontWeight.Bold),
+                style = ts(WidgetPalette.text, 14.sp, FontWeight.Bold),
                 maxLines = 1
             )
-            Spacer(modifier = GlanceModifier.height(2.dp))
-            Text(
-                text = "Нет ближайших событий",
-                style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
-                maxLines = 1
-            )
+            if (height >= 96f) {
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = "Нет ближайших событий",
+                    style = ts(WidgetPalette.muted, 10.5.sp, FontWeight.Medium),
+                    maxLines = 1
+                )
+            }
         }
         return
     }
 
     val accent = accentColor(next)
     val softBg = softAccentColor(next)
-    val startLabel = compactStartLabel(next, snapshot.date)
-
-    if (size.height < 92.dp) {
-        Row(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .then(openApp)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Vertical.CenterVertically
-        ) {
-            Dot(accent, 6)
-            Spacer(modifier = GlanceModifier.width(6.dp))
-            Text(
-                text = EventFormat.hhmm(next.start),
-                style = ts(WidgetPalette.text, 12.sp, FontWeight.Bold),
-                maxLines = 1
-            )
-            Spacer(modifier = GlanceModifier.width(7.dp))
-            Text(
-                text = EventFormat.displayTitle(next),
-                modifier = GlanceModifier.defaultWeight(),
-                style = ts(WidgetPalette.text, 12.5.sp, FontWeight.Medium),
-                maxLines = 1
-            )
-            Spacer(modifier = GlanceModifier.width(6.dp))
-            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
-        }
-        return
+    val titleSize = when {
+        height >= 150f -> 17.sp
+        height >= 100f -> 15.sp
+        else -> 13.sp
     }
+    val maxTitleLines = when {
+        height >= 150f -> 3
+        height < 76f -> 1
+        else -> 2
+    }
+    val centered = height >= 100f
 
     Column(
-        modifier = GlanceModifier.fillMaxSize().then(openApp).padding(14.dp)
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .then(openApp)
+            .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.Vertical.CenterVertically
         ) {
-            Dot(accent, 6)
-            Spacer(modifier = GlanceModifier.width(5.dp))
+            Dot(accent, 5)
+            Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
-                text = startLabel,
-                style = ts(accent, 11.sp, FontWeight.Bold),
+                text = EventFormat.hhmm(next.start),
+                style = ts(WidgetPalette.text, 11.5.sp, FontWeight.Bold),
                 maxLines = 1
             )
             Spacer(modifier = GlanceModifier.defaultWeight())
-            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
+            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg, compact = true)
         }
 
-        Spacer(modifier = GlanceModifier.defaultWeight())
+        if (centered) {
+            Spacer(modifier = GlanceModifier.defaultWeight())
+        } else {
+            Spacer(modifier = GlanceModifier.height(4.dp))
+        }
 
         Text(
             text = EventFormat.displayTitle(next),
-            style = ts(WidgetPalette.text, 15.sp, FontWeight.Bold),
-            maxLines = 2
+            style = ts(WidgetPalette.text, titleSize, FontWeight.Bold),
+            maxLines = maxTitleLines
         )
 
-        Spacer(modifier = GlanceModifier.defaultWeight())
-
-        val place = EventFormat.rightLabel(next, showClients)
-        val meta = if (place != null) "${EventFormat.timeRange(next)} · $place" else EventFormat.timeRange(next)
-        Text(
-            text = meta,
-            style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
-            maxLines = 1
-        )
+        if (centered) {
+            Spacer(modifier = GlanceModifier.defaultWeight())
+        }
     }
 }
 
@@ -277,67 +269,9 @@ private fun Wide4x2(
     snapshot: WidgetSnapshot,
     next: ScheduleEvent?,
     now: LocalDateTime,
-    size: DpSize,
     showClients: Boolean
 ) {
     val openApp = GlanceModifier.clickable(actionStartActivity<MainActivity>())
-
-    if (size.height < 92.dp) {
-        if (next == null) {
-            Row(
-                modifier = GlanceModifier.fillMaxSize().then(openApp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.Vertical.CenterVertically
-            ) {
-                Text(
-                    text = EventFormat.dayLabelShort(snapshot.date),
-                    style = ts(WidgetPalette.text, 13.sp, FontWeight.Bold),
-                    maxLines = 1
-                )
-                Spacer(modifier = GlanceModifier.width(10.dp))
-                Text(
-                    text = "Свободно",
-                    style = ts(WidgetPalette.muted, 12.5.sp, FontWeight.Medium),
-                    maxLines = 1
-                )
-            }
-            return
-        }
-        val accent = accentColor(next)
-        val softBg = softAccentColor(next)
-        Row(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .then(openApp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Vertical.CenterVertically
-        ) {
-            Dot(accent, 6)
-            Spacer(modifier = GlanceModifier.width(7.dp))
-            Text(
-                text = EventFormat.timeRange(next),
-                style = ts(WidgetPalette.muted, 11.5.sp, FontWeight.Bold),
-                maxLines = 1
-            )
-            Spacer(modifier = GlanceModifier.width(10.dp))
-            Text(
-                text = EventFormat.displayTitle(next),
-                modifier = GlanceModifier.defaultWeight(),
-                style = ts(WidgetPalette.text, 13.sp, FontWeight.Bold),
-                maxLines = 1
-            )
-            EventFormat.rightLabel(next, showClients)?.let { place ->
-                Spacer(modifier = GlanceModifier.width(8.dp))
-                Text(
-                    text = place,
-                    style = ts(WidgetPalette.muted, 11.sp, FontWeight.Medium),
-                    maxLines = 1
-                )
-            }
-            Spacer(modifier = GlanceModifier.width(8.dp))
-            CountdownPill(EventFormat.countdownShort(next, now), accent, softBg)
-        }
-        return
-    }
 
     val upcomingList = (snapshot.events + snapshot.tomorrow)
         .filter { EventFormat.isUpcoming(it, now) && it.id != next?.id }
@@ -475,10 +409,8 @@ private fun FullContent(
     size: DpSize,
     showClients: Boolean
 ) {
-    val height = if (size.height.value.isFinite()) size.height.value else 250f
-    val maxExtraToday = ((height - 160f) / 34f).toInt().coerceIn(1, 7)
-    val maxTwoDaysRows = ((height - 118f) / 33f).toInt().coerceIn(2, 10)
-    val maxWeekRows = ((height - 74f) / 36f).toInt().coerceIn(3, 7)
+    val bodyDp = WidgetBudget.bodyHeight(size.height.value, needsStatusLine(snapshot))
+    val widthDp = size.width.value.let { if (it.isFinite() && it > 0f) it else 250f }
 
     Column(
         modifier = GlanceModifier
@@ -489,17 +421,16 @@ private fun FullContent(
         Spacer(modifier = GlanceModifier.height(10.dp))
 
         when (mode) {
-            WidgetMode.TODAY -> TodayBody(snapshot, now, maxExtraToday, showClients, height)
-            WidgetMode.TWO_DAYS -> TwoDaysBody(snapshot, now, maxTwoDaysRows, showClients)
-            WidgetMode.WEEK -> WeekBody(snapshot, now, maxWeekRows)
+            WidgetMode.TODAY -> TodayBody(snapshot, now, bodyDp, widthDp, showClients)
+            WidgetMode.TWO_DAYS -> TwoDaysBody(snapshot, now, bodyDp, showClients)
+            WidgetMode.WEEK -> WeekBody(snapshot, now, bodyDp)
         }
     }
 }
 
 @androidx.compose.runtime.Composable
 private fun Header(snapshot: WidgetSnapshot, mode: WidgetMode) {
-    val stale = snapshot.updatedAt > 0L && (System.currentTimeMillis() - snapshot.updatedAt) > 2 * 60 * 60 * 1000L
-    val showStatusLine = !snapshot.sonlineOk || stale
+    val showStatusLine = needsStatusLine(snapshot)
 
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
@@ -574,59 +505,103 @@ private fun ModeSwitcher(mode: WidgetMode) {
 private fun TodayBody(
     snapshot: WidgetSnapshot,
     now: LocalDateTime,
-    maxExtraRows: Int,
-    showClients: Boolean,
-    widgetHeightDp: Float
+    bodyDp: Float,
+    widthDp: Float,
+    showClients: Boolean
 ) {
     val todayUpcoming = snapshot.events.filter { EventFormat.isUpcoming(it, now) }
+    val heroTextWidth = (widthDp - 60f).coerceAtLeast(80f)
 
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         if (todayUpcoming.isNotEmpty()) {
             val hero = todayUpcoming.first()
             Hero(hero, snapshot.date, now, showClients)
 
-            val slots = EventFormat.pickVisibleWithRecentPast(
-                events = snapshot.events,
-                now = now,
-                maxSlots = maxExtraRows,
-                excludeId = hero.id
+            val heroDp = WidgetBudget.heroHeight(
+                titleChars = EventFormat.displayTitle(hero).length,
+                textWidthDp = heroTextWidth,
+                hasProgress = EventFormat.eventProgress(hero, now) != null
             )
-            val detailedMeta = widgetHeightDp >= 280f && slots.size <= 3
+            val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
+            val restToday = todayUpcoming.drop(1)
+            // A two-line meta row is taller, so the budget has to know about it before counting.
+            val allowMeta = bodyDp >= 260f && restToday.size <= 3
+            val stepDp = if (allowMeta) WidgetBudget.ROW_META else WidgetBudget.ROW
+            val plan = planSlots(
+                spaceDp = bodyDp - heroDp - WidgetBudget.SECTION_GAP,
+                maxRows = Int.MAX_VALUE,
+                upcoming = restToday,
+                recentPast = recentPast,
+                stepDp = stepDp
+            )
 
-            if (slots.isNotEmpty()) {
-                Spacer(modifier = GlanceModifier.height(10.dp))
-                SlotList(slots, now, showClients, allowTwoLines = detailedMeta)
+            var usedDp = heroDp
+            if (!plan.isEmpty) usedDp += WidgetBudget.SECTION_GAP + plan.heightDp
+
+            // Everything today is visible: spend the leftover height on tomorrow, not on empty glass.
+            val tomorrowPlan = if (plan.hidden == 0 && !plan.showMore && snapshot.tomorrow.isNotEmpty()) {
+                planSlots(
+                    spaceDp = bodyDp - usedDp - WidgetBudget.SECTION_GAP - WidgetBudget.SECTION_TITLE,
+                    maxRows = Int.MAX_VALUE,
+                    upcoming = snapshot.tomorrow,
+                    recentPast = null
+                ).takeIf { !it.isEmpty }
+            } else {
+                null
+            }
+            if (tomorrowPlan != null) {
+                usedDp += WidgetBudget.SECTION_GAP + WidgetBudget.SECTION_TITLE + tomorrowPlan.heightDp
             }
 
-            val totalRest = todayUpcoming.size - 1
-            val shownUpcomingCount = slots.count { EventFormat.isUpcoming(it, now) }
-            val hidden = totalRest - shownUpcomingCount
-            if (hidden > 0) {
-                Spacer(modifier = GlanceModifier.height(4.dp))
-                MoreRow("Ещё $hidden →")
-            } else {
-                val remainingBudget = maxExtraRows - slots.size
-                if (remainingBudget >= 1 && widgetHeightDp >= 245f && snapshot.tomorrow.isNotEmpty()) {
-                    val tomorrowDate = snapshot.tomorrow.first().start.take(10)
-                    Spacer(modifier = GlanceModifier.height(10.dp))
-                    SectionTitle(
-                        title = "Завтра · ${EventFormat.shortDate(tomorrowDate)}",
-                        count = EventFormat.countsCompact(snapshot.tomorrow)
+            // Leftover height becomes air between rows, so a short day spreads instead of hanging.
+            val rowPaddingDp = 2f + WidgetBudget.rowPaddingBonus(
+                bodyDp - usedDp,
+                plan.events.size + (tomorrowPlan?.events?.size ?: 0)
+            )
+
+            if (!plan.isEmpty) {
+                Spacer(modifier = GlanceModifier.height(10.dp))
+                if (plan.events.isNotEmpty()) {
+                    SlotList(
+                        events = plan.events,
+                        now = now,
+                        showClients = showClients,
+                        allowTwoLines = allowMeta,
+                        rowPaddingDp = rowPaddingDp
                     )
-                    Spacer(modifier = GlanceModifier.height(5.dp))
-                    val tomorrowShown = snapshot.tomorrow.take(remainingBudget)
-                    SlotList(tomorrowShown, now, showClients, allowTwoLines = false)
-                    val tomorrowHidden = snapshot.tomorrow.size - tomorrowShown.size
-                    if (tomorrowHidden > 0) {
-                        Spacer(modifier = GlanceModifier.height(4.dp))
-                        MoreRow("Ещё $tomorrowHidden завтра →")
-                    }
+                }
+                if (plan.showMore) {
+                    Spacer(modifier = GlanceModifier.height(4.dp))
+                    MoreRow("Ещё ${plan.hidden} →")
+                }
+            }
+
+            if (tomorrowPlan != null) {
+                val tomorrowDate = snapshot.tomorrow.first().start.take(10)
+                Spacer(modifier = GlanceModifier.height(10.dp))
+                SectionTitle(
+                    title = "Завтра · ${EventFormat.shortDate(tomorrowDate)}",
+                    count = EventFormat.countsCompact(snapshot.tomorrow)
+                )
+                Spacer(modifier = GlanceModifier.height(5.dp))
+                if (tomorrowPlan.events.isNotEmpty()) {
+                    SlotList(
+                        events = tomorrowPlan.events,
+                        now = now,
+                        showClients = showClients,
+                        allowTwoLines = false,
+                        rowPaddingDp = rowPaddingDp
+                    )
+                }
+                if (tomorrowPlan.showMore) {
+                    Spacer(modifier = GlanceModifier.height(4.dp))
+                    MoreRow("Ещё ${tomorrowPlan.hidden} завтра →")
                 }
             }
             return@Column
         }
 
-        // Evening / free today: show at most 1 recent past event + next upcoming Hero.
+        // Nothing left today: status line, optional last event, then the nearest upcoming one.
         val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
         val statusTitle = if (snapshot.events.isEmpty()) "Сегодня свободно" else "На сегодня всё"
         val next = nearestEvent(snapshot, now)
@@ -646,8 +621,22 @@ private fun TodayBody(
             return@Column
         }
 
+        val heroDp = WidgetBudget.heroHeight(
+            titleChars = EventFormat.displayTitle(next).length,
+            textWidthDp = heroTextWidth,
+            hasProgress = EventFormat.eventProgress(next, now) != null
+        )
         val nextDate = next.start.take(10)
-        val headerLabel = if (recentPast != null && widgetHeightDp < 245f) {
+        val sameDaySource = (snapshot.week.firstOrNull { it.date == nextDate }?.events ?: snapshot.tomorrow)
+            .filter { it.id != next.id && EventFormat.isUpcoming(it, now) }
+
+        // A past row is only worth a line when it does not push the hero or the next rows out.
+        val followingDp = if (sameDaySource.isEmpty()) 0f else WidgetBudget.SECTION_GAP + WidgetBudget.ROW
+        val pastToShow = recentPast?.takeIf {
+            bodyDp - 13f - 4f - WidgetBudget.ROW - 8f - heroDp - followingDp >= 0f
+        }
+
+        val headerLabel = if (recentPast != null && pastToShow == null) {
             "$statusTitle · последнее ${EventFormat.hhmm(recentPast.start)}"
         } else {
             statusTitle
@@ -657,27 +646,44 @@ private fun TodayBody(
             style = ts(WidgetPalette.muted, 11.sp, FontWeight.Bold),
             maxLines = 1
         )
+        var usedDp = 13f
 
-        if (recentPast != null && widgetHeightDp >= 245f) {
+        if (pastToShow != null) {
             Spacer(modifier = GlanceModifier.height(4.dp))
-            EventSlotRow(recentPast, now, showClients, showMetaLine = false)
+            EventSlotRow(pastToShow, now, showClients, showMetaLine = false)
+            usedDp += 4f + WidgetBudget.ROW
         }
 
         Spacer(modifier = GlanceModifier.height(8.dp))
+        usedDp += 8f
         Hero(next, snapshot.date, now, showClients)
+        usedDp += heroDp
 
-        val sameDaySource = snapshot.week.firstOrNull { it.date == nextDate }?.events ?: snapshot.tomorrow
-        val afterNext = sameDaySource.filter { it.id != next.id && EventFormat.isUpcoming(it, now) }
-        val extraCap = if (recentPast != null && widgetHeightDp >= 245f) (maxExtraRows - 1).coerceAtLeast(0) else maxExtraRows
-        val shown = afterNext.take(extraCap)
-        if (shown.isNotEmpty()) {
+        val plan = planSlots(
+            spaceDp = bodyDp - usedDp - WidgetBudget.SECTION_GAP,
+            maxRows = Int.MAX_VALUE,
+            upcoming = sameDaySource,
+            recentPast = null
+        )
+        if (!plan.isEmpty) {
             Spacer(modifier = GlanceModifier.height(10.dp))
-            SlotList(shown, now, showClients, allowTwoLines = false)
-        }
-        val hidden = afterNext.size - shown.size
-        if (hidden > 0) {
-            Spacer(modifier = GlanceModifier.height(4.dp))
-            MoreRow("Ещё $hidden →")
+            if (plan.events.isNotEmpty()) {
+                val bonus = WidgetBudget.rowPaddingBonus(
+                    bodyDp - usedDp - WidgetBudget.SECTION_GAP,
+                    plan.events.size
+                )
+                SlotList(
+                    events = plan.events,
+                    now = now,
+                    showClients = showClients,
+                    allowTwoLines = false,
+                    rowPaddingDp = 2f + bonus
+                )
+            }
+            if (plan.showMore) {
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                MoreRow("Ещё ${plan.hidden} →")
+            }
         }
     }
 }
@@ -760,43 +766,65 @@ private fun Hero(
 private fun TwoDaysBody(
     snapshot: WidgetSnapshot,
     now: LocalDateTime,
-    maxRows: Int,
+    bodyDp: Float,
     showClients: Boolean
 ) {
-    val todayUpcomingCount = snapshot.events.count { EventFormat.isUpcoming(it, now) }
-    val hasRecentPast = snapshot.events.any { !EventFormat.isUpcoming(it, now) }
-    val todayPotential = todayUpcomingCount + if (hasRecentPast) 1 else 0
-    val (todayBudget, tomorrowBudget) = splitBudget(maxRows, todayPotential, snapshot.tomorrow.size)
+    val upcomingToday = snapshot.events.filter { EventFormat.isUpcoming(it, now) }
+    val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
+    val todayNeed = upcomingToday.size + if (recentPast != null) 1 else 0
+    val tomorrowNeed = snapshot.tomorrow.size
 
-    val todayShown = EventFormat.pickVisibleWithRecentPast(
-        events = snapshot.events,
-        now = now,
-        maxSlots = todayBudget
+    // The layout already paid for the sections and for every "Ещё N →" line it will print.
+    val layout = WidgetBudget.twoDayLayout(bodyDp, todayNeed, tomorrowNeed)
+    val fixedDp = WidgetBudget.SECTION_TITLE * 2 + WidgetBudget.SECTION_GAP + WidgetBudget.SAFETY
+
+    val todayPlan = planSlots(
+        spaceDp = layout.todayRows * WidgetBudget.ROW + WidgetBudget.SAFETY +
+            (if (layout.todayHasMore) WidgetBudget.MORE else 0f),
+        maxRows = layout.todayRows,
+        upcoming = upcomingToday,
+        recentPast = recentPast
+    )
+    val tomorrowPlan = planSlots(
+        spaceDp = layout.tomorrowRows * WidgetBudget.ROW + WidgetBudget.SAFETY +
+            (if (layout.tomorrowHasMore) WidgetBudget.MORE else 0f),
+        maxRows = layout.tomorrowRows,
+        upcoming = snapshot.tomorrow,
+        recentPast = null
+    )
+
+    val surplusDp = bodyDp - fixedDp - todayPlan.heightDp - tomorrowPlan.heightDp
+    val rowPaddingDp = 2f + WidgetBudget.rowPaddingBonus(
+        surplusDp,
+        todayPlan.events.size + tomorrowPlan.events.size
     )
 
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         DaySection(
             title = "Сегодня · ${EventFormat.shortDate(snapshot.date)}",
             countText = EventFormat.countsLabel(snapshot.events),
-            shown = todayShown,
-            totalRelevant = snapshot.events.count { EventFormat.isUpcoming(it, now) }.coerceAtLeast(todayShown.size),
+            plan = todayPlan,
+            moreLabel = "Ещё ${todayPlan.hidden} →",
             now = now,
-            showClients = showClients
+            showClients = showClients,
+            rowPaddingDp = rowPaddingDp
         )
 
-        Spacer(modifier = GlanceModifier.height(10.dp))
-
-        val tomorrowIso = snapshot.tomorrow.firstOrNull()?.start?.take(10)
-            ?: runCatching { LocalDate.parse(snapshot.date).plusDays(1).toString() }.getOrDefault("")
-        val tomorrowShown = snapshot.tomorrow.take(tomorrowBudget)
-        DaySection(
-            title = "Завтра · ${EventFormat.shortDate(tomorrowIso)}",
-            countText = EventFormat.countsLabel(snapshot.tomorrow),
-            shown = tomorrowShown,
-            totalRelevant = snapshot.tomorrow.size,
-            now = now,
-            showClients = showClients
-        )
+        // With no row left the section would only print "Свободно" — skip it instead of clipping.
+        if (layout.tomorrowRows > 0 || snapshot.tomorrow.isEmpty()) {
+            Spacer(modifier = GlanceModifier.height(10.dp))
+            val tomorrowIso = snapshot.tomorrow.firstOrNull()?.start?.take(10)
+                ?: runCatching { LocalDate.parse(snapshot.date).plusDays(1).toString() }.getOrDefault("")
+            DaySection(
+                title = "Завтра · ${EventFormat.shortDate(tomorrowIso)}",
+                countText = EventFormat.countsLabel(snapshot.tomorrow),
+                plan = tomorrowPlan,
+                moreLabel = "Ещё ${tomorrowPlan.hidden} →",
+                now = now,
+                showClients = showClients,
+                rowPaddingDp = rowPaddingDp
+            )
+        }
     }
 }
 
@@ -804,16 +832,17 @@ private fun TwoDaysBody(
 private fun DaySection(
     title: String,
     countText: String,
-    shown: List<ScheduleEvent>,
-    totalRelevant: Int,
+    plan: SlotPlan,
+    moreLabel: String,
     now: LocalDateTime,
-    showClients: Boolean
+    showClients: Boolean,
+    rowPaddingDp: Float
 ) {
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         SectionTitle(title, countText)
         Spacer(modifier = GlanceModifier.height(6.dp))
 
-        if (shown.isEmpty()) {
+        if (plan.events.isEmpty()) {
             Text(
                 text = "Свободно",
                 modifier = GlanceModifier
@@ -824,11 +853,18 @@ private fun DaySection(
                 maxLines = 1
             )
         } else {
-            SlotList(shown, now, showClients, allowTwoLines = false)
-            if (totalRelevant > shown.size) {
-                Spacer(modifier = GlanceModifier.height(4.dp))
-                MoreRow("Ещё ${totalRelevant - shown.size} →")
-            }
+            SlotList(
+                events = plan.events,
+                now = now,
+                showClients = showClients,
+                allowTwoLines = false,
+                rowPaddingDp = rowPaddingDp
+            )
+        }
+
+        if (plan.showMore) {
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            MoreRow(moreLabel)
         }
     }
 }
@@ -837,7 +873,7 @@ private fun DaySection(
 private fun WeekBody(
     snapshot: WidgetSnapshot,
     now: LocalDateTime,
-    maxRows: Int
+    bodyDp: Float
 ) {
     val week = snapshot.week.ifEmpty {
         listOf(
@@ -845,7 +881,16 @@ private fun WeekBody(
             DayEvents(snapshot.tomorrow.firstOrNull()?.start?.take(10) ?: "", snapshot.tomorrow)
         )
     }
-    val visible = week.take(maxRows)
+    val visible = week
+        .take(WidgetBudget.weekRows(bodyDp))
+        .let { rows ->
+            // Reserve a line for "Ещё N дн. →" when the week does not fit as a whole.
+            if (rows.size < week.size) {
+                week.take(WidgetBudget.weekRows(bodyDp - WidgetBudget.MORE).coerceAtLeast(1))
+            } else {
+                rows
+            }
+        }
 
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         visible.forEachIndexed { index, day ->
@@ -1005,11 +1050,12 @@ private fun SlotList(
     events: List<ScheduleEvent>,
     now: LocalDateTime,
     showClients: Boolean,
-    allowTwoLines: Boolean
+    allowTwoLines: Boolean,
+    rowPaddingDp: Float = 2f
 ) {
     Column(modifier = GlanceModifier.fillMaxWidth()) {
         events.forEachIndexed { index, event ->
-            EventSlotRow(event, now, showClients, showMetaLine = allowTwoLines)
+            EventSlotRow(event, now, showClients, showMetaLine = allowTwoLines, rowPaddingDp = rowPaddingDp)
             if (index < events.lastIndex) {
                 Spacer(modifier = GlanceModifier.height(6.dp))
             }
@@ -1022,7 +1068,8 @@ private fun EventSlotRow(
     event: ScheduleEvent,
     now: LocalDateTime,
     showClients: Boolean,
-    showMetaLine: Boolean
+    showMetaLine: Boolean,
+    rowPaddingDp: Float = 2f
 ) {
     val past = !EventFormat.isUpcoming(event, now)
     val canceled = EventFormat.isCanceled(event)
@@ -1043,7 +1090,7 @@ private fun EventSlotRow(
         modifier = GlanceModifier
             .fillMaxWidth()
             .clickable(actionStartActivity<MainActivity>())
-            .padding(vertical = 2.dp),
+            .padding(vertical = rowPaddingDp.dp),
         verticalAlignment = Alignment.Vertical.CenterVertically
     ) {
         Text(
@@ -1165,14 +1212,26 @@ private fun Dot(color: ColorProvider, sizeDp: Int) {
 }
 
 @androidx.compose.runtime.Composable
-private fun CountdownPill(text: String, accent: ColorProvider, softBg: ColorProvider) {
+private fun CountdownPill(
+    text: String,
+    accent: ColorProvider,
+    softBg: ColorProvider,
+    compact: Boolean = false
+) {
     Text(
         text = text,
         modifier = GlanceModifier
             .background(softBg)
             .cornerRadius(999.dp)
-            .padding(horizontal = 8.dp, vertical = 2.5.dp),
-        style = ts(color = accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+            .padding(
+                horizontal = if (compact) 6.dp else 8.dp,
+                vertical = if (compact) 2.dp else 2.5.dp
+            ),
+        style = ts(
+            color = accent,
+            fontSize = if (compact) 10.sp else 10.5.sp,
+            fontWeight = FontWeight.Bold
+        ),
         maxLines = 1
     )
 }
@@ -1201,28 +1260,53 @@ private fun softAccentColor(event: ScheduleEvent): ColorProvider = when {
     else -> WidgetPalette.workSoft
 }
 
-private fun compactStartLabel(event: ScheduleEvent, todayIso: String): String {
-    val date = event.start.take(10)
-    val hhmm = EventFormat.hhmm(event.start)
-    val tomorrow = runCatching { LocalDate.parse(todayIso).plusDays(1).toString() }.getOrDefault("")
-    return when (date) {
-        todayIso -> hhmm
-        tomorrow -> "Завтра · $hhmm"
-        else -> "${EventFormat.shortDate(date)} · $hhmm"
-    }
+/** Events that fit into a slot list, plus what had to be left out. */
+private class SlotPlan(
+    val events: List<ScheduleEvent>,
+    val hidden: Int,
+    val showMore: Boolean,
+    val heightDp: Float
+) {
+    val isEmpty: Boolean get() = events.isEmpty() && !showMore
 }
 
-private fun splitBudget(total: Int, firstSize: Int, secondSize: Int): Pair<Int, Int> {
-    if (total <= 1) return 1 to 0
-    if (firstSize == 0) return 0 to (total - 1).coerceAtLeast(1)
-    if (secondSize == 0) return (total - 1).coerceAtLeast(1) to 0
-    if (firstSize + secondSize <= total) return firstSize to secondSize
-    val half = total / 2
-    return when {
-        firstSize <= half -> firstSize to (total - firstSize)
-        secondSize <= half -> (total - secondSize) to secondSize
-        else -> half to (total - half)
+/**
+ * Fits [upcoming] rows and an optional trailing "Ещё N →" into [spaceDp].
+ * Only one recent past event is added, and only once every upcoming event already fits.
+ */
+private fun planSlots(
+    spaceDp: Float,
+    maxRows: Int,
+    upcoming: List<ScheduleEvent>,
+    recentPast: ScheduleEvent?,
+    stepDp: Float = WidgetBudget.ROW
+): SlotPlan {
+    if (spaceDp <= 0f || maxRows <= 0) {
+        return SlotPlan(emptyList(), upcoming.size, false, 0f)
     }
+    val capacity = minOf(WidgetBudget.rowCapacity(spaceDp, stepDp), maxRows)
+    if (capacity <= 0) {
+        return SlotPlan(
+            events = emptyList(),
+            hidden = upcoming.size,
+            showMore = upcoming.isNotEmpty() && spaceDp >= WidgetBudget.MORE,
+            heightDp = 0f
+        )
+    }
+    if (upcoming.size <= capacity) {
+        val withPast = recentPast != null && upcoming.size + 1 <= capacity
+        val events = if (withPast) listOf(recentPast) + upcoming else upcoming
+        return SlotPlan(events, 0, false, events.size * stepDp)
+    }
+    // Every row is filled first; the "Ещё N →" line is printed only when it fits on top.
+    val visible = capacity
+    val showMore = visible * stepDp + WidgetBudget.MORE <= spaceDp + WidgetBudget.SAFETY
+    return SlotPlan(
+        events = upcoming.take(visible),
+        hidden = upcoming.size - visible,
+        showMore = showMore,
+        heightDp = visible * stepDp + if (showMore) WidgetBudget.MORE else 0f
+    )
 }
 
 private fun nearestEvent(snapshot: WidgetSnapshot, now: LocalDateTime): ScheduleEvent? {
@@ -1236,6 +1320,13 @@ private fun nearestEvent(snapshot: WidgetSnapshot, now: LocalDateTime): Schedule
         .minByOrNull { it.start }
         ?: (snapshot.events + snapshot.tomorrow).firstOrNull()
 }
+
+/** The status line under the date is shown only when something is actually wrong. */
+private fun needsStatusLine(snapshot: WidgetSnapshot): Boolean =
+    !snapshot.sonlineOk || syncIsStale(snapshot)
+
+private fun syncIsStale(snapshot: WidgetSnapshot): Boolean =
+    snapshot.updatedAt > 0L && (System.currentTimeMillis() - snapshot.updatedAt) > 2 * 60 * 60 * 1000L
 
 private fun syncWarningText(snapshot: WidgetSnapshot): String {
     if (snapshot.sonlineOk) {
