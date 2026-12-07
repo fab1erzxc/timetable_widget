@@ -161,6 +161,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.resetButton).setOnClickListener {
             studyRepo.resetToSample()
+            RefreshScheduler.scheduleMidnight(this)
             renderStudyInfo()
             refreshNow()
             toast("Расписание учёбы сброшено к примеру")
@@ -401,6 +402,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     val study = FinalScheduleConverter.toStudySchedule(schedule, start, end)
                     studyRepo.save(study)
+                    RefreshScheduler.scheduleMidnight(this@MainActivity)
                     prefs.finalStudent = student
                     prefs.semesterStart = start.toString()
                     prefs.semesterEnd = end.toString()
@@ -771,6 +773,7 @@ class MainActivity : AppCompatActivity() {
                 ?.bufferedReader()?.use { it.readText() }
                 ?: error("Не удалось прочитать файл")
             val parsed = studyRepo.save(text)
+            RefreshScheduler.scheduleMidnight(this)
             renderStudyInfo()
             refreshNow()
             toast("Импортировано занятий: ${parsed.lessons.size}")

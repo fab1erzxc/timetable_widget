@@ -45,6 +45,20 @@ internal fun Preferences?.toWidgetSnapshot(): WidgetSnapshot? =
         ?.takeIf { it.isNotBlank() }
         ?.let { runCatching { WidgetState.json.decodeFromString<WidgetSnapshot>(it) }.getOrNull() }
 
+/**
+ * Picks the newer snapshot between Glance state and the session seed.
+ * Compares calendar date before timestamp so a midnight seed with an unchanged `updatedAt`
+ * never loses to yesterday's state.
+ */
+internal fun freshestSnapshot(fromState: WidgetSnapshot?, seeded: WidgetSnapshot?): WidgetSnapshot =
+    when {
+        fromState == null -> seeded ?: WidgetSnapshot()
+        seeded == null -> fromState
+        fromState.date != seeded.date -> if (fromState.date > seeded.date) fromState else seeded
+        fromState.updatedAt >= seeded.updatedAt -> fromState
+        else -> seeded
+    }
+
 /** Pushes the current schedule and mode into every widget instance and redraws them. */
 internal object WidgetUpdater {
 

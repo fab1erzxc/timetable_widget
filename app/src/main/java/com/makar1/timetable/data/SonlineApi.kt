@@ -1,5 +1,6 @@
 package com.makar1.timetable.data
 
+import com.makar1.timetable.util.TimeUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -92,10 +93,10 @@ class SonlineApi {
                 throw IOException("HTTP ${response.code}: ${text.take(300)}")
             }
 
-            val result = json.optString("result")
+            val result = json.text("result")
             if (!response.isSuccessful || result == "error") {
-                val code = json.optString("code")
-                val message = json.optString("message").ifBlank {
+                val code = json.text("code")
+                val message = json.text("message").ifBlank {
                     "HTTP ${response.code}" + if (code.isNotBlank()) " ($code)" else ""
                 }
                 throw ApiException(code, message, response.code)
@@ -110,21 +111,21 @@ class SonlineApi {
             .put("password", password)
         val response = execute("POST", "login", token = null, body = body)
         val data = response.json.optJSONObject("data")
-            ?: throw ApiException("empty-data", response.json.optString("message", "Пустой ответ сервера"))
+            ?: throw ApiException("empty-data", response.json.text("message").ifBlank { "Пустой ответ сервера" })
 
-        val token = data.optString("token")
+        val token = data.text("token")
         if (token.isBlank()) {
             throw ApiException(
                 "no-token",
-                data.optString("message", "Сервер не вернул токен доступа"),
+                data.text("message").ifBlank { "Сервер не вернул токен доступа" },
                 response.httpCode
             )
         }
 
         return SonlineUser(
             id = data.optLong("id"),
-            login = data.optString("login", login),
-            name = data.optString("name").ifBlank { login },
+            login = data.text("login").ifBlank { login },
+            name = data.text("name").ifBlank { login },
             token = token,
             staffId = data.optLong("staff_id"),
             isMaster = data.optBoolean("is_master")
@@ -146,8 +147,8 @@ class SonlineApi {
             if (id == 0L) continue
             result += SonlinePlace(
                 id = id,
-                title = item.optString("title").ifBlank { item.optString("name", "Салон") },
-                address = item.optString("address")
+                title = item.text("title").ifBlank { item.text("name").ifBlank { "Салон" } },
+                address = item.text("address")
             )
         }
         return result
@@ -202,7 +203,7 @@ class SonlineApi {
         data.optJSONArray("employees")?.let { array ->
             for (i in 0 until array.length()) {
                 val e = array.optJSONObject(i) ?: continue
-                employees[e.optLong("id")] = e.optString("name")
+                employees[e.optLong("id")] = e.text("name")
             }
         }
 
@@ -210,7 +211,7 @@ class SonlineApi {
         data.optJSONArray("services")?.let { array ->
             for (i in 0 until array.length()) {
                 val s = array.optJSONObject(i) ?: continue
-                services[s.optLong("id")] = s.optString("name")
+                services[s.optLong("id")] = s.text("name")
             }
         }
 
@@ -219,7 +220,7 @@ class SonlineApi {
         place?.optJSONArray("orders_custom_statuses")?.let { array ->
             for (i in 0 until array.length()) {
                 val s = array.optJSONObject(i) ?: continue
-                statuses[s.optInt("id")] = s.optString("name")
+                statuses[s.optInt("id")] = s.text("name")
             }
         }
 
@@ -241,9 +242,9 @@ class SonlineApi {
         val events = ArrayList<ScheduleEvent>()
 
         for ((index, day) in days.withIndex()) {
-            val dayDate = day.optString("date").take(10).ifBlank {
-                fallbackDate.plusDays(index.toLong()).toString()
-            }
+            val rawDayDate = day.text("date").trim().take(10)
+            val dayDate = TimeUtils.parseDate(rawDayDate)?.toString()
+                ?: fallbackDate.plusDays(index.toLong()).toString()
             val employees = day.optJSONArray("employees") ?: continue
 
             for (i in 0 until employees.length()) {
@@ -259,7 +260,7 @@ class SonlineApi {
                     val order = orders.optJSONObject(j) ?: continue
                     if (staffId > 0) {
                         val orderEmployee = order.optJSONArray("employees")
-                            ?.optJSONObject(0)?.optString("id")?.toLongOrNull()
+                            ?.optJSONObject(0)?.text("id")?.toLongOrNull()
                         if (orderEmployee != null && orderEmployee != staffId) continue
                     }
                     val event = parseOrder(order, dayDate, employeeName, staffName, maps) ?: continue
@@ -286,19 +287,10 @@ class SonlineApi {
             ?: order.optJSONObject("info")
         val source = servicesOrder ?: info ?: return null
 
-        val from = source.optString("from_time").take(5)
-        if (from.length < 4) return null
-        val to = source.optString("to_time").take(5).ifBlank { from }
-        val date = source.optString("date").take(10).ifBlank { fallbackDate }
-
-        val statusRaw = source.optString("status")
-        val status = statusRaw.toIntOrNull() ?: info?.optInt("status")
+        val status = source.text("status").toIntOrNull()
+            ?: info?.text("status")?.toIntOrNull()
 
         val client = order.optJSONObject("client")
-        val clientName = client?.optString("name")?.trim().orEmpty()
-        val phone = client?.optString("phone")?.trim().orEmpty()
-        val hasRealPhone = phone.any { it.isDigit() }
-
         val serviceNames = ArrayList<String>()
         order.optJSONArray("services")?.let { services ->
             for (i in 0 until services.length()) {
@@ -309,50 +301,24 @@ class SonlineApi {
             }
         }
 
-        val comment = order.optString("comment").trim().replace("\n", " ")
-        val statusText = status?.let { maps.statuses[it] }
+        val orderId = source.text("id").ifBlank { order.optLong("id").toString() }
+        val priceRaw = source.text("discount_price").ifBlank { order.text("sum") }
 
-        val priceRaw = source.optString("discount_price")
-            .ifBlank { order.optString("sum") }
-        val price = priceRaw
-            .takeIf { it.isNotBlank() && it != "0" && it != "0.00" && it != "0.0" }
-            ?.removeSuffix(".00")
-
-        val subtitleParts = ArrayList<String>()
-        if (serviceNames.isEmpty()) {
-            if (comment.isNotBlank()) subtitleParts += comment.take(50)
-            if (!employeeName.isNullOrBlank() && employeeName != staffName) {
-                subtitleParts += employeeName
-            }
-        } else if (comment.isNotBlank()) {
-            subtitleParts += comment.take(50)
-        }
-
-        val color = when (status) {
-            25, 30 -> 0xFF9CA3AFL
-            else -> ScheduleEvent.COLOR_WORK
-        }
-
-        val orderId = source.optString("id").ifBlank { order.optLong("id").toString() }
-        val displayTitle = if (serviceNames.isNotEmpty()) {
-            serviceNames.joinToString(", ")
-        } else {
-            clientName.ifBlank { if (hasRealPhone) phone else "Запись" }
-        }
-
-        return ScheduleEvent(
-            id = "work-$orderId-$date-$from",
-            kind = ScheduleEvent.KIND_WORK,
-            title = displayTitle,
-            subtitle = subtitleParts.joinToString(" • ").ifBlank { null },
-            client = clientName.ifBlank { null },
-            start = "${date}T$from",
-            end = "${date}T$to",
-            location = employeeName?.takeIf { it != staffName },
-            statusCode = status,
-            statusText = statusText,
-            price = price,
-            color = color
+        return buildSonlineEvent(
+            orderId = orderId,
+            rawDate = source.text("date"),
+            fallbackDate = fallbackDate,
+            rawFrom = source.text("from_time"),
+            rawTo = source.text("to_time"),
+            status = status,
+            statusText = status?.let { maps.statuses[it] },
+            rawClientName = client?.text("name").orEmpty(),
+            rawPhone = client?.text("phone").orEmpty(),
+            serviceNames = serviceNames,
+            rawComment = order.text("comment"),
+            rawPrice = priceRaw,
+            employeeName = employeeName,
+            staffName = staffName
         )
     }
 
@@ -362,4 +328,86 @@ class SonlineApi {
         val short = beforePipe.substringBefore('(').trim()
         return short.ifBlank { beforePipe.ifBlank { raw.trim() } }
     }
+}
+
+/**
+ * Android's `JSONObject.optString` returns the literal `"null"` for JSON `null` values;
+ * treat both `JSONObject.NULL` and `"null"` as missing.
+ */
+private fun JSONObject.text(key: String, fallback: String = ""): String =
+    if (isNull(key)) fallback else sanitizeJsonText(optString(key, fallback), fallback)
+
+internal fun sanitizeJsonText(raw: String?, fallback: String = ""): String {
+    val value = raw ?: return fallback
+    return if (value == "null") fallback else value
+}
+
+internal fun cleanSonlinePrice(raw: String): String? {
+    val trimmed = sanitizeJsonText(raw).trim()
+    if (trimmed.isBlank() || trimmed == "0" || trimmed == "0.00" || trimmed == "0.0") return null
+    return trimmed.removeSuffix(".00")
+}
+
+internal fun buildSonlineEvent(
+    orderId: String,
+    rawDate: String,
+    fallbackDate: String,
+    rawFrom: String,
+    rawTo: String,
+    status: Int?,
+    statusText: String?,
+    rawClientName: String,
+    rawPhone: String,
+    serviceNames: List<String>,
+    rawComment: String,
+    rawPrice: String,
+    employeeName: String?,
+    staffName: String?
+): ScheduleEvent? {
+    val from = TimeUtils.normalizeHhmm(sanitizeJsonText(rawFrom)) ?: return null
+    val to = TimeUtils.normalizeHhmm(sanitizeJsonText(rawTo)) ?: from
+    val cleanDate = sanitizeJsonText(rawDate).trim().take(10)
+    val date = TimeUtils.parseDate(cleanDate)?.toString() ?: fallbackDate
+
+    val clientName = sanitizeJsonText(rawClientName).trim()
+    val phone = sanitizeJsonText(rawPhone).trim()
+    val hasRealPhone = phone.any { it.isDigit() }
+    val comment = sanitizeJsonText(rawComment).trim().replace("\n", " ")
+    val price = cleanSonlinePrice(rawPrice)
+
+    val subtitleParts = ArrayList<String>()
+    if (serviceNames.isEmpty()) {
+        if (comment.isNotBlank()) subtitleParts += comment.take(50)
+        if (!employeeName.isNullOrBlank() && employeeName != staffName) {
+            subtitleParts += employeeName
+        }
+    } else if (comment.isNotBlank()) {
+        subtitleParts += comment.take(50)
+    }
+
+    val color = when (status) {
+        25, 30 -> 0xFF9CA3AFL
+        else -> ScheduleEvent.COLOR_WORK
+    }
+
+    val displayTitle = if (serviceNames.isNotEmpty()) {
+        serviceNames.joinToString(", ")
+    } else {
+        clientName.ifBlank { if (hasRealPhone) phone else "Запись" }
+    }
+
+    return ScheduleEvent(
+        id = "work-$orderId-$date-$from",
+        kind = ScheduleEvent.KIND_WORK,
+        title = displayTitle,
+        subtitle = subtitleParts.joinToString(" • ").ifBlank { null },
+        client = clientName.ifBlank { null },
+        start = "${date}T$from",
+        end = "${date}T$to",
+        location = employeeName?.takeIf { it != staffName },
+        statusCode = status,
+        statusText = statusText,
+        price = price,
+        color = color
+    )
 }

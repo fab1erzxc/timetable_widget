@@ -11,9 +11,9 @@ final_probe_out/
 analysis/
 tools/gradle-*/
 tools/jadx*/
+tools/lib/
 tools/*.zip
 tools/*.exe
-tools/lib/
 __pycache__/
 *.pyc
 .pytest_cache/

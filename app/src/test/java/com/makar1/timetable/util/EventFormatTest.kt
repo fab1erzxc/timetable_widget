@@ -1,7 +1,10 @@
 package com.makar1.timetable.util
 
+import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.WidgetSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -99,5 +102,56 @@ class EventFormatTest {
         assertEquals(EventFormat.TimelineSlot.WORK, slots[18])  // 17:00-17:30
         assertEquals(EventFormat.TimelineSlot.WORK, slots[19])  // 17:30-18:00
         assertEquals(EventFormat.TimelineSlot.FREE, slots[24])  // canceled 20:00 ignored
+    }
+
+    @Test
+    fun `nearestEvent and isActiveUpcoming skip canceled and past events`() {
+        val now = LocalDateTime.parse("2026-12-04T10:30")
+        val canceledNow = ScheduleEvent(
+            "c1", ScheduleEvent.KIND_WORK, "Canceled Shift",
+            start = "2026-12-04T10:00", end = "2026-12-04T11:00", statusCode = 25
+        )
+        val canceledLater = ScheduleEvent(
+            "c2", ScheduleEvent.KIND_WORK, "Canceled Too",
+            start = "2026-12-04T12:00", end = "2026-12-04T13:00", statusCode = 30
+        )
+        val activeTomorrow = ScheduleEvent(
+            "t1", ScheduleEvent.KIND_STUDY, "Next Class",
+            start = "2026-12-05T08:30", end = "2026-12-05T10:00"
+        )
+
+        assertFalse(EventFormat.isActiveUpcoming(canceledNow, now))
+        assertTrue(EventFormat.isActiveUpcoming(activeTomorrow, now))
+
+        val withTomorrow = WidgetSnapshot(
+            date = "2026-12-04",
+            events = listOf(canceledNow),
+            tomorrow = listOf(activeTomorrow),
+            week = listOf(
+                DayEvents("2026-12-04", listOf(canceledNow)),
+                DayEvents("2026-12-05", listOf(activeTomorrow))
+            )
+        )
+        assertEquals("t1", EventFormat.nearestEvent(withTomorrow, now)?.id)
+
+        val onlyCanceledAndPast = WidgetSnapshot(
+            date = "2026-12-04",
+            events = listOf(
+                ScheduleEvent("p1", ScheduleEvent.KIND_STUDY, "Past", start = "2026-12-04T08:30", end = "2026-12-04T09:30"),
+                canceledLater
+            )
+        )
+        assertNull(EventFormat.nearestEvent(onlyCanceledAndPast, now))
+    }
+
+    @Test
+    fun `recentPast ignores canceled events`() {
+        val now = LocalDateTime.parse("2026-12-04T12:00")
+        val events = listOf(
+            ScheduleEvent("p1", ScheduleEvent.KIND_STUDY, "Active Past", start = "2026-12-04T08:30", end = "2026-12-04T09:30"),
+            ScheduleEvent("c1", ScheduleEvent.KIND_WORK, "Canceled Past", start = "2026-12-04T10:00", end = "2026-12-04T11:00", statusCode = 25)
+        )
+
+        assertEquals("p1", EventFormat.recentPast(events, now)?.id)
     }
 }

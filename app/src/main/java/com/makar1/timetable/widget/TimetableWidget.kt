@@ -64,21 +64,13 @@ class TimetableWidget : GlanceAppWidget(R.layout.widget_error) {
         val seeded = WidgetUpdater.seed(context, id)
         provideContent {
             val state = LocalState.current as? Preferences
-            val snapshot = freshest(state.toWidgetSnapshot(), seeded.snapshot)
+            val snapshot = freshestSnapshot(state.toWidgetSnapshot(), seeded.snapshot)
             val prefs = AppPrefs(context)
             val mode = WidgetMode.from(state?.get(WidgetState.MODE) ?: prefs.widgetMode)
             val showClients = state?.get(WidgetState.SHOW_CLIENTS) ?: prefs.showClientsInWidget
             TimetableContent(snapshot, mode, showClients)
         }
     }
-
-    private fun freshest(fromState: WidgetSnapshot?, seeded: WidgetSnapshot?): WidgetSnapshot =
-        when {
-            fromState == null -> seeded ?: WidgetSnapshot()
-            seeded == null -> fromState
-            fromState.updatedAt >= seeded.updatedAt -> fromState
-            else -> seeded
-        }
 }
 
 class TimetableWidgetReceiver : GlanceAppWidgetReceiver() {
@@ -139,7 +131,7 @@ private fun TimetableContent(
     val now = LocalDateTime.now(zone)
     // SizeMode.Exact -> LocalSize is the real widget area, not a snapped bucket.
     val size = LocalSize.current
-    val nearest = nearestEvent(snapshot, now)
+    val nearest = EventFormat.nearestEvent(snapshot, now)
 
     Box(modifier = GlanceModifier.fillMaxSize()) {
         Box(
@@ -509,7 +501,7 @@ private fun TodayBody(
     widthDp: Float,
     showClients: Boolean
 ) {
-    val todayUpcoming = snapshot.events.filter { EventFormat.isUpcoming(it, now) }
+    val todayUpcoming = snapshot.events.filter { EventFormat.isActiveUpcoming(it, now) }
     val heroTextWidth = (widthDp - 60f).coerceAtLeast(80f)
 
     Column(modifier = GlanceModifier.fillMaxWidth()) {
@@ -522,7 +514,7 @@ private fun TodayBody(
                 textWidthDp = heroTextWidth,
                 hasProgress = EventFormat.eventProgress(hero, now) != null
             )
-            val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
+            val recentPast = EventFormat.recentPast(snapshot.events, now)
             val restToday = todayUpcoming.drop(1)
             // A two-line meta row is taller, so the budget has to know about it before counting.
             val allowMeta = bodyDp >= 260f && restToday.size <= 3
@@ -602,9 +594,9 @@ private fun TodayBody(
         }
 
         // Nothing left today: status line, optional last event, then the nearest upcoming one.
-        val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
-        val statusTitle = if (snapshot.events.isEmpty()) "Сегодня свободно" else "На сегодня всё"
-        val next = nearestEvent(snapshot, now)
+        val recentPast = EventFormat.recentPast(snapshot.events, now)
+        val statusTitle = if (snapshot.events.none { !EventFormat.isCanceled(it) }) "Сегодня свободно" else "На сегодня всё"
+        val next = EventFormat.nearestEvent(snapshot, now)
 
         if (next == null) {
             if (recentPast != null) {
@@ -628,7 +620,7 @@ private fun TodayBody(
         )
         val nextDate = next.start.take(10)
         val sameDaySource = (snapshot.week.firstOrNull { it.date == nextDate }?.events ?: snapshot.tomorrow)
-            .filter { it.id != next.id && EventFormat.isUpcoming(it, now) }
+            .filter { it.id != next.id && EventFormat.isActiveUpcoming(it, now) }
 
         // A past row is only worth a line when it does not push the hero or the next rows out.
         val followingDp = if (sameDaySource.isEmpty()) 0f else WidgetBudget.SECTION_GAP + WidgetBudget.ROW
@@ -770,7 +762,7 @@ private fun TwoDaysBody(
     showClients: Boolean
 ) {
     val upcomingToday = snapshot.events.filter { EventFormat.isUpcoming(it, now) }
-    val recentPast = snapshot.events.lastOrNull { !EventFormat.isUpcoming(it, now) }
+    val recentPast = EventFormat.recentPast(snapshot.events, now)
     val todayNeed = upcomingToday.size + if (recentPast != null) 1 else 0
     val tomorrowNeed = snapshot.tomorrow.size
 
@@ -913,7 +905,9 @@ private fun WeekRow(
     now: LocalDateTime
 ) {
     val date = runCatching { LocalDate.parse(day.date) }.getOrNull()
-    val lead = day.events.firstOrNull { EventFormat.isUpcoming(it, now) } ?: day.events.firstOrNull()
+    val lead = day.events.firstOrNull { EventFormat.isActiveUpcoming(it, now) }
+        ?: day.events.firstOrNull { !EventFormat.isCanceled(it) }
+        ?: day.events.firstOrNull()
     val span = EventFormat.daySpan(day.events)
     val slots = EventFormat.buildTimelineSlots(day.events)
 
@@ -1307,18 +1301,6 @@ private fun planSlots(
         showMore = showMore,
         heightDp = visible * stepDp + if (showMore) WidgetBudget.MORE else 0f
     )
-}
-
-private fun nearestEvent(snapshot: WidgetSnapshot, now: LocalDateTime): ScheduleEvent? {
-    val fromWeek = snapshot.week.asSequence()
-        .flatMap { it.events.asSequence() }
-        .filter { EventFormat.isUpcoming(it, now) && !EventFormat.isCanceled(it) }
-        .minByOrNull { it.start }
-    if (fromWeek != null) return fromWeek
-    return (snapshot.events + snapshot.tomorrow)
-        .filter { EventFormat.isUpcoming(it, now) && !EventFormat.isCanceled(it) }
-        .minByOrNull { it.start }
-        ?: (snapshot.events + snapshot.tomorrow).firstOrNull()
 }
 
 /** The status line under the date is shown only when something is actually wrong. */

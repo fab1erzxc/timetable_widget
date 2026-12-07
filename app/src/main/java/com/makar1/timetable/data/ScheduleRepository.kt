@@ -37,29 +37,13 @@ class ScheduleRepository(context: Context) {
         val today = LocalDate.now(zone)
         val cached = snapshot()
 
-        val cachedWeek: Map<String, DayEvents> = if (cached.date == today.toString()) {
-            if (cached.week.isNotEmpty()) {
-                cached.week.associateBy { it.date }
-            } else {
-                // Older snapshot format: preserve the known work events.
-                buildMap {
-                    put(today.toString(), DayEvents(today.toString(), cached.events))
-                    put(
-                        today.plusDays(1).toString(),
-                        DayEvents(today.plusDays(1).toString(), cached.tomorrow)
-                    )
-                }
-            }
-        } else {
-            emptyMap()
-        }
-
-        val week = (0L..6L).map { offset ->
-            val date = today.plusDays(offset)
-            val key = date.toString()
-            val cachedWork = cachedWeek[key]?.events.orEmpty().filter { !it.isStudy }
-            DayEvents(key, (studyEvents(date, schedule) + cachedWork).sortedBy { it.start })
-        }
+        val week = mergeWeek(
+            today = today,
+            lessons = { date -> studyEvents(date, schedule) },
+            workByDay = emptyMap(),
+            previous = cached,
+            sonlineOk = false
+        )
 
         return WidgetSnapshot(
             date = today.toString(),
@@ -74,69 +58,18 @@ class ScheduleRepository(context: Context) {
     }
 
     fun studyEvents(date: LocalDate): List<ScheduleEvent> =
-        studyEvents(date, studyRepo.load())
-
-    private fun studyEvents(date: LocalDate, schedule: StudySchedule): List<ScheduleEvent> {
-        val start = com.makar1.timetable.util.TimeUtils.parseDate(schedule.semesterStart)
-        val end = com.makar1.timetable.util.TimeUtils.parseDate(schedule.semesterEnd)
-        if (start != null && date < start) return emptyList()
-        if (end != null && date > end) return emptyList()
-        if (schedule.holidays.contains(date.toString())) return emptyList()
-
-        val anchor = com.makar1.timetable.util.TimeUtils.parseDate(schedule.anchor())
-            ?: com.makar1.timetable.util.TimeUtils.parseDate(schedule.semesterStart)
-            ?: date
-        val week = com.makar1.timetable.util.TimeUtils.weekNumber(anchor, date)
-        val parity = if (week % 2 == 1) "odd" else "even"
-
-        val result = ArrayList<ScheduleEvent>()
-
-        schedule.exceptions
-            .filter { it.date == date.toString() && !it.canceled }
-            .forEach { e ->
-                result += ScheduleEvent(
-                    id = "study-${e.date}-${e.start}-${e.title}",
-                    kind = ScheduleEvent.KIND_STUDY,
-                    title = e.title,
-                    subtitle = e.teacher.ifBlank { null },
-                    start = "${e.date}T${e.start.take(5)}",
-                    end = "${e.date}T${e.end.take(5)}",
-                    location = e.room.ifBlank { null },
-                    color = ScheduleEvent.COLOR_STUDY
-                )
-            }
-
-        schedule.lessons
-            .filter { it.weekday == date.dayOfWeek.value }
-            .filter { lesson ->
-                if (lesson.weeks.isNotEmpty()) {
-                    lesson.weeks.contains(week)
-                } else {
-                    lesson.parity.equals("all", true) || lesson.parity.equals(parity, true)
-                }
-            }
-            .forEach { lesson ->
-                result += ScheduleEvent(
-                    id = "study-${date}-${lesson.start}-${lesson.title}",
-                    kind = ScheduleEvent.KIND_STUDY,
-                    title = lesson.title,
-                    subtitle = lesson.teacher.ifBlank { null },
-                    start = "${date}T${lesson.start.take(5)}",
-                    end = "${date}T${lesson.end.take(5)}",
-                    location = lesson.room.ifBlank { null },
-                    color = ScheduleEvent.COLOR_STUDY
-                )
-            }
-
-        return result.sortedBy { it.start }
-    }
+        com.makar1.timetable.data.studyEvents(date, studyRepo.load())
 
     // -----------------------------------------------------------------------
     // Sonline account
     // -----------------------------------------------------------------------
 
     suspend fun login(login: String, password: String): SonlineUser {
+        val previousStaffId = prefs.staffId
         val user = api.login(login, password)
+        if (previousStaffId != 0L && user.staffId != previousStaffId) {
+            prefs.snapshotJson = ""
+        }
         secure.token = user.token
         secure.login = login.trim()
         secure.password = password
@@ -157,6 +90,7 @@ class ScheduleRepository(context: Context) {
     fun logout() {
         secure.clear()
         prefs.clearSession()
+        prefs.snapshotJson = ""
     }
 
     fun isLoggedIn(): Boolean = secure.token.isNotBlank()
@@ -189,6 +123,9 @@ class ScheduleRepository(context: Context) {
     }
 
     fun selectPlace(id: Long, title: String) {
+        if (prefs.placeId != 0L && prefs.placeId != id) {
+            prefs.snapshotJson = ""
+        }
         prefs.placeId = id
         prefs.placeTitle = title
         prefs.mapsJson = ""
@@ -201,6 +138,7 @@ class ScheduleRepository(context: Context) {
     // -----------------------------------------------------------------------
 
     suspend fun refresh(): WidgetSnapshot = refreshMutex.withLock {
+        val previous = snapshot()
         val schedule = studyRepo.load()
         val zone = com.makar1.timetable.util.TimeUtils.zone(schedule.timezone)
         val today = LocalDate.now(zone)
@@ -234,12 +172,13 @@ class ScheduleRepository(context: Context) {
             }
         }
 
-        val week = (0L..6L).map { offset ->
-            val date = today.plusDays(offset)
-            val merged = (studyEvents(date, schedule) + workByDay[date].orEmpty())
-                .sortedBy { it.start }
-            DayEvents(date.toString(), merged)
-        }
+        val week = mergeWeek(
+            today = today,
+            lessons = { date -> studyEvents(date, schedule) },
+            workByDay = workByDay,
+            previous = previous,
+            sonlineOk = sonlineOk
+        )
 
         val snapshot = WidgetSnapshot(
             date = today.toString(),
@@ -303,5 +242,131 @@ class ScheduleRepository(context: Context) {
         private val refreshMutex = Mutex()
         private const val MAPS_TTL_MS = 24L * 60 * 60 * 1000
         private val AUTH_ERRORS = setOf("bad-token", "access-denied", "user-not-found", "auth-required")
+    }
+}
+
+/**
+ * Resolves study events for [date] from [schedule].
+ *
+ * Cancellation semantics: exceptions with `canceled = true` on [date] remove matching regular
+ * lessons from `schedule.lessons` by normalized `start` time (`HH:mm`), or all regular lessons
+ * on that date when `start` is blank. Non-canceled exceptions on the same date remain visible so
+ * a single lesson or whole day can be replaced.
+ */
+internal fun studyEvents(date: LocalDate, schedule: StudySchedule): List<ScheduleEvent> {
+    val start = com.makar1.timetable.util.TimeUtils.parseDate(schedule.semesterStart)
+    val end = com.makar1.timetable.util.TimeUtils.parseDate(schedule.semesterEnd)
+    if (start != null && date < start) return emptyList()
+    if (end != null && date > end) return emptyList()
+    val dateKey = date.toString()
+    if (schedule.holidays.contains(dateKey)) return emptyList()
+
+    val anchor = com.makar1.timetable.util.TimeUtils.parseDate(schedule.anchor())
+        ?: com.makar1.timetable.util.TimeUtils.parseDate(schedule.semesterStart)
+        ?: date
+    val week = com.makar1.timetable.util.TimeUtils.weekNumber(anchor, date)
+    val parity = if (week % 2 == 1) "odd" else "even"
+
+    val dayExceptions = schedule.exceptions.filter { it.date == dateKey }
+    val canceledExceptions = dayExceptions.filter { it.canceled }
+    val cancelAllRegular = canceledExceptions.any { it.start.isBlank() }
+    val canceledStarts = canceledExceptions
+        .map { normalizeStudyHhmm(it.start) }
+        .filter { it.isNotBlank() }
+        .toSet()
+
+    val result = ArrayList<ScheduleEvent>()
+
+    dayExceptions
+        .filter { !it.canceled && it.start.isNotBlank() }
+        .forEach { e ->
+            result += toStudyEvent(dateKey, e.start, e.end, e.title, e.teacher, e.room)
+        }
+
+    if (!cancelAllRegular) {
+        schedule.lessons
+            .filter { it.weekday == date.dayOfWeek.value }
+            .filter { lesson ->
+                if (lesson.weeks.isNotEmpty()) {
+                    lesson.weeks.contains(week)
+                } else {
+                    lesson.parity.equals("all", true) || lesson.parity.equals(parity, true)
+                }
+            }
+            .filter { lesson -> normalizeStudyHhmm(lesson.start) !in canceledStarts }
+            .forEach { lesson ->
+                result += toStudyEvent(dateKey, lesson.start, lesson.end, lesson.title, lesson.teacher, lesson.room)
+            }
+    }
+
+    return result.sortedBy { it.start }
+}
+
+private fun toStudyEvent(
+    dateKey: String,
+    rawStart: String,
+    rawEnd: String,
+    title: String,
+    teacher: String,
+    room: String
+): ScheduleEvent {
+    val start = normalizeStudyHhmm(rawStart)
+    val end = normalizeStudyHhmm(rawEnd).ifBlank { start }
+    return ScheduleEvent(
+        id = "study-$dateKey-$start-$title",
+        kind = ScheduleEvent.KIND_STUDY,
+        title = title,
+        subtitle = teacher.ifBlank { null },
+        start = "${dateKey}T$start",
+        end = "${dateKey}T$end",
+        location = room.ifBlank { null },
+        color = ScheduleEvent.COLOR_STUDY
+    )
+}
+
+private fun normalizeStudyHhmm(raw: String): String =
+    com.makar1.timetable.util.TimeUtils.normalizeHhmm(raw) ?: raw.trim().take(5)
+
+private fun cachedWorkByDate(previous: WidgetSnapshot?): Map<String, List<ScheduleEvent>> {
+    if (previous == null) return emptyMap()
+    if (previous.week.isNotEmpty()) {
+        return previous.week
+            .groupBy { it.date }
+            .mapValues { (_, days) -> days.flatMap { it.events }.filter { !it.isStudy } }
+    }
+    val prevDate = com.makar1.timetable.util.TimeUtils.parseDate(previous.date)
+    if (prevDate != null) {
+        return mapOf(
+            prevDate.toString() to previous.events.filter { !it.isStudy },
+            prevDate.plusDays(1).toString() to previous.tomorrow.filter { !it.isStudy }
+        )
+    }
+    return (previous.events + previous.tomorrow)
+        .filter { !it.isStudy && it.start.length >= 10 }
+        .groupBy { it.start.take(10) }
+}
+
+/**
+ * Builds the 7-day widget schedule starting at [today].
+ * When [sonlineOk] is false, preserves non-study events from [previous] indexed by date,
+ * ignoring `previous.date` so midnight rollovers and offline refreshes never drop cached work.
+ */
+internal fun mergeWeek(
+    today: LocalDate,
+    lessons: (LocalDate) -> List<ScheduleEvent>,
+    workByDay: Map<LocalDate, List<ScheduleEvent>>,
+    previous: WidgetSnapshot?,
+    sonlineOk: Boolean
+): List<DayEvents> {
+    val fallbackWork = if (sonlineOk) emptyMap() else cachedWorkByDate(previous)
+    return (0L..6L).map { offset ->
+        val date = today.plusDays(offset)
+        val key = date.toString()
+        val work = if (sonlineOk) {
+            workByDay[date].orEmpty()
+        } else {
+            fallbackWork[key].orEmpty()
+        }
+        DayEvents(key, (lessons(date) + work).sortedBy { it.start })
     }
 }

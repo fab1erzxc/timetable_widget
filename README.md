@@ -24,7 +24,9 @@
 
 Для продолжения в новой сессии: **[docs/HANDOFF.md](docs/HANDOFF.md)** — полное состояние, API, тулчейн, ограничения и следующие шаги.
 
-Документация: [HANDOFF](docs/HANDOFF.md) · [Final University](docs/final-university.md) · [разбор Sonline](docs/reverse-engineering.md) · [дизайн](docs/design.md) · [индекс docs](docs/README.md).
+**Что дальше.** Очередь улучшений и некритичного техдолга — в **[docs/future-work.md](docs/future-work.md)**: раздел 2 — косметика и локальные улучшения при случае, раздел 3 — рефакторинги, которые сознательно **не** делаем. Отдельно запарковано исследование автобусов Final — [bus-tracker/](bus-tracker/README.md), реальных замеров там пока нет.
+
+Документация: [HANDOFF](docs/HANDOFF.md) · [на будущее](docs/future-work.md) · [Final University](docs/final-university.md) · [разбор Sonline](docs/reverse-engineering.md) · [дизайн](docs/design.md) · [индекс docs](docs/README.md) · [bus-tracker](bus-tracker/README.md).
 
 ---
 
@@ -40,7 +42,7 @@
 | `EventFormat` | форматирование названий курсов Final, отсчёт/прогресс, 30-слотовая шкала недели |
 | `TimetableWidget` + `WidgetState` + `WidgetBudget` + `WidgetModeActivity` | Jetpack Glance-виджет: `SizeMode.Exact`, компактная карточка, сплит 4×2 и 4×N, нативный `ColorProvider(day, night)`, мгновенное переключение режимов |
 | `RefreshWorker` | WorkManager: периодическое обновление (15/30/60/120 мин) + ручное |
-| `TimeChangeReceiver` | обновление при смене даты, времени, часового пояса и загрузке |
+| `TimeChangeReceiver` | будильник на полночь (`AlarmManager`) и реакция на смену времени, часового пояса и загрузку: сначала локальная перерисовка виджета, затем сеть |
 
 Требования: Android 8.0+ (minSdk 26), интернет.
 
@@ -50,7 +52,7 @@
 
 ```powershell
 # JDK 21 и Android SDK (platform 35, build-tools 35.0.0)
-$env:JAVA_HOME = '<path-to-jdk-21>'
+$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot'
 .\gradlew.bat assembleDebug
 .\gradlew.bat testDebugUnitTest
 ```
@@ -147,7 +149,7 @@ APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.0.5, `versionCode 11`).
 * `weekday`: 1 = понедельник … 7 = воскресенье.
 * `parity`: `all` | `odd` | `even`. Чётность считается от недели, в которую попадает `parityAnchor` (по умолчанию — `semesterStart`), неделя №1 — нечётная.
 * `weeks`: необязательный список номеров недель; если задан, `parity` игнорируется.
-* `exceptions` добавляются/отменяют занятие на конкретную дату.
+* `exceptions`: с `canceled: false` добавляет занятие на конкретную дату; с `canceled: true` удаляет регулярные пары этой даты по совпадению `start` (`HH:mm`), а при пустом или опущенном `start` отменяет все регулярные пары на дату (`end` и `title` для отмены не обязательны). Неотменённые исключения на ту же дату остаются — это позволяет заменить отдельную пару или весь день.
 * `holidays` — даты без занятий.
 
 ---

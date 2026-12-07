@@ -1,6 +1,7 @@
 package com.makar1.timetable.util
 
 import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.WidgetSnapshot
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -42,6 +43,23 @@ object EventFormat {
     fun isUpcoming(event: ScheduleEvent, now: LocalDateTime): Boolean =
         parse(event.end)?.isAfter(now) == true
 
+    fun isActiveUpcoming(event: ScheduleEvent, now: LocalDateTime): Boolean =
+        isUpcoming(event, now) && !isCanceled(event)
+
+    fun recentPast(events: List<ScheduleEvent>, now: LocalDateTime): ScheduleEvent? =
+        events.lastOrNull { !isUpcoming(it, now) && !isCanceled(it) }
+
+    fun nearestEvent(snapshot: WidgetSnapshot, now: LocalDateTime): ScheduleEvent? {
+        val fromWeek = snapshot.week.asSequence()
+            .flatMap { it.events.asSequence() }
+            .filter { isActiveUpcoming(it, now) }
+            .minByOrNull { it.start }
+        if (fromWeek != null) return fromWeek
+        return (snapshot.events + snapshot.tomorrow)
+            .filter { isActiveUpcoming(it, now) }
+            .minByOrNull { it.start }
+    }
+
     fun isOngoing(event: ScheduleEvent, now: LocalDateTime): Boolean {
         val start = parse(event.start) ?: return false
         val end = parse(event.end) ?: start
@@ -72,7 +90,7 @@ object EventFormat {
         val pool = if (excludeId == null) events else events.filter { it.id != excludeId }
         val upcoming = pool.filter { isUpcoming(it, now) }
         if (upcoming.size >= maxSlots) return upcoming.take(maxSlots)
-        val recentPast = pool.lastOrNull { !isUpcoming(it, now) }
+        val recentPast = recentPast(pool, now)
         return if (recentPast != null) listOf(recentPast) + upcoming else upcoming
     }
 

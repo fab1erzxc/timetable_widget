@@ -9,6 +9,7 @@ class TimetableApp : Application() {
         super.onCreate()
         StudyScheduleRepository(this).ensureSeeded()
         RefreshScheduler.schedule(this)
+        RefreshScheduler.scheduleMidnight(this)
         RefreshScheduler.refreshNow(this)
     }
 }

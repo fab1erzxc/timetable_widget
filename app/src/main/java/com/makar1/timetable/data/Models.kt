@@ -82,9 +82,9 @@ data class StudyLesson(
 @Serializable
 data class StudyException(
     val date: String,              // yyyy-MM-dd
-    val start: String,
-    val end: String,
-    val title: String,
+    val start: String = "",
+    val end: String = "",
+    val title: String = "",
     val room: String = "",
     val teacher: String = "",
     val canceled: Boolean = false

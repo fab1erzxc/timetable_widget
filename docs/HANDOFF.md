@@ -54,7 +54,7 @@
 
 ### Final University
 
-* Вход `name.surname` + пароль работает через `GET https://sis.final.edu.tr/api/ogrenci/` (HTTP Basic).
+* Вход по логину (`name.surname`) + паролю работает через `GET https://sis.final.edu.tr/api/ogrenci/` (HTTP Basic).
 * `/DersProgrami` отдаёт **23 слота за текущую неделю** (30.11–04.12.2026).
 * После слияния 45-минутных слотов — **10 занятий**.
 * `/api/ogrenciders` отдаёт названия курсов (16 записей, есть дубли).
@@ -72,7 +72,7 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **23 unit-теста** (`FinalScheduleConverterTest`: 2 теста на слияние слотов; `EventFormatTest`: 5 тестов на форматирование курсов Final, отсчёт/прогресс, диапазон дня, фильтр с 1 прошедшим, 30-слотовую шкалу недели; `WidgetBudgetTest`: 16 тестов на бюджет высоты — тело, hero, ёмкость строк, раскладку «2 дня» и заполнение остатка).
+* `testDebugUnitTest` — успешно: **42 unit-теста** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `SonlineApiTest`: 4; `StudyEventsTest`: 4; `EventFormatTest`: 7; `WidgetBudgetTest`: 16; `WidgetStateTest`: 2; `RefreshSchedulerTest`: 3).
 * APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись, ~11 МБ (`v2.0.5`, `versionCode 11`).
 
 ---
@@ -101,8 +101,8 @@ TimetableWidget (Glance, SizeMode.Exact)
   └─ FullContent: 4×3…4×6, режимы Today / TwoDays / Week (полоски занятости)
        └─ WidgetBudget: высоты блоков, ёмкость строк, раскладка «2 дня»
 
-RefreshWorker / RefreshScheduler (WorkManager)
-TimeChangeReceiver (дата/время/пояс/загрузка)
+RefreshWorker / RefreshScheduler (WorkManager + AlarmManager.setAndAllowWhileIdle на 00:00)
+TimeChangeReceiver (полночь/дата/время/пояс/загрузка → сначала локальный publish(), затем сеть)
 ```
 
 ### Ключевые файлы
@@ -113,7 +113,7 @@ TimeChangeReceiver (дата/время/пояс/загрузка)
 | `data/SonlineApi.kt` | клиент Sonline, парсинг `timeline_get_day_data` |
 | `data/FinalApi.kt` | Basic Auth, cookie jar, `/api/ogrenci/`, `/DersProgrami`, `/api/ogrenciders` |
 | `data/FinalApi.kt` (`FinalScheduleConverter`) | слияние слотов → `StudySchedule` |
-| `data/ScheduleRepository.kt` | слияние, кэш, `snapshotForToday()` |
+| `data/ScheduleRepository.kt` | слияние (`mergeWeek`, `studyEvents`), кэш, `snapshotForToday()` |
 | `data/StudyScheduleRepository.kt` | чтение/запись `study_schedule.json` |
 | `data/Models.kt` | `ScheduleEvent`, `WidgetSnapshot`, `DayEvents`, `StudySchedule` |
 | `data/Prefs.kt` | `AppPrefs` + `SecurePrefs` |
@@ -127,8 +127,13 @@ TimeChangeReceiver (дата/время/пояс/загрузка)
 | `work/*` | WorkManager и реакция на смену времени |
 | `app/src/main/assets/study_schedule.json` | пример учебного расписания |
 | `app/src/test/java/com/makar1/timetable/data/FinalScheduleConverterTest.kt` | тесты слияния слотов Final |
-| `app/src/test/java/com/makar1/timetable/util/EventFormatTest.kt` | тесты форматирования и шкалы недели |
+| `app/src/test/java/com/makar1/timetable/data/ScheduleRepositoryMergeTest.kt` | тесты `mergeWeek` (ошибка сети, полночь, смена формата) |
+| `app/src/test/java/com/makar1/timetable/data/StudyEventsTest.kt` | тесты `studyEvents` и `canceled`-исключений |
+| `app/src/test/java/com/makar1/timetable/data/SonlineApiTest.kt` | тесты нормализации времени и `null`-полей Sonline |
+| `app/src/test/java/com/makar1/timetable/util/EventFormatTest.kt` | тесты форматирования, шкалы недели и `nearestEvent`/`recentPast` |
 | `app/src/test/java/com/makar1/timetable/widget/WidgetBudgetTest.kt` | тесты бюджета высоты и раскладки строк |
+| `app/src/test/java/com/makar1/timetable/widget/WidgetStateTest.kt` | тесты `freshestSnapshot` (переход через полночь) |
+| `app/src/test/java/com/makar1/timetable/work/RefreshSchedulerTest.kt` | тесты расчёта следующего будильника на полночь |
 | `tools/sonline_probe.py` | пробник Sonline |
 | `tools/final_probe.py` | пробник Final |
 | `docs/reverse-engineering.md` | разбор Sonline APK, blutter, TLS |
@@ -250,7 +255,7 @@ Windows, рабочая папка:
 <repo-root>
 ```
 
-* JDK: `<path-to-jdk-21>`
+* JDK: JDK 21 (например, Eclipse Adoptium `jdk-21`)
 * Android SDK: `%LOCALAPPDATA%\Android\Sdk`
   * platform 35, build-tools 35.0.0 (34.0.0 подтянулся автоматически)
 * Gradle: 8.9 (`gradle/wrapper/gradle-wrapper.properties` → `https://services.gradle.org/distributions/gradle-8.9-bin.zip`)
@@ -295,6 +300,18 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ## 10. Известные проблемы и следующие шаги
 
+### Технический долг: текущее состояние
+
+Триаж всех найденных багов и точек роста — [future-work.md](future-work.md). Важное для планирования:
+
+* **Раздел 1 (🔴)** — закрыт (плюс шов `mergeWeek` из 3.1 и фильтр `recentPast` из 2.9): рабочие записи сохраняются из кэша при сбое сети и после полуночи; работает будильник полночи `AlarmManager.setAndAllowWhileIdle` и локальный `publish()` в `TimeChangeReceiver` до сети; `canceled`-исключения отменяют регулярные пары по `date` + `start` (или весь день при пустом `start`); отменённые записи не занимают `Hero`; `JSONObject.text` и `TimeUtils.normalizeHhmm` защищают от `"null"` и `"9:00"`. На телефоне стоит прогнать чек-лист из раздела 5 [future-work.md](future-work.md).
+* **Раздел 2 (🟡)** — верные, но не горящие: `updatedAt` не означает успешный синк, `finalLastSync` не сбрасывается, гонка `withAuth`, мёртвый код.
+* **Раздел 3 (⚪)** — рефакторинги, которые сознательно **не** делаем («объединить модуль синка» и т.п.). Если следующая сессия захочет начать с архитектуры — там ответ с обоснованием.
+
+### Отложено: `bus-tracker`
+
+Исследование API автобусов Final (`servis.e-final.com`): Python-пробник, детектор сближения, дизайн-заметки. Запарковано 2026-12-04 — нет ни одного замера с реального рейса (тик GPS, `Durum`, закрепление `Plaka` за линией), а фича real-time и требует другого качества данных, чем расписание. В `app/` ничего не встроено. Условия возврата — [bus-tracker/README.md](../bus-tracker/README.md).
+
 ### Дизайн (обновлено в v2.0.5)
 
 * Базовый редизайн «Clean Frosted Glass» реализован и влит в `main` (`v2.0`); геометрия виджета доведена в `v2.0.1–2.0.5`.
@@ -332,20 +349,44 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 * В `v2.0` добавлены вкладки «Расписание / Настройки», фильтры «Все / Учёба / Работа», тема `DayNight` и настройка показа клиентов на виджете.
 * Из будущего: уведомления/напоминания о ближайшем событии, редактор исключений/праздников прямо в UI.
+* Подробный список найденных скрытых багов и идей по улучшению кода на будущее — в [docs/future-work.md](future-work.md).
 
 ---
 
 ## 11. Как продолжить в новой сессии
 
-Первое сообщение новой сессии можно начать так:
+### Что читать (и что не читать)
 
-> Прочитай `docs/HANDOFF.md`, `README.md` и `docs/final-university.md`. Не повторяй реверс Sonline/Final — API уже восстановлены. Проект — Android-виджет расписания, v2.0.5 работает (телефон + планшет). Сейчас нужно: <задача>.
+Минимум, чтобы начать любую задачу — три файла, ~15 минут:
 
-1. Прочитать этот файл, `README.md`, `docs/design.md`, `docs/final-university.md`, `docs/reverse-engineering.md`.
-2. Не повторять реверс Sonline/Final — API уже восстановлены.
-3. Проверить состояние: `git status`, `.\gradlew.bat testDebugUnitTest assembleDebug`.
-4. Уточнить у пользователя следующую цель: Final-экзамены, уведомления, редактор исключений в UI или точечная доводка.
-5. Если меняется API — обновить константы/парсеры и прогнать `tools/*_probe.py`.
+1. **[future-work.md](future-work.md)** — очередь работ (раздел 2 — мелкие улучшения, раздел 3 — отказные рефакторинги, раздел 5 — чек-лист проверки на устройстве).
+2. **Этот файл** — §3 (архитектура и ключевые файлы), §7 (ограничения Glance), §8 (сборка), §10 (долг).
+3. **`README.md`** — контракт с пользователем: формат `study_schedule.json`, семантика `exceptions`/`holidays`, поведение виджета.
+
+Дальше — только под конкретную задачу:
+
+| Задача | Читать дополнительно |
+|---|---|
+| Пункты из раздела 2 `future-work.md` | `data/ScheduleRepository.kt`, `MainActivity.kt`, `widget/WidgetBudget.kt`, `util/TimeUtils.kt` |
+| Разметка/темы виджета | `docs/design.md`, `widget/WidgetBudget.kt` + `WidgetBudgetTest.kt` |
+| Final SIS, экзамены | `docs/final-university.md`, `data/FinalApi.kt` |
+| Sonline API | `docs/reverse-engineering.md`, `data/SonlineApi.kt` |
+| iOS-скрипт | `ios-scriptable/README.md` + раздел 4 `future-work.md` |
+| Автобусы | `bus-tracker/README.md` (статус «запарковано» и условия возврата) |
+
+**Не читать всё сразу.** `docs/reverse-engineering.md` — разбор APK через blutter и TLS, к обычным доработкам отношения не имеет. Реверс Sonline/Final повторять не нужно, API восстановлены.
+
+### Первое сообщение новой сессии
+
+> Прочитай `docs/future-work.md` и `docs/HANDOFF.md` (§3, §7, §8, §10). Проект — Android-виджет расписания, v2.0.5 работает на телефоне и планшете. Не повторяй реверс Sonline/Final — API восстановлены. Сейчас нужно: <следующая фича или правки из раздела 2 `future-work.md`>; рефакторинги из раздела 3 не делать.
+
+### Порядок работы
+
+1. `git status`, затем `.\gradlew.bat testDebugUnitTest assembleDebug` (JAVA_HOME и SDK — §8): убедиться, что база зелёная.
+2. По каждой правке: сначала тест (где логика чистая), потом код, потом `testDebugUnitTest`.
+3. Перед правкой виджета — §7: `provideGlance` вызывается один раз на сессию, данные читаются в `provideContent`, обновляет `WidgetUpdater.publish()`, а не `update()`.
+4. `future-work.md` после правки: пункт удалить, а не пометить «сделано»; если поменялось поведение — поправить `README.md`.
+5. Если меняется API — прогнать `tools/*_probe.py`.
 
 ### Открытые вопросы к пользователю
 

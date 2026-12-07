@@ -49,4 +49,19 @@ object TimeUtils {
 
     fun dayStart(date: LocalDate, zone: ZoneId): Long =
         date.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    /** Normalizes "9:00" or "09:00:00" into strict "HH:mm"; returns null on malformed values. */
+    fun normalizeHhmm(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val parts = trimmed.split(':')
+        if (parts.size < 2) return null
+        val hourPart = parts[0]
+        val minPart = parts[1]
+        if (hourPart.length !in 1..2 || minPart.length != 2 || !minPart.all { it.isDigit() }) return null
+        val hour = hourPart.toIntOrNull() ?: return null
+        val minute = minPart.toIntOrNull() ?: return null
+        if (hour !in 0..23 || minute !in 0..59) return null
+        return "${hour.toString().padStart(2, '0')}:$minPart"
+    }
 }
