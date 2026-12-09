@@ -5,8 +5,14 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
+/** Preferences read by the Schedule ViewModel without requiring Android Context in JVM tests. */
+interface SchedulePreferences {
+    val widgetMode: String
+    val finalLastSync: Long
+}
+
 /** Non-sensitive settings and cached widget state. */
-class AppPrefs(context: Context) {
+class AppPrefs(context: Context) : SchedulePreferences {
     private val p: SharedPreferences =
         context.applicationContext.getSharedPreferences("timetable_prefs", Context.MODE_PRIVATE)
 
@@ -51,7 +57,7 @@ class AppPrefs(context: Context) {
         set(value) = p.edit().putLong("interval_minutes", value.coerceIn(15L, 360L)).apply()
 
     /** TODAY | WEEK */
-    var widgetMode: String
+    override var widgetMode: String
         get() = p.getString("widget_mode", "TODAY") ?: "TODAY"
         set(value) = p.edit().putString("widget_mode", value).apply()
 
@@ -71,7 +77,7 @@ class AppPrefs(context: Context) {
         get() = p.getString("semester_end", "") ?: ""
         set(value) = p.edit().putString("semester_end", value).apply()
 
-    var finalLastSync: Long
+    override var finalLastSync: Long
         get() = p.getLong("final_last_sync", 0L)
         set(value) = p.edit().putLong("final_last_sync", value).apply()
 

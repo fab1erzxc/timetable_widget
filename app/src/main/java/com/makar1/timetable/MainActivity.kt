@@ -3,33 +3,37 @@ package com.makar1.timetable
 import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Bundle
-import android.view.LayoutInflater
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButtonToggleGroup
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.FinalSyncResult
-import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SonlinePlace
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.databinding.ActivityMainBinding
+import com.makar1.timetable.ui.schedule.ScheduleScreen
+import com.makar1.timetable.ui.schedule.ScheduleUiEvent
+import com.makar1.timetable.ui.schedule.ScheduleUiState
+import com.makar1.timetable.ui.schedule.ScheduleViewModel
 import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.widget.WidgetMode
 import com.makar1.timetable.widget.WidgetUpdater
@@ -38,7 +42,6 @@ import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -46,22 +49,15 @@ import java.time.temporal.TemporalAdjusters
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var binding: ActivityMainBinding
+    private val scheduleViewModel: ScheduleViewModel by viewModels {
+        ScheduleViewModel.factory(this)
+    }
+    private lateinit var scheduleScreen: ScheduleScreen
+
     private lateinit var repo: ScheduleRepository
     private lateinit var studyRepo: StudyScheduleRepository
     private lateinit var prefs: AppPrefs
-
-    private lateinit var topSyncDot: View
-    private lateinit var topSyncText: TextView
-    private lateinit var refreshButton: Button
-    private lateinit var tabGroup: MaterialButtonToggleGroup
-    private lateinit var schedulePage: View
-    private lateinit var settingsPage: View
-
-    private lateinit var setupBanner: MaterialCardView
-    private lateinit var setupBannerText: TextView
-    private lateinit var scheduleModeGroup: MaterialButtonToggleGroup
-    private lateinit var filterGroup: MaterialButtonToggleGroup
-    private lateinit var scheduleContainer: LinearLayout
 
     private lateinit var widgetModeGroup: MaterialButtonToggleGroup
     private lateinit var intervalGroup: MaterialButtonToggleGroup
@@ -89,9 +85,8 @@ class MainActivity : AppCompatActivity() {
 
     private val placeOptions = ArrayList<SonlinePlace>()
     private var editingAccount = false
-    private var viewMode = WidgetMode.TODAY
-    private var eventFilter = EventFilter.ALL
-    private var currentSnapshot = WidgetSnapshot()
+    private var loggingIn = false
+    private var lastRenderedSnapshot: WidgetSnapshot? = null
 
     private val importLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -106,10 +101,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
 
-        val root = findViewById<View>(R.id.rootContainer)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
@@ -119,22 +114,38 @@ class MainActivity : AppCompatActivity() {
         studyRepo = StudyScheduleRepository(this)
         prefs = AppPrefs(this)
         studyRepo.ensureSeeded()
-        viewMode = WidgetMode.from(prefs.widgetMode)
 
-        bindViews()
+        bindSettingsViews()
+        scheduleScreen = ScheduleScreen(
+            binding = binding.schedulePage,
+            onModeSelected = scheduleViewModel::selectMode,
+            onFilterSelected = scheduleViewModel::selectFilter,
+            onOpenSettings = { binding.tabGroup.check(R.id.tabSettings) }
+        )
         setupTabs()
-        setupScheduleControls()
         setupWidgetControls()
         setupPlaceDropdown()
         setupFinalSection()
 
         renderAccount()
         renderStudyInfo()
-        currentSnapshot = repo.snapshotForToday()
-        renderSchedule()
-        renderSyncHeader(currentSnapshot)
 
-        refreshButton.setOnClickListener { refreshNow() }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    scheduleViewModel.uiState.collect { state ->
+                        renderScheduleState(state)
+                    }
+                }
+                launch {
+                    scheduleViewModel.events.collect { event ->
+                        handleScheduleEvent(event)
+                    }
+                }
+            }
+        }
+
+        binding.refreshButton.setOnClickListener { scheduleViewModel.refresh() }
         loginButton.setOnClickListener { doLogin() }
         logoutButton.setOnClickListener { doLogout() }
         changeAccountButton.setOnClickListener {
@@ -146,9 +157,6 @@ class MainActivity : AppCompatActivity() {
             passwordInput.setText("")
             renderAccount()
         }
-        setupBanner.setOnClickListener {
-            tabGroup.check(R.id.tabSettings)
-        }
         findViewById<Button>(R.id.importButton).setOnClickListener {
             importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         }
@@ -159,7 +167,7 @@ class MainActivity : AppCompatActivity() {
             studyRepo.resetToSample()
             RefreshScheduler.scheduleMidnight(this)
             renderStudyInfo()
-            refreshNow()
+            scheduleViewModel.refresh()
             toast("Расписание учёбы сброшено к примеру")
         }
         findViewById<Button>(R.id.widgetHelpButton).setOnClickListener {
@@ -171,28 +179,13 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         renderAccount()
         syncWidgetModeButtons(WidgetMode.from(prefs.widgetMode))
-        currentSnapshot = repo.snapshotForToday()
-        renderSchedule()
-        renderSyncHeader(currentSnapshot)
+        scheduleViewModel.reload()
         lifecycleScope.launch {
             runCatching { WidgetUpdater.publish(this@MainActivity) }
         }
     }
 
-    private fun bindViews() {
-        topSyncDot = findViewById(R.id.topSyncDot)
-        topSyncText = findViewById(R.id.topSyncText)
-        refreshButton = findViewById(R.id.refreshButton)
-        tabGroup = findViewById(R.id.tabGroup)
-        schedulePage = findViewById(R.id.schedulePage)
-        settingsPage = findViewById(R.id.settingsPage)
-
-        setupBanner = findViewById(R.id.setupBanner)
-        setupBannerText = findViewById(R.id.setupBannerText)
-        scheduleModeGroup = findViewById(R.id.scheduleModeGroup)
-        filterGroup = findViewById(R.id.filterGroup)
-        scheduleContainer = findViewById(R.id.scheduleContainer)
-
+    private fun bindSettingsViews() {
         widgetModeGroup = findViewById(R.id.widgetModeGroup)
         intervalGroup = findViewById(R.id.intervalGroup)
         showClientsSwitch = findViewById(R.id.showClientsSwitch)
@@ -219,37 +212,40 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupTabs() {
-        tabGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+        binding.tabGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             val isSchedule = checkedId == R.id.tabSchedule
-            schedulePage.visibility = if (isSchedule) View.VISIBLE else View.GONE
-            settingsPage.visibility = if (isSchedule) View.GONE else View.VISIBLE
+            scheduleScreen.setVisible(isSchedule)
+            binding.settingsPage.visibility = if (isSchedule) View.GONE else View.VISIBLE
         }
     }
 
-    private fun setupScheduleControls() {
-        val initialModeBtn = when (viewMode) {
-            WidgetMode.TODAY -> R.id.modeTodayBtn
-            WidgetMode.WEEK -> R.id.modeWeekBtn
-        }
-        scheduleModeGroup.check(initialModeBtn)
-        scheduleModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            viewMode = when (checkedId) {
-                R.id.modeWeekBtn -> WidgetMode.WEEK
-                else -> WidgetMode.TODAY
-            }
-            renderSchedule()
+    private fun renderScheduleState(state: ScheduleUiState) {
+        scheduleScreen.render(state)
+        updateBusyControls(state.isRefreshing)
+
+        if (state.isRefreshing) {
+            binding.topSyncText.text = "Обновление…"
+        } else if (!loggingIn) {
+            renderSyncHeader(state.snapshot)
         }
 
-        filterGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            eventFilter = when (checkedId) {
-                R.id.filterStudyBtn -> EventFilter.STUDY
-                R.id.filterWorkBtn -> EventFilter.WORK
-                else -> EventFilter.ALL
+        if (lastRenderedSnapshot !== state.snapshot) {
+            lastRenderedSnapshot = state.snapshot
+            renderPlaces()
+        }
+    }
+
+    private fun handleScheduleEvent(event: ScheduleUiEvent) {
+        when (event) {
+            is ScheduleUiEvent.RefreshError -> {
+                val message = "Ошибка обновления: ${event.message}"
+                binding.topSyncDot.backgroundTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(this, R.color.work))
+                binding.topSyncText.text = message
+                syncStatus.text = message
+                syncStatus.visibility = View.VISIBLE
             }
-            renderSchedule()
         }
     }
 
@@ -316,7 +312,7 @@ class MainActivity : AppCompatActivity() {
             if (place.id != repo.currentPlaceId()) {
                 repo.selectPlace(place.id, place.title)
                 prefs.lastMessage = ""
-                refreshNow()
+                scheduleViewModel.refresh()
             }
         }
         renderPlaces()
@@ -410,7 +406,7 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
                             renderStudyInfo()
-                            refreshNow()
+                            scheduleViewModel.refresh()
                         }
                     }
                 }
@@ -460,21 +456,6 @@ class MainActivity : AppCompatActivity() {
             sonlineAuthGroup.visibility = View.VISIBLE
             cancelAuthEditButton.visibility = View.GONE
         }
-        updateSetupBanner()
-    }
-
-    private fun updateSetupBanner() {
-        val missingSonline = !repo.isLoggedIn()
-        val missingFinal = prefs.finalLastSync == 0L
-        if (missingSonline && missingFinal) {
-            setupBanner.visibility = View.VISIBLE
-            setupBannerText.text = "Подключите Sonline Pro и Final University в настройках →"
-        } else if (missingSonline) {
-            setupBanner.visibility = View.VISIBLE
-            setupBannerText.text = "Подключите аккаунт Sonline Pro, чтобы видеть рабочие записи →"
-        } else {
-            setupBanner.visibility = View.GONE
-        }
     }
 
     private fun renderStudyInfo() {
@@ -491,7 +472,6 @@ class MainActivity : AppCompatActivity() {
             "пример"
         }
         studyInfo.text = "$semester · занятий: $lessons · $source"
-        updateSetupBanner()
     }
 
     private fun renderSyncHeader(snapshot: WidgetSnapshot) {
@@ -499,9 +479,9 @@ class MainActivity : AppCompatActivity() {
             this,
             if (snapshot.sonlineOk) R.color.sync else R.color.work
         )
-        topSyncDot.backgroundTintList = ColorStateList.valueOf(syncColor)
+        binding.topSyncDot.backgroundTintList = ColorStateList.valueOf(syncColor)
 
-        topSyncText.text = when {
+        binding.topSyncText.text = when {
             snapshot.sonlineOk && snapshot.updatedAt > 0L ->
                 "Sonline · обновлено ${EventFormat.formatTime(snapshot.updatedAt)}"
             !snapshot.message.isNullOrBlank() -> snapshot.message
@@ -515,137 +495,6 @@ class MainActivity : AppCompatActivity() {
         }
         syncStatus.text = detail
         syncStatus.visibility = if (detail.isBlank()) View.GONE else View.VISIBLE
-    }
-
-    private fun renderSchedule() {
-        scheduleContainer.removeAllViews()
-        val zone = runCatching { ZoneId.of(currentSnapshot.timezone) }.getOrDefault(ZoneId.systemDefault())
-        val now = LocalDateTime.now(zone)
-        val inflater = LayoutInflater.from(this)
-        val projection = projectSchedule(currentSnapshot, viewMode, eventFilter)
-
-        for (section in projection.sections) {
-            val headerView = inflater.inflate(R.layout.item_schedule_day, scheduleContainer, false)
-            headerView.findViewById<TextView>(R.id.dayHeaderTitle).text = section.title
-            headerView.findViewById<TextView>(R.id.dayHeaderCount).text = section.countText
-            scheduleContainer.addView(headerView)
-
-            section.events.forEach { event ->
-                val card = inflater.inflate(R.layout.item_schedule_event, scheduleContainer, false)
-                bindEventCard(card, event, now)
-                scheduleContainer.addView(card)
-            }
-        }
-
-        if (projection.isEmpty) {
-            addEmptyCard(inflater, projection.emptyTitle, projection.emptySubtitle)
-        }
-    }
-
-    private fun bindEventCard(card: View, event: ScheduleEvent, now: LocalDateTime) {
-        val past = !EventFormat.isUpcoming(event, now)
-        val canceled = EventFormat.isCanceled(event)
-        val mutedColor = ContextCompat.getColor(this, R.color.muted)
-        val textColor = ContextCompat.getColor(this, R.color.text)
-
-        val accentColorRes = when {
-            canceled || past -> R.color.muted
-            event.isStudy -> R.color.study
-            else -> R.color.work
-        }
-        val softColorRes = when {
-            canceled || past -> R.color.card_subtle
-            event.isStudy -> R.color.study_soft
-            else -> R.color.work_soft
-        }
-        val accentColor = ContextCompat.getColor(this, accentColorRes)
-        val softColor = ContextCompat.getColor(this, softColorRes)
-
-        card.findViewById<TextView>(R.id.eventStartTime).apply {
-            text = EventFormat.hhmm(event.start)
-            setTextColor(if (past || canceled) mutedColor else textColor)
-        }
-        card.findViewById<TextView>(R.id.eventEndTime).text = EventFormat.hhmm(event.end)
-        card.findViewById<View>(R.id.eventAccentBar).backgroundTintList =
-            ColorStateList.valueOf(accentColor)
-
-        val kind = if (event.isStudy) "Учёба" else "Работа"
-        val timing = EventFormat.countdown(event, now)
-        card.findViewById<TextView>(R.id.eventKicker).apply {
-            text = if (timing.isBlank()) kind else "$kind · $timing"
-            setTextColor(accentColor)
-        }
-
-        card.findViewById<TextView>(R.id.eventTitle).apply {
-            text = EventFormat.displayTitle(event)
-            setTextColor(if (past || canceled) mutedColor else textColor)
-        }
-
-        val details = EventFormat.metaLine(event, showClient = true, includeClientInLine = true)
-        card.findViewById<TextView>(R.id.eventDetails).apply {
-            if (details.isNullOrBlank()) {
-                visibility = View.GONE
-            } else {
-                visibility = View.VISIBLE
-                text = details
-            }
-        }
-
-        val rightPrimary = card.findViewById<TextView>(R.id.eventRightPrimary)
-        val rightSecondary = card.findViewById<TextView>(R.id.eventRightSecondary)
-        val rightBox = card.findViewById<View>(R.id.eventRightBox)
-
-        val primaryText = if (event.isStudy) {
-            event.location?.takeIf { it.isNotBlank() }
-        } else {
-            event.price?.takeIf { it.isNotBlank() } ?: event.location?.takeIf { it.isNotBlank() }
-        }
-        val secondaryText = if (!event.isStudy && !event.price.isNullOrBlank()) {
-            event.statusText?.takeIf { it.isNotBlank() }
-        } else {
-            null
-        }
-
-        if (primaryText == null && secondaryText == null) {
-            rightBox.visibility = View.GONE
-        } else {
-            rightBox.visibility = View.VISIBLE
-            if (primaryText != null) {
-                rightPrimary.visibility = View.VISIBLE
-                rightPrimary.text = primaryText
-                rightPrimary.setTextColor(accentColor)
-                rightPrimary.backgroundTintList = ColorStateList.valueOf(softColor)
-            } else {
-                rightPrimary.visibility = View.GONE
-            }
-            if (secondaryText != null) {
-                rightSecondary.visibility = View.VISIBLE
-                rightSecondary.text = secondaryText
-            } else {
-                rightSecondary.visibility = View.GONE
-            }
-        }
-
-        card.alpha = if (past || canceled) 0.72f else 1f
-    }
-
-    private fun addEmptyCard(inflater: LayoutInflater, title: String, subtitle: String) {
-        val card = inflater.inflate(R.layout.item_schedule_event, scheduleContainer, false)
-        card.findViewById<TextView>(R.id.eventStartTime).text = "—"
-        card.findViewById<TextView>(R.id.eventEndTime).text = ""
-        card.findViewById<View>(R.id.eventAccentBar).backgroundTintList =
-            ColorStateList.valueOf(ContextCompat.getColor(this, R.color.stroke))
-        card.findViewById<TextView>(R.id.eventKicker).apply {
-            text = "Расписание"
-            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.muted))
-        }
-        card.findViewById<TextView>(R.id.eventTitle).text = title
-        card.findViewById<TextView>(R.id.eventDetails).apply {
-            visibility = View.VISIBLE
-            text = subtitle
-        }
-        card.findViewById<View>(R.id.eventRightBox).visibility = View.GONE
-        scheduleContainer.addView(card)
     }
 
     private fun loadPlaces() {
@@ -671,8 +520,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        setBusy(true)
-        topSyncText.text = "Вход в Sonline…"
+        loggingIn = true
+        updateBusyControls()
+        binding.topSyncText.text = "Вход в Sonline…"
         lifecycleScope.launch {
             runCatching { repo.login(login, password) }
                 .onSuccess {
@@ -680,15 +530,17 @@ class MainActivity : AppCompatActivity() {
                     editingAccount = false
                     renderAccount()
                     renderPlaces()
-                    refreshNow()
+                    loggingIn = false
+                    scheduleViewModel.refresh()
                 }
                 .onFailure { error ->
+                    loggingIn = false
+                    updateBusyControls()
                     syncStatus.text = "Ошибка входа: ${error.message}"
                     syncStatus.visibility = View.VISIBLE
-                    topSyncText.text = "Ошибка входа"
+                    binding.topSyncText.text = "Ошибка входа"
                     toast("Не удалось войти: ${error.message}")
                 }
-            setBusy(false)
         }
     }
 
@@ -697,28 +549,7 @@ class MainActivity : AppCompatActivity() {
         passwordInput.setText("")
         editingAccount = false
         renderAccount()
-        refreshNow()
-    }
-
-    private fun refreshNow() {
-        setBusy(true)
-        topSyncText.text = "Обновление…"
-        lifecycleScope.launch {
-            runCatching { repo.refresh() }
-                .onSuccess { snapshot ->
-                    currentSnapshot = snapshot
-                    renderSchedule()
-                    renderSyncHeader(snapshot)
-                    renderPlaces()
-                    runCatching { WidgetUpdater.publish(this@MainActivity) }
-                }
-                .onFailure { error ->
-                    topSyncText.text = "Ошибка обновления: ${error.message}"
-                    syncStatus.text = "Ошибка обновления: ${error.message}"
-                    syncStatus.visibility = View.VISIBLE
-                }
-            setBusy(false)
-        }
+        scheduleViewModel.refresh()
     }
 
     private fun importStudy(uri: Uri) {
@@ -729,7 +560,7 @@ class MainActivity : AppCompatActivity() {
             val parsed = studyRepo.save(text)
             RefreshScheduler.scheduleMidnight(this)
             renderStudyInfo()
-            refreshNow()
+            scheduleViewModel.refresh()
             toast("Импортировано занятий: ${parsed.lessons.size}")
         }.onFailure {
             toast("Ошибка импорта: ${it.message}")
@@ -747,10 +578,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setBusy(busy: Boolean) {
+    private fun updateBusyControls(refreshing: Boolean = scheduleViewModel.uiState.value.isRefreshing) {
+        val busy = loggingIn || refreshing
         loginButton.isEnabled = !busy
-        refreshButton.isEnabled = !busy
-        refreshButton.text = if (busy) "…" else getString(R.string.action_refresh)
+        binding.refreshButton.isEnabled = !busy
+        binding.refreshButton.text = if (busy) "…" else getString(R.string.action_refresh)
     }
 
     private fun formatSyncTime(epochMillis: Long): String =

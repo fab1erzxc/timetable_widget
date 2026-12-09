@@ -1,0 +1,242 @@
+package com.makar1.timetable.ui.schedule
+
+import android.content.res.ColorStateList
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
+import com.makar1.timetable.EventFilter
+import com.makar1.timetable.R
+import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.databinding.ItemScheduleDayBinding
+import com.makar1.timetable.databinding.ItemScheduleEventBinding
+import com.makar1.timetable.databinding.ScreenScheduleBinding
+import com.makar1.timetable.util.EventFormat
+import com.makar1.timetable.util.TimeUtils
+import com.makar1.timetable.widget.WidgetMode
+import java.time.LocalDateTime
+
+/**
+ * Renders the Schedule tab (setup banner, mode/category toggles, and projected event cards)
+ * using XML Views + ViewBinding.
+ */
+class ScheduleScreen(
+    private val binding: ScreenScheduleBinding,
+    private val onModeSelected: (WidgetMode) -> Unit,
+    private val onFilterSelected: (EventFilter) -> Unit,
+    private val onOpenSettings: () -> Unit
+) {
+
+    private var rendering = false
+
+    init {
+        binding.setupBanner.setOnClickListener { onOpenSettings() }
+
+        binding.scheduleModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || rendering) return@addOnButtonCheckedListener
+            val mode = MODE_BUTTONS.firstOrNull { it.first == checkedId }?.second ?: WidgetMode.TODAY
+            onModeSelected(mode)
+        }
+
+        binding.filterGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || rendering) return@addOnButtonCheckedListener
+            val filter = FILTER_BUTTONS.firstOrNull { it.first == checkedId }?.second ?: EventFilter.ALL
+            onFilterSelected(filter)
+        }
+    }
+
+    fun setVisible(visible: Boolean) {
+        binding.root.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun render(state: ScheduleUiState) {
+        rendering = true
+        try {
+            renderBanner(state.setupBannerText)
+            syncToggleGroups(state.mode, state.filter)
+            renderSections(state)
+        } finally {
+            rendering = false
+        }
+    }
+
+    private fun renderBanner(bannerText: String?) {
+        if (bannerText.isNullOrBlank()) {
+            binding.setupBanner.visibility = View.GONE
+        } else {
+            binding.setupBanner.visibility = View.VISIBLE
+            binding.setupBannerText.text = bannerText
+        }
+    }
+
+    private fun syncToggleGroups(mode: WidgetMode, filter: EventFilter) {
+        val modeBtn = MODE_BUTTONS.first { it.second == mode }.first
+        if (binding.scheduleModeGroup.checkedButtonId != modeBtn) {
+            binding.scheduleModeGroup.check(modeBtn)
+        }
+
+        val filterBtn = FILTER_BUTTONS.first { it.second == filter }.first
+        if (binding.filterGroup.checkedButtonId != filterBtn) {
+            binding.filterGroup.check(filterBtn)
+        }
+    }
+
+    private fun renderSections(state: ScheduleUiState) {
+        val container = binding.scheduleContainer
+        container.removeAllViews()
+        val zone = TimeUtils.zone(state.snapshot.timezone)
+        val now = LocalDateTime.now(zone)
+        val inflater = LayoutInflater.from(container.context)
+        val projection = state.projection
+
+        for (section in projection.sections) {
+            val headerBinding = ItemScheduleDayBinding.inflate(inflater, container, false)
+            headerBinding.dayHeaderTitle.text = section.title
+            headerBinding.dayHeaderCount.text = section.countText
+            container.addView(headerBinding.root)
+
+            section.events.forEach { event ->
+                val cardBinding = ItemScheduleEventBinding.inflate(inflater, container, false)
+                bindEventCard(cardBinding, event, now)
+                container.addView(cardBinding.root)
+            }
+        }
+
+        if (projection.isEmpty) {
+            addEmptyCard(inflater, container, projection.emptyTitle, projection.emptySubtitle)
+        }
+    }
+
+    private fun bindEventCard(
+        card: ItemScheduleEventBinding,
+        event: ScheduleEvent,
+        now: LocalDateTime
+    ) {
+        val context = card.root.context
+        val past = !EventFormat.isUpcoming(event, now)
+        val canceled = EventFormat.isCanceled(event)
+        val mutedColor = ContextCompat.getColor(context, R.color.muted)
+        val textColor = ContextCompat.getColor(context, R.color.text)
+
+        val accentColorRes = when {
+            canceled || past -> R.color.muted
+            event.isStudy -> R.color.study
+            else -> R.color.work
+        }
+        val softColorRes = when {
+            canceled || past -> R.color.card_subtle
+            event.isStudy -> R.color.study_soft
+            else -> R.color.work_soft
+        }
+        val accentColor = ContextCompat.getColor(context, accentColorRes)
+        val softColor = ContextCompat.getColor(context, softColorRes)
+
+        card.eventStartTime.apply {
+            text = EventFormat.hhmm(event.start)
+            setTextColor(if (past || canceled) mutedColor else textColor)
+        }
+        card.eventEndTime.text = EventFormat.hhmm(event.end)
+        card.eventAccentBar.backgroundTintList = ColorStateList.valueOf(accentColor)
+
+        val kind = if (event.isStudy) "Учёба" else "Работа"
+        val timing = EventFormat.countdown(event, now)
+        card.eventKicker.apply {
+            text = if (timing.isBlank()) kind else "$kind · $timing"
+            setTextColor(accentColor)
+        }
+
+        card.eventTitle.apply {
+            text = EventFormat.displayTitle(event)
+            setTextColor(if (past || canceled) mutedColor else textColor)
+        }
+
+        val details = EventFormat.metaLine(event, showClient = true, includeClientInLine = true)
+        card.eventDetails.apply {
+            if (details.isNullOrBlank()) {
+                visibility = View.GONE
+            } else {
+                visibility = View.VISIBLE
+                text = details
+            }
+        }
+
+        bindRightBox(card, event, accentColor, softColor)
+        card.root.alpha = if (past || canceled) 0.72f else 1f
+    }
+
+    private fun bindRightBox(
+        card: ItemScheduleEventBinding,
+        event: ScheduleEvent,
+        accentColor: Int,
+        softColor: Int
+    ) {
+        val primaryText = if (event.isStudy) {
+            event.location?.takeIf { it.isNotBlank() }
+        } else {
+            event.price?.takeIf { it.isNotBlank() } ?: event.location?.takeIf { it.isNotBlank() }
+        }
+        val secondaryText = if (!event.isStudy && !event.price.isNullOrBlank()) {
+            event.statusText?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+
+        if (primaryText == null && secondaryText == null) {
+            card.eventRightBox.visibility = View.GONE
+            return
+        }
+
+        card.eventRightBox.visibility = View.VISIBLE
+        if (primaryText != null) {
+            card.eventRightPrimary.visibility = View.VISIBLE
+            card.eventRightPrimary.text = primaryText
+            card.eventRightPrimary.setTextColor(accentColor)
+            card.eventRightPrimary.backgroundTintList = ColorStateList.valueOf(softColor)
+        } else {
+            card.eventRightPrimary.visibility = View.GONE
+        }
+        if (secondaryText != null) {
+            card.eventRightSecondary.visibility = View.VISIBLE
+            card.eventRightSecondary.text = secondaryText
+        } else {
+            card.eventRightSecondary.visibility = View.GONE
+        }
+    }
+
+    private fun addEmptyCard(
+        inflater: LayoutInflater,
+        container: LinearLayout,
+        title: String,
+        subtitle: String
+    ) {
+        val context = container.context
+        val card = ItemScheduleEventBinding.inflate(inflater, container, false)
+        card.eventStartTime.text = "—"
+        card.eventEndTime.text = ""
+        card.eventAccentBar.backgroundTintList =
+            ColorStateList.valueOf(ContextCompat.getColor(context, R.color.stroke))
+        card.eventKicker.apply {
+            text = "Расписание"
+            setTextColor(ContextCompat.getColor(context, R.color.muted))
+        }
+        card.eventTitle.text = title
+        card.eventDetails.apply {
+            visibility = View.VISIBLE
+            text = subtitle
+        }
+        card.eventRightBox.visibility = View.GONE
+        container.addView(card.root)
+    }
+
+    private companion object {
+        val MODE_BUTTONS = listOf(
+            R.id.modeTodayBtn to WidgetMode.TODAY,
+            R.id.modeWeekBtn to WidgetMode.WEEK
+        )
+        val FILTER_BUTTONS = listOf(
+            R.id.filterAllBtn to EventFilter.ALL,
+            R.id.filterStudyBtn to EventFilter.STUDY,
+            R.id.filterWorkBtn to EventFilter.WORK
+        )
+    }
+}
