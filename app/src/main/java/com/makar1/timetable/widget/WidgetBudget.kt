@@ -3,10 +3,9 @@ package com.makar1.timetable.widget
 /**
  * Vertical budget of the widget body, in dp.
  *
- * Glance hands the composition the *snapped* size bucket from [TimetableWidget.sizeMode], not the
- * real widget size, and it snaps down. Estimating the height of every block here keeps the body
- * honest: rows are counted from what actually fits, so the widget neither hides an event behind
- * "Ещё N →" while half the card is empty, nor clips the last row.
+ * Estimating the height of every block here keeps the body honest: rows are counted from what
+ * actually fits, so the widget neither hides an event behind "Ещё N →" while half the card is
+ * empty, nor clips the last row.
  */
 internal object WidgetBudget {
 
@@ -71,47 +70,7 @@ internal object WidgetBudget {
     fun rowCapacity(spaceDp: Float, stepDp: Float = ROW): Int =
         ((spaceDp - SAFETY) / stepDp).toInt().coerceAtLeast(0)
 
-    /**
-     * Splits a row budget between "Сегодня" and "Завтра". Today keeps its events, tomorrow is
-     * never starved while it has events, and no row is left unassigned when there is content.
-     */
-    fun twoDayRows(total: Int, todayNeed: Int, tomorrowNeed: Int): Pair<Int, Int> {
-        if (total <= 0) return 0 to 0
-        val reserveForTomorrow = if (tomorrowNeed > 0) 1 else 0
-        val maxToday = (total - reserveForTomorrow).coerceAtLeast(1).coerceAtMost(total)
-        val today = todayNeed.coerceIn(1.coerceAtMost(total), maxToday)
-        val tomorrow = (total - today).coerceIn(0, tomorrowNeed.coerceAtLeast(0))
-        return today to tomorrow
-    }
-
     fun weekRows(bodyDp: Float): Int = (bodyDp / WEEK_ROW).toInt().coerceIn(2, 7)
-
-    /** Rows and "Ещё N →" hints of a two-day body, already paid for out of [bodyDp]. */
-    class TwoDayLayout(
-        val todayRows: Int,
-        val tomorrowRows: Int,
-        val todayHasMore: Boolean,
-        val tomorrowHasMore: Boolean
-    )
-
-    /**
-     * Plans the two-day body end to end: rows first, then whatever height is left over for the
-     * "Ещё N →" lines. A hidden event only gets a hint when the line fits on top of the rows, so
-     * the widget never clips a row to print "Ещё".
-     */
-    fun twoDayLayout(bodyDp: Float, todayNeed: Int, tomorrowNeed: Int): TwoDayLayout {
-        val fixed = SECTION_TITLE * 2 + SECTION_GAP
-        val space = (bodyDp - fixed).coerceAtLeast(0f)
-        val rows = ((space - SAFETY) / ROW).toInt().coerceAtLeast(1)
-        val (todayRows, tomorrowRows) = twoDayRows(rows, todayNeed, tomorrowNeed)
-        val todayHidden = (todayNeed - todayRows).coerceAtLeast(0)
-        val tomorrowHidden = (tomorrowNeed - tomorrowRows).coerceAtLeast(0)
-        var spare = space - (todayRows + tomorrowRows) * ROW
-        val todayMore = todayHidden > 0 && spare >= MORE
-        if (todayMore) spare -= MORE
-        val tomorrowMore = tomorrowHidden > 0 && spare >= MORE
-        return TwoDayLayout(todayRows, tomorrowRows, todayMore, tomorrowMore)
-    }
 
     /**
      * Extra padding per side of a row that eats leftover height, so a short day spreads over the

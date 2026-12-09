@@ -9,8 +9,7 @@
     <string name="filter_all">Все</string>
     <string name="filter_study">Учёба</string>
     <string name="filter_work">Работа</string>
-    <string name="mode_today">Сегодня</string>
-    <string name="mode_two_days">2 дня</string>
+    <string name="mode_today">День</string>
     <string name="mode_week">Неделя</string>
 
     <string name="section_sonline">Sonline Pro</string>

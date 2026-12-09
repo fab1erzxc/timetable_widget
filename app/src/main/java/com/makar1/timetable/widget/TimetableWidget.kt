@@ -78,8 +78,7 @@ class TimetableWidgetReceiver : GlanceAppWidgetReceiver() {
 }
 
 enum class WidgetMode(val label: String, val chipLabel: String) {
-    TODAY("Сегодня", "День"),
-    TWO_DAYS("2 дня", "2 дня"),
+    TODAY("День", "День"),
     WEEK("Неделя", "Нед");
 
     companion object {
@@ -414,7 +413,6 @@ private fun FullContent(
 
         when (mode) {
             WidgetMode.TODAY -> TodayBody(snapshot, now, bodyDp, widthDp, showClients)
-            WidgetMode.TWO_DAYS -> TwoDaysBody(snapshot, now, bodyDp, showClients)
             WidgetMode.WEEK -> WeekBody(snapshot, now, bodyDp)
         }
     }
@@ -750,113 +748,6 @@ private fun Hero(
                 color = barColor(event),
                 backgroundColor = WidgetPalette.track
             )
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun TwoDaysBody(
-    snapshot: WidgetSnapshot,
-    now: LocalDateTime,
-    bodyDp: Float,
-    showClients: Boolean
-) {
-    val upcomingToday = snapshot.events.filter { EventFormat.isUpcoming(it, now) }
-    val recentPast = EventFormat.recentPast(snapshot.events, now)
-    val todayNeed = upcomingToday.size + if (recentPast != null) 1 else 0
-    val tomorrowNeed = snapshot.tomorrow.size
-
-    // The layout already paid for the sections and for every "Ещё N →" line it will print.
-    val layout = WidgetBudget.twoDayLayout(bodyDp, todayNeed, tomorrowNeed)
-    val fixedDp = WidgetBudget.SECTION_TITLE * 2 + WidgetBudget.SECTION_GAP + WidgetBudget.SAFETY
-
-    val todayPlan = planSlots(
-        spaceDp = layout.todayRows * WidgetBudget.ROW + WidgetBudget.SAFETY +
-            (if (layout.todayHasMore) WidgetBudget.MORE else 0f),
-        maxRows = layout.todayRows,
-        upcoming = upcomingToday,
-        recentPast = recentPast
-    )
-    val tomorrowPlan = planSlots(
-        spaceDp = layout.tomorrowRows * WidgetBudget.ROW + WidgetBudget.SAFETY +
-            (if (layout.tomorrowHasMore) WidgetBudget.MORE else 0f),
-        maxRows = layout.tomorrowRows,
-        upcoming = snapshot.tomorrow,
-        recentPast = null
-    )
-
-    val surplusDp = bodyDp - fixedDp - todayPlan.heightDp - tomorrowPlan.heightDp
-    val rowPaddingDp = 2f + WidgetBudget.rowPaddingBonus(
-        surplusDp,
-        todayPlan.events.size + tomorrowPlan.events.size
-    )
-
-    Column(modifier = GlanceModifier.fillMaxWidth()) {
-        DaySection(
-            title = "Сегодня · ${EventFormat.shortDate(snapshot.date)}",
-            countText = EventFormat.countsLabel(snapshot.events),
-            plan = todayPlan,
-            moreLabel = "Ещё ${todayPlan.hidden} →",
-            now = now,
-            showClients = showClients,
-            rowPaddingDp = rowPaddingDp
-        )
-
-        // With no row left the section would only print "Свободно" — skip it instead of clipping.
-        if (layout.tomorrowRows > 0 || snapshot.tomorrow.isEmpty()) {
-            Spacer(modifier = GlanceModifier.height(10.dp))
-            val tomorrowIso = snapshot.tomorrow.firstOrNull()?.start?.take(10)
-                ?: runCatching { LocalDate.parse(snapshot.date).plusDays(1).toString() }.getOrDefault("")
-            DaySection(
-                title = "Завтра · ${EventFormat.shortDate(tomorrowIso)}",
-                countText = EventFormat.countsLabel(snapshot.tomorrow),
-                plan = tomorrowPlan,
-                moreLabel = "Ещё ${tomorrowPlan.hidden} →",
-                now = now,
-                showClients = showClients,
-                rowPaddingDp = rowPaddingDp
-            )
-        }
-    }
-}
-
-@androidx.compose.runtime.Composable
-private fun DaySection(
-    title: String,
-    countText: String,
-    plan: SlotPlan,
-    moreLabel: String,
-    now: LocalDateTime,
-    showClients: Boolean,
-    rowPaddingDp: Float
-) {
-    Column(modifier = GlanceModifier.fillMaxWidth()) {
-        SectionTitle(title, countText)
-        Spacer(modifier = GlanceModifier.height(6.dp))
-
-        if (plan.events.isEmpty()) {
-            Text(
-                text = "Свободно",
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .clickable(actionStartActivity<MainActivity>())
-                    .padding(vertical = 3.dp),
-                style = ts(WidgetPalette.faint, 12.sp, FontWeight.Medium),
-                maxLines = 1
-            )
-        } else {
-            SlotList(
-                events = plan.events,
-                now = now,
-                showClients = showClients,
-                allowTwoLines = false,
-                rowPaddingDp = rowPaddingDp
-            )
-        }
-
-        if (plan.showMore) {
-            Spacer(modifier = GlanceModifier.height(4.dp))
-            MoreRow(moreLabel)
         }
     }
 }

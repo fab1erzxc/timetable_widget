@@ -1,21 +1,12 @@
 package com.makar1.timetable.widget
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Regression tests for the widget height budget.
- *
- * The bug these protect against: the composition gets the *snapped* size bucket from
- * `SizeMode.Responsive`, a coarse ladder reported a 4x3 (≈224dp) as 180dp, the row budget came
- * out as 2, and the widget printed "Ещё 1 →" while half of the card stayed empty.
+ * Regression tests for the widget height budget in the remaining modes (`TODAY` and `WEEK`).
  */
 class WidgetBudgetTest {
-
-    /** The fixed cost of a two-day body: two section titles, the gap, and the safety margin. */
-    private fun twoDayFixedDp(): Float =
-        WidgetBudget.SECTION_TITLE * 2 + WidgetBudget.SECTION_GAP + WidgetBudget.SAFETY
 
     @Test
     fun `body height subtracts header, paddings and status line`() {
@@ -35,6 +26,7 @@ class WidgetBudgetTest {
         assertEquals(0, WidgetBudget.rowCapacity(26f))
         assertEquals(1, WidgetBudget.rowCapacity(45.5f))
         assertEquals(2, WidgetBudget.rowCapacity(60f))
+        assertEquals(2, WidgetBudget.rowCapacity(82f, WidgetBudget.ROW_META))
     }
 
     @Test
@@ -51,90 +43,23 @@ class WidgetBudgetTest {
     }
 
     @Test
-    fun `4x3 two-day body fits today and both tomorrow events`() {
-        // The reported widget: 4x3 on a 3-row launcher grid, one past event today, two tomorrow.
-        val bodyDp = WidgetBudget.bodyHeight(224f, hasStatusLine = false)
-        val capacity = WidgetBudget.rowCapacity(bodyDp - twoDayFixedDp())
-        assertEquals(4, capacity)
+    fun `today body fits hero and remaining today rows on 4x3 and spills into tomorrow on 4x4`() {
+        val compactBody = WidgetBudget.bodyHeight(224f, hasStatusLine = false)
+        val heroDp = WidgetBudget.heroHeight(titleChars = 18, textWidthDp = 190f, hasProgress = false)
+        assertEquals(2, WidgetBudget.rowCapacity(compactBody - heroDp - WidgetBudget.SECTION_GAP))
 
-        val (todayRows, tomorrowRows) = WidgetBudget.twoDayRows(capacity, todayNeed = 1, tomorrowNeed = 2)
-        assertEquals(1, todayRows)
-        assertEquals(2, tomorrowRows)
+        val tallBody = WidgetBudget.bodyHeight(290f, hasStatusLine = false)
+        val usedByToday = heroDp + WidgetBudget.SECTION_GAP + WidgetBudget.ROW
+        val tomorrowSpace = tallBody - usedByToday - WidgetBudget.SECTION_GAP - WidgetBudget.SECTION_TITLE
+        assertEquals(3, WidgetBudget.rowCapacity(tomorrowSpace))
     }
 
     @Test
-    fun `two-day split never starves tomorrow when it has events`() {
-        val (today, tomorrow) = WidgetBudget.twoDayRows(total = 2, todayNeed = 3, tomorrowNeed = 3)
-        assertTrue(tomorrow >= 1)
-        assertEquals(2, today + tomorrow)
-    }
-
-    @Test
-    fun `two-day split gives today everything when tomorrow is empty`() {
-        assertEquals(3 to 0, WidgetBudget.twoDayRows(total = 4, todayNeed = 3, tomorrowNeed = 0))
-    }
-
-    @Test
-    fun `two-day split never assigns more rows than needed`() {
-        val (today, tomorrow) = WidgetBudget.twoDayRows(total = 6, todayNeed = 1, tomorrowNeed = 2)
-        assertEquals(1, today)
-        assertEquals(2, tomorrow)
-    }
-
-    @Test
-    fun `two-day split survives a single row`() {
-        assertEquals(1 to 0, WidgetBudget.twoDayRows(total = 1, todayNeed = 0, tomorrowNeed = 3))
-        assertEquals(0 to 0, WidgetBudget.twoDayRows(total = 0, todayNeed = 2, tomorrowNeed = 2))
-    }
-
-    @Test
-    fun `week rows follow the body height and stay readable`() {
+    fun `week rows follow the body height and reserve space for more link`() {
         assertEquals(3, WidgetBudget.weekRows(166f))
+        assertEquals(3, WidgetBudget.weekRows(166f - WidgetBudget.MORE))
         assertEquals(2, WidgetBudget.weekRows(40f))
         assertEquals(7, WidgetBudget.weekRows(400f))
-    }
-
-    @Test
-    fun `two-day layout fits a 4x3 without any hint`() {
-        val layout = WidgetBudget.twoDayLayout(bodyDp = 166f, todayNeed = 1, tomorrowNeed = 2)
-        assertEquals(1, layout.todayRows)
-        assertEquals(2, layout.tomorrowRows)
-        assertEquals(false, layout.todayHasMore)
-        assertEquals(false, layout.tomorrowHasMore)
-    }
-
-    @Test
-    fun `two-day layout prints a hint only when the line fits on top of the rows`() {
-        // space = 148 - 48 = 100 => 3 whole rows (78dp) + 22dp spare for one "Ещё" line.
-        val layout = WidgetBudget.twoDayLayout(bodyDp = 148f, todayNeed = 1, tomorrowNeed = 5)
-        assertEquals(1, layout.todayRows)
-        assertEquals(2, layout.tomorrowRows)
-        assertEquals(true, layout.tomorrowHasMore)
-    }
-
-    @Test
-    fun `two-day layout hides the tail silently when there is no room for a hint`() {
-        // space = 110 - 48 = 62 => 2 rows, 10dp spare, which is not enough for "Ещё N →".
-        val layout = WidgetBudget.twoDayLayout(bodyDp = 110f, todayNeed = 2, tomorrowNeed = 2)
-        assertEquals(1, layout.todayRows)
-        assertEquals(1, layout.tomorrowRows)
-        assertEquals(false, layout.todayHasMore)
-        assertEquals(false, layout.tomorrowHasMore)
-    }
-
-    @Test
-    fun `two-day layout gives everything to today when tomorrow is empty`() {
-        val layout = WidgetBudget.twoDayLayout(bodyDp = 166f, todayNeed = 3, tomorrowNeed = 0)
-        assertEquals(3, layout.todayRows)
-        assertEquals(0, layout.tomorrowRows)
-        assertEquals(false, layout.todayHasMore)
-        assertEquals(false, layout.tomorrowHasMore)
-    }
-
-    @Test
-    fun `two-day layout renders nothing for an empty body`() {
-        val layout = WidgetBudget.twoDayLayout(bodyDp = 0f, todayNeed = 2, tomorrowNeed = 2)
-        assertEquals(0, layout.tomorrowRows)
     }
 
     @Test

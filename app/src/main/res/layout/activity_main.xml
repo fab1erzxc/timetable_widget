@@ -179,18 +179,6 @@
                         android:textSize="12sp" />
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/modeTwoDaysBtn"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="38dp"
-                        android:layout_weight="1"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:paddingHorizontal="6dp"
-                        android:text="@string/mode_two_days"
-                        android:textSize="12sp" />
-
-                    <com.google.android.material.button.MaterialButton
                         android:id="@+id/modeWeekBtn"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="0dp"
@@ -316,18 +304,6 @@
                                 android:insetBottom="0dp"
                                 android:paddingHorizontal="6dp"
                                 android:text="@string/mode_today"
-                                android:textSize="12sp" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/widgetModeTwoDays"
-                                style="@style/Widget.Material3.Button.OutlinedButton"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:insetTop="0dp"
-                                android:insetBottom="0dp"
-                                android:paddingHorizontal="6dp"
-                                android:text="@string/mode_two_days"
                                 android:textSize="12sp" />
 
                             <com.google.android.material.button.MaterialButton

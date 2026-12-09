@@ -69,7 +69,7 @@ internal object WidgetUpdater {
         val prefs = AppPrefs(app)
         val snapshot = runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
         val encoded = WidgetState.encode(snapshot)
-        val mode = prefs.widgetMode
+        val mode = WidgetMode.from(prefs.widgetMode).name
         val showClients = prefs.showClientsInWidget
 
         val ids = widgetIds(app)

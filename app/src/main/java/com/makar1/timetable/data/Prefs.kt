@@ -50,7 +50,7 @@ class AppPrefs(context: Context) {
         get() = p.getLong("interval_minutes", 30L)
         set(value) = p.edit().putLong("interval_minutes", value.coerceIn(15L, 360L)).apply()
 
-    /** TODAY | TWO_DAYS | WEEK */
+    /** TODAY | WEEK */
     var widgetMode: String
         get() = p.getString("widget_mode", "TODAY") ?: "TODAY"
         set(value) = p.edit().putString("widget_mode", value).apply()

@@ -23,4 +23,14 @@ class WidgetStateTest {
         assertEquals("new", freshestSnapshot(newer, older).message)
         assertEquals("new", freshestSnapshot(older, newer).message)
     }
+
+    @Test
+    fun `WidgetMode exposes only TODAY and WEEK and falls back legacy TWO_DAYS to TODAY`() {
+        assertEquals(listOf(WidgetMode.TODAY, WidgetMode.WEEK), WidgetMode.entries)
+        assertEquals(WidgetMode.TODAY, WidgetMode.from("TWO_DAYS"))
+        assertEquals(WidgetMode.TODAY, WidgetMode.from("TODAY"))
+        assertEquals(WidgetMode.WEEK, WidgetMode.from("WEEK"))
+        assertEquals(WidgetMode.TODAY, WidgetMode.from("unknown"))
+        assertEquals(WidgetMode.TODAY, WidgetMode.from(""))
+    }
 }

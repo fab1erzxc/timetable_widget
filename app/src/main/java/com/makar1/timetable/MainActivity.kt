@@ -24,7 +24,6 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.makar1.timetable.data.AppPrefs
-import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.FinalApi
 import com.makar1.timetable.data.FinalScheduleConverter
 import com.makar1.timetable.data.ScheduleEvent
@@ -47,8 +46,6 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 
 class MainActivity : AppCompatActivity() {
-
-    private enum class EventFilter { ALL, STUDY, WORK }
 
     private lateinit var repo: ScheduleRepository
     private lateinit var studyRepo: StudyScheduleRepository
@@ -234,14 +231,12 @@ class MainActivity : AppCompatActivity() {
     private fun setupScheduleControls() {
         val initialModeBtn = when (viewMode) {
             WidgetMode.TODAY -> R.id.modeTodayBtn
-            WidgetMode.TWO_DAYS -> R.id.modeTwoDaysBtn
             WidgetMode.WEEK -> R.id.modeWeekBtn
         }
         scheduleModeGroup.check(initialModeBtn)
         scheduleModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             viewMode = when (checkedId) {
-                R.id.modeTwoDaysBtn -> WidgetMode.TWO_DAYS
                 R.id.modeWeekBtn -> WidgetMode.WEEK
                 else -> WidgetMode.TODAY
             }
@@ -264,7 +259,6 @@ class MainActivity : AppCompatActivity() {
         widgetModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             val mode = when (checkedId) {
-                R.id.widgetModeTwoDays -> WidgetMode.TWO_DAYS
                 R.id.widgetModeWeek -> WidgetMode.WEEK
                 else -> WidgetMode.TODAY
             }
@@ -310,7 +304,6 @@ class MainActivity : AppCompatActivity() {
     private fun syncWidgetModeButtons(mode: WidgetMode) {
         val targetId = when (mode) {
             WidgetMode.TODAY -> R.id.widgetModeToday
-            WidgetMode.TWO_DAYS -> R.id.widgetModeTwoDays
             WidgetMode.WEEK -> R.id.widgetModeWeek
         }
         if (widgetModeGroup.checkedButtonId != targetId) {
@@ -529,62 +522,23 @@ class MainActivity : AppCompatActivity() {
         val zone = runCatching { ZoneId.of(currentSnapshot.timezone) }.getOrDefault(ZoneId.systemDefault())
         val now = LocalDateTime.now(zone)
         val inflater = LayoutInflater.from(this)
+        val projection = projectSchedule(currentSnapshot, viewMode, eventFilter)
 
-        val days: List<DayEvents> = when (viewMode) {
-            WidgetMode.TODAY -> listOf(DayEvents(currentSnapshot.date, currentSnapshot.events))
-            WidgetMode.TWO_DAYS -> {
-                val tomorrowDate = currentSnapshot.tomorrow.firstOrNull()?.start?.take(10)
-                    ?: runCatching { LocalDate.parse(currentSnapshot.date).plusDays(1).toString() }.getOrDefault("")
-                listOf(
-                    DayEvents(currentSnapshot.date, currentSnapshot.events),
-                    DayEvents(tomorrowDate, currentSnapshot.tomorrow)
-                )
-            }
-            WidgetMode.WEEK -> currentSnapshot.week.ifEmpty {
-                listOf(DayEvents(currentSnapshot.date, currentSnapshot.events))
-            }
-        }
+        for (section in projection.sections) {
+            val headerView = inflater.inflate(R.layout.item_schedule_day, scheduleContainer, false)
+            headerView.findViewById<TextView>(R.id.dayHeaderTitle).text = section.title
+            headerView.findViewById<TextView>(R.id.dayHeaderCount).text = section.countText
+            scheduleContainer.addView(headerView)
 
-        var renderedAnyEvent = false
-        for ((index, day) in days.withIndex()) {
-            val filtered = day.events.filter { event ->
-                when (eventFilter) {
-                    EventFilter.ALL -> true
-                    EventFilter.STUDY -> event.isStudy
-                    EventFilter.WORK -> !event.isStudy
-                }
-            }
-
-            if (viewMode != WidgetMode.TODAY || index == 0) {
-                val headerView = inflater.inflate(R.layout.item_schedule_day, scheduleContainer, false)
-                val title = when {
-                    day.date == currentSnapshot.date -> "Сегодня · ${EventFormat.dayLabelFull(day.date)}"
-                    index == 1 && viewMode == WidgetMode.TWO_DAYS -> "Завтра · ${EventFormat.dayLabelFull(day.date)}"
-                    else -> EventFormat.dayLabelFull(day.date)
-                }
-                headerView.findViewById<TextView>(R.id.dayHeaderTitle).text = title
-                headerView.findViewById<TextView>(R.id.dayHeaderCount).text =
-                    if (filtered.isEmpty()) "Свободно" else EventFormat.countsLabel(filtered)
-                scheduleContainer.addView(headerView)
-            }
-
-            if (filtered.isEmpty()) {
-                if (viewMode == WidgetMode.TODAY) {
-                    addEmptyCard(inflater, "На сегодня событий нет", "Можно отдохнуть или проверить завтрашний день.")
-                }
-                continue
-            }
-
-            renderedAnyEvent = true
-            filtered.forEach { event ->
+            section.events.forEach { event ->
                 val card = inflater.inflate(R.layout.item_schedule_event, scheduleContainer, false)
                 bindEventCard(card, event, now)
                 scheduleContainer.addView(card)
             }
         }
 
-        if (!renderedAnyEvent && viewMode != WidgetMode.TODAY) {
-            addEmptyCard(inflater, "Событий не найдено", "В выбранном периоде и фильтре пусто.")
+        if (projection.isEmpty) {
+            addEmptyCard(inflater, projection.emptyTitle, projection.emptySubtitle)
         }
     }
 
