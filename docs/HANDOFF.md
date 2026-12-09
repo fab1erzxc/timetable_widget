@@ -72,7 +72,7 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **48 unit-тестов** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 3; `SonlineApiTest`: 4; `SonlineWorkSourceTest`: 4; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 5; `EventFormatTest`: 7; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
+* `testDebugUnitTest` — успешно: **56 unit-тестов** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 3; `SonlineApiTest`: 4; `SonlineWorkSourceTest`: 4; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 5; `ScheduleViewModelTest`: 8; `EventFormatTest`: 7; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
 * APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись, ~11 МБ (`v2.0.5`, `versionCode 11`).
 
 ---
@@ -80,9 +80,9 @@
 ## 3. Архитектура
 
 ```
-MainActivity (DayNight Material 3) + ScheduleProjection
-  ├─ Вкладка «Расписание»: День (Сегодня + Завтра) / Неделя, фильтр Все / Учёба / Работа, карточки с клиентами и ценами
-  └─ Вкладка «Настройки»:
+MainActivity (DayNight Material 3) + ScheduleScreen / ScheduleViewModel
+  ├─ Вкладка «Расписание» (`ui/schedule/ScheduleScreen.kt` + `ScheduleViewModel.kt`, ViewBinding): День (Сегодня + Завтра) / Неделя, фильтр Все / Учёба / Работа, баннер настройки, одноразовые ошибки обновления
+  └─ Вкладка «Настройки» (пока в `MainActivity`, до тикета 05):
        ├─ Виджет и обновление: режим, интервал (15/30/60/120 м), тумблер имён клиентов
        ├─ Sonline: логин/выход, скрытие формы после входа, выбор салона
        ├─ Final: логин/пароль, MaterialDatePicker для дат семестра, «Загрузить расписание» (через StudyScheduleRepository.syncFromFinal)
@@ -110,7 +110,9 @@ TimeChangeReceiver (полночь/дата/время/пояс/загрузка
 
 | Файл | Что делает |
 |---|---|
-| `app/src/main/java/com/makar1/timetable/MainActivity.kt` | UI вкладок «Расписание / Настройки», Sonline-логин, Final-загрузка, MaterialDatePicker |
+| `app/src/main/java/com/makar1/timetable/MainActivity.kt` | оболочка вкладок, шапка статуса синхронизации, вкладка «Настройки» (Sonline, Final, JSON, опции виджета) |
+| `ui/schedule/ScheduleScreen.kt` | экран «Расписание» на XML Views + ViewBinding (`res/layout/screen_schedule.xml`) |
+| `ui/schedule/ScheduleViewModel.kt` | состояние вкладки «Расписание» (`ScheduleUiState`, `ScheduleUiEvent`), проекция, фильтрация и `refresh()` |
 | `ScheduleProjection.kt` | чистая проекция `WidgetSnapshot` в секции «Сегодня + Завтра» / «Неделя» и фильтр категорий |
 | `data/SonlineApi.kt` | интерфейс `SonlineClient`, клиент Sonline, парсинг `timeline_get_day_data` |
 | `data/SonlineWorkSource.kt` | источник Работы `WorkSource` (`SonlineWorkSource`, автоперелогин `withAuth`, 24ч-кэш `SonlineMaps`, салоны) |
@@ -135,6 +137,7 @@ TimeChangeReceiver (полночь/дата/время/пояс/загрузка
 | `work/*` | WorkManager и реакция на смену времени |
 | `app/src/main/assets/study_schedule.json` | пример учебного расписания |
 | `app/src/test/java/com/makar1/timetable/ScheduleProjectionTest.kt` | тесты проекции «Сегодня + Завтра» / «Неделя» и фильтров |
+| `app/src/test/java/com/makar1/timetable/ui/schedule/ScheduleViewModelTest.kt` | JVM-тесты `ScheduleViewModel` с фейковыми источниками и настройками |
 | `app/src/test/java/com/makar1/timetable/data/FinalScheduleConverterTest.kt` | тесты слияния слотов Final |
 | `app/src/test/java/com/makar1/timetable/data/ScheduleRepositoryMergeTest.kt` | тесты `mergeWeek` (ошибка сети, полночь, смена формата) |
 | `app/src/test/java/com/makar1/timetable/data/ScheduleRepositoryTest.kt` | тесты агрегации `StudySource` + `WorkSource` и кэша |
@@ -390,7 +393,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0001-architecture-cleanup.md`, `docs/future-work.md` и `docs/HANDOFF.md` (§3, §7, §8, §10). Подготовительный рефакторинг идёт по тикетам в `.scratch/architecture-cleanup/issues/`: тикеты `01`–`03` выполнены и закоммичены в `main` (48 JVM unit-тестов и `assembleDebug` зелёные). Не повторяй реверс Sonline/Final — API восстановлены. Сейчас нужно выполнить тикеты `04` (экран «Расписание» + `ViewModel` с JVM-тестами) и `05` (экран «Настройки» + тонкая `MainActivity`), а уже затем переходить к новым фичам.
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0001-architecture-cleanup.md`, `docs/future-work.md` и `docs/HANDOFF.md` (§3, §7, §8, §10). Подготовительный рефакторинг идёт по тикетам в `.scratch/architecture-cleanup/issues/`: тикеты `01`–`04` выполнены и закоммичены в `main` (56 JVM unit-тестов и `assembleDebug` зелёные). Не повторяй реверс Sonline/Final — API восстановлены. Сейчас нужно выполнить тикет `05` (экран «Настройки» + тонкая `MainActivity`), а уже затем переходить к новым фичам.
 
 ### Порядок работы
 
@@ -434,4 +437,4 @@ python tools\final_probe.py --student <login>
 * **Бюджет строк виджета (v2.0.1–2.0.2):** `LocalSize` под `SizeMode.Responsive` — это *округлённый* кандидат, а не реальная высота; на лестнице `60/110/180/250/320/390` виджет 4×3 (≈224 dp) считался как 180 dp, терял строку и печатал «Ещё 1 →» при пустой половине карточки. Все высоты блоков вынесены в `widget/WidgetBudget.kt` (`bodyHeight`, `heroHeight`, `twoDayLayout`, `weekRows`, `rowPaddingBonus`), остаток высоты уходит в отступы строк, а «Ещё N →» печатается только если строка влезает поверх событий.
 * **SizeMode.Exact (v2.0.4):** вместо `SizeMode.Responsive` с лестницей из 17 размеров — один layout и точный `LocalSize`. У Responsive Glance собирает отдельный layout под каждый размер из набора, и раздутый набор ломал обновление на устройстве. Плюс `errorUiLayout` (`res/layout/widget_error.xml`), чтобы при сбое композиции показывать свою карточку, а не «Невозможно показать контент» от лаунчера.
 * **Компактная карточка (v2.0.5):** все малые размеры (`1×2`, `1×3`, `1×4` и короткие широкие плитки) рисуются одной `CompactCard`: `точка · время начала · отсчёт` и название в 1–3 строки (13→17sp), без времени конца и без имени клиента; на высоте ≥ 100dp заголовок центрируется. Раньше `1×2` укладывал всё в одну строку и резал название до «Ст…», а `1×3`/`1×4` дорисовывали день/место и список «Далее» — пользователь это забраковал.
-* **Архитектурные решения и рефакторинг (2026-12-09):** остаёмся на XML Views + `ViewModel` без Compose в приложении ([ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md)) и без Room ([ADR-0002](adr/0002-json-and-prefs-without-room.md)). По спеке [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) уже выполнены шаги 1–3: удалён режим `TWO_DAYS` и в приложении режим «День» показывает «Сегодня» + «Завтра», `TimetableWidget` разбит на тематические файлы, `FinalApi` убран из UI, а `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`; осталось выделить экраны «Расписание»/«Настройки» и `ViewModel`.
+* **Архитектурные решения и рефакторинг (2026-12-09):** остаёмся на XML Views + `ViewModel` без Compose в приложении ([ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md)) и без Room ([ADR-0002](adr/0002-json-and-prefs-without-room.md)). По спеке [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) выполнены шаги 1–4: удалён режим `TWO_DAYS` и в приложении режим «День» показывает «Сегодня» + «Завтра», `TimetableWidget` разбит на тематические файлы, `FinalApi` убран из UI, `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`, а вкладка «Расписание» вынесена в `ScheduleScreen` + `ScheduleViewModel` с JVM-тестами; остался тикет 05 — вынести экран «Настройки» и свести `MainActivity` к тонкой оболочке.
