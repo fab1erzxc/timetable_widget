@@ -1,0 +1,447 @@
+package com.makar1.timetable.ui.settings
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.ScheduleRepository
+import com.makar1.timetable.data.SettingsPreferences
+import com.makar1.timetable.data.SonlinePlace
+import com.makar1.timetable.data.StudyScheduleRepository
+import com.makar1.timetable.data.StudySource
+import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.ui.schedule.WidgetPublisher
+import com.makar1.timetable.util.EventFormat
+import com.makar1.timetable.widget.WidgetMode
+import com.makar1.timetable.widget.WidgetUpdater
+import com.makar1.timetable.work.RefreshScheduler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+
+interface RefreshSchedulerClient {
+    fun scheduleInterval(minutes: Long)
+    fun scheduleMidnight()
+}
+
+sealed interface SettingsUiEvent {
+    data class ShowToast(val message: String) : SettingsUiEvent
+    data object ClearSonlinePassword : SettingsUiEvent
+    data object ClearFinalPassword : SettingsUiEvent
+    data object ScheduleNeedsRefresh : SettingsUiEvent
+    data object LoginFailed : SettingsUiEvent
+}
+
+data class SettingsUiState(
+    val widgetMode: WidgetMode = WidgetMode.TODAY,
+    val intervalMinutes: Long = 30L,
+    val showClientsInWidget: Boolean = true,
+    val isLoggedIn: Boolean = false,
+    val accountName: String = "",
+    val accountLogin: String = "",
+    val editingAccount: Boolean = false,
+    val isLoggingIn: Boolean = false,
+    val places: List<SonlinePlace> = emptyList(),
+    val selectedPlaceId: Long = 0L,
+    val sonlineSyncStatus: String = "",
+    val finalStudent: String = "",
+    val semesterStart: String = "",
+    val semesterEnd: String = "",
+    val isFinalSyncing: Boolean = false,
+    val finalStatus: String = "",
+    val studyInfo: String = ""
+)
+
+/**
+ * Holds UI state and user actions for the Settings tab (widget options, Sonline auth/salons,
+ * Final SIS sync, and study JSON import/export/reset).
+ */
+class SettingsViewModel(
+    private val scheduleRepo: ScheduleRepository,
+    private val studySource: StudySource,
+    private val settings: SettingsPreferences,
+    private val refreshScheduler: RefreshSchedulerClient,
+    private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
+    private val todayProvider: () -> LocalDate = { LocalDate.now() },
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val coroutineScope: CoroutineScope? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) : ViewModel() {
+
+    private val scope: CoroutineScope
+        get() = coroutineScope ?: viewModelScope
+
+    private val _uiState = MutableStateFlow(buildInitialState())
+    val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+
+    private val _events = Channel<SettingsUiEvent>(Channel.BUFFERED)
+    val events: Flow<SettingsUiEvent> = _events.receiveAsFlow()
+
+    private var placesLoadJob: Job? = null
+
+    init {
+        if (_uiState.value.isLoggedIn && _uiState.value.places.isEmpty()) {
+            loadPlaces()
+        }
+    }
+
+    fun selectWidgetMode(mode: WidgetMode) {
+        if (settings.widgetMode != mode.name) {
+            settings.widgetMode = mode.name
+            _uiState.update { it.copy(widgetMode = mode) }
+            scope.launch { runCatching { widgetPublisher.publish() } }
+        }
+    }
+
+    fun selectInterval(minutes: Long) {
+        if (settings.intervalMinutes != minutes) {
+            settings.intervalMinutes = minutes
+            _uiState.update { it.copy(intervalMinutes = minutes) }
+            refreshScheduler.scheduleInterval(minutes)
+            _events.trySend(SettingsUiEvent.ShowToast("Автообновление: каждые $minutes мин"))
+        }
+    }
+
+    fun setShowClientsInWidget(checked: Boolean) {
+        if (settings.showClientsInWidget != checked) {
+            settings.showClientsInWidget = checked
+            _uiState.update { it.copy(showClientsInWidget = checked) }
+            scope.launch { runCatching { widgetPublisher.publish() } }
+        }
+    }
+
+    fun startEditingAccount() {
+        _uiState.update { it.copy(editingAccount = true) }
+    }
+
+    fun cancelEditingAccount() {
+        _uiState.update { it.copy(editingAccount = false) }
+        _events.trySend(SettingsUiEvent.ClearSonlinePassword)
+    }
+
+    fun selectPlace(place: SonlinePlace) {
+        if (place.id == scheduleRepo.currentPlaceId()) return
+        scheduleRepo.selectPlace(place.id, place.title)
+        settings.lastMessage = ""
+        _uiState.update { it.copy(selectedPlaceId = place.id) }
+        _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
+    }
+
+    fun login(login: String, password: String) {
+        val trimmedLogin = login.trim()
+        if (trimmedLogin.isBlank() || password.isBlank()) {
+            _events.trySend(SettingsUiEvent.ShowToast("Введите логин и пароль Sonline"))
+            return
+        }
+
+        _uiState.update { it.copy(isLoggingIn = true) }
+        scope.launch {
+            try {
+                withContext(ioDispatcher) { scheduleRepo.login(trimmedLogin, password) }
+                _uiState.update { current ->
+                    applyAccountState(
+                        current.copy(isLoggingIn = false, editingAccount = false)
+                    )
+                }
+                _events.trySend(SettingsUiEvent.ClearSonlinePassword)
+                _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { current ->
+                    current.copy(
+                        isLoggingIn = false,
+                        sonlineSyncStatus = "Ошибка входа: ${e.message}"
+                    )
+                }
+                _events.trySend(SettingsUiEvent.LoginFailed)
+                _events.trySend(SettingsUiEvent.ShowToast("Не удалось войти: ${e.message}"))
+            }
+        }
+    }
+
+    fun logout() {
+        scheduleRepo.logout()
+        _uiState.update { current ->
+            current.copy(
+                isLoggedIn = false,
+                editingAccount = false,
+                accountName = "",
+                accountLogin = "",
+                places = emptyList(),
+                selectedPlaceId = 0L
+            )
+        }
+        _events.trySend(SettingsUiEvent.ClearSonlinePassword)
+        _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
+    }
+
+    fun onWidgetHelpClicked() {
+        _events.trySend(SettingsUiEvent.ShowToast("Долгое нажатие на рабочем столе → Виджеты → «Расписание»"))
+    }
+
+    fun updateSemesterStart(date: LocalDate) {
+        _uiState.update { it.copy(semesterStart = date.toString()) }
+    }
+
+    fun updateSemesterEnd(date: LocalDate) {
+        _uiState.update { it.copy(semesterEnd = date.toString()) }
+    }
+
+    fun syncFinalSchedule(student: String, password: String, startRaw: String, endRaw: String) {
+        val trimmedStudent = student.trim()
+        val start = runCatching { LocalDate.parse(startRaw.trim()) }.getOrNull()
+        val end = runCatching { LocalDate.parse(endRaw.trim()) }.getOrNull()
+
+        if (trimmedStudent.isBlank() || password.isBlank()) {
+            _events.trySend(SettingsUiEvent.ShowToast("Введите логин и пароль СИС"))
+            return
+        }
+        if (start == null || end == null || end.isBefore(start)) {
+            _events.trySend(SettingsUiEvent.ShowToast("Проверьте даты семестра"))
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isFinalSyncing = true,
+                finalStatus = "Вход в СИС и загрузка расписания…"
+            )
+        }
+        scope.launch {
+            try {
+                val result = withContext(ioDispatcher) {
+                    studySource.syncFromFinal(trimmedStudent, password, start, end)
+                }
+                when (result) {
+                    FinalSyncResult.Empty -> {
+                        _uiState.update {
+                            it.copy(
+                                isFinalSyncing = false,
+                                finalStatus = "СИС вернул пустое расписание (каникулы?). Старое сохранено."
+                            )
+                        }
+                    }
+                    is FinalSyncResult.Imported -> {
+                        refreshScheduler.scheduleMidnight()
+                        settings.finalStudent = trimmedStudent
+                        settings.semesterStart = start.toString()
+                        settings.semesterEnd = end.toString()
+                        settings.finalLastSync = clockMillis()
+                        val status = buildString {
+                            append("Загружено: ")
+                            append(result.schedule.lessons.size)
+                            append(" занятий · ")
+                            append(result.student.name)
+                            if (result.student.department.isNotBlank()) {
+                                append(" · ")
+                                append(result.student.department)
+                            }
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isFinalSyncing = false,
+                                finalStudent = trimmedStudent,
+                                semesterStart = start.toString(),
+                                semesterEnd = end.toString(),
+                                finalStatus = status,
+                                studyInfo = buildStudyInfo()
+                            )
+                        }
+                        _events.trySend(SettingsUiEvent.ClearFinalPassword)
+                        _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isFinalSyncing = false,
+                        finalStatus = "Ошибка: ${e.message}"
+                    )
+                }
+                _events.trySend(SettingsUiEvent.ShowToast("Не удалось загрузить: ${e.message}"))
+            }
+        }
+    }
+
+    fun importStudyJson(jsonText: String) {
+        runCatching {
+            val parsed = studySource.save(jsonText)
+            refreshScheduler.scheduleMidnight()
+            _uiState.update { it.copy(studyInfo = buildStudyInfo()) }
+            _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
+            _events.trySend(SettingsUiEvent.ShowToast("Импортировано занятий: ${parsed.lessons.size}"))
+        }.onFailure {
+            _events.trySend(SettingsUiEvent.ShowToast("Ошибка импорта: ${it.message}"))
+        }
+    }
+
+    fun exportStudyJson(): String = studySource.rawJson()
+
+    fun resetStudyToSample() {
+        studySource.resetToSample()
+        refreshScheduler.scheduleMidnight()
+        _uiState.update { it.copy(studyInfo = buildStudyInfo()) }
+        _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
+        _events.trySend(SettingsUiEvent.ShowToast("Расписание учёбы сброшено к примеру"))
+    }
+
+    fun syncSnapshotStatus(snapshot: WidgetSnapshot) {
+        val detail = when {
+            snapshot.sonlineOk -> "Данные Sonline актуальны (${EventFormat.formatTime(snapshot.updatedAt)})"
+            !snapshot.message.isNullOrBlank() -> snapshot.message
+            else -> ""
+        }
+        _uiState.update { current ->
+            applyAccountState(current).copy(sonlineSyncStatus = detail)
+        }
+    }
+
+    fun onRefreshFailed(message: String) {
+        _uiState.update { it.copy(sonlineSyncStatus = "Ошибка обновления: $message") }
+    }
+
+    fun onResume() {
+        _uiState.update { current ->
+            val updated = applyAccountState(current)
+            updated.copy(
+                widgetMode = WidgetMode.from(settings.widgetMode),
+                intervalMinutes = settings.intervalMinutes,
+                showClientsInWidget = settings.showClientsInWidget,
+                editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
+                studyInfo = buildStudyInfo()
+            )
+        }
+        val state = _uiState.value
+        if (state.isLoggedIn && state.places.isEmpty()) {
+            loadPlaces()
+        }
+    }
+
+    private fun loadPlaces() {
+        if (placesLoadJob?.isActive == true) return
+        placesLoadJob = scope.launch {
+            try {
+                val loaded = withContext(ioDispatcher) { scheduleRepo.loadPlaces() }
+                _uiState.update { current ->
+                    current.copy(
+                        places = loaded,
+                        selectedPlaceId = scheduleRepo.currentPlaceId(),
+                        sonlineSyncStatus = "Салонов: ${loaded.size}"
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update { current ->
+                    current.copy(sonlineSyncStatus = "Не удалось загрузить салоны: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private fun applyAccountState(state: SettingsUiState): SettingsUiState {
+        val loggedIn = scheduleRepo.isLoggedIn()
+        return state.copy(
+            isLoggedIn = loggedIn,
+            accountName = if (loggedIn) settings.userName.ifBlank { settings.userLogin } else "",
+            accountLogin = settings.userLogin,
+            places = if (loggedIn) scheduleRepo.places() else emptyList(),
+            selectedPlaceId = if (loggedIn) scheduleRepo.currentPlaceId() else 0L
+        )
+    }
+
+    private fun buildInitialState(): SettingsUiState {
+        val today = todayProvider()
+        val defaultStart = today.minusWeeks(11)
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val defaultEnd = today.plusWeeks(9)
+            .with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+
+        val loggedIn = scheduleRepo.isLoggedIn()
+        return SettingsUiState(
+            widgetMode = WidgetMode.from(settings.widgetMode),
+            intervalMinutes = settings.intervalMinutes,
+            showClientsInWidget = settings.showClientsInWidget,
+            isLoggedIn = loggedIn,
+            accountName = if (loggedIn) settings.userName.ifBlank { settings.userLogin } else "",
+            accountLogin = settings.userLogin,
+            places = if (loggedIn) scheduleRepo.places() else emptyList(),
+            selectedPlaceId = if (loggedIn) scheduleRepo.currentPlaceId() else 0L,
+            finalStudent = settings.finalStudent,
+            semesterStart = settings.semesterStart.ifBlank { defaultStart.toString() },
+            semesterEnd = settings.semesterEnd.ifBlank { defaultEnd.toString() },
+            finalStatus = buildFinalStatus(),
+            studyInfo = buildStudyInfo()
+        )
+    }
+
+    private fun buildFinalStatus(): String =
+        if (settings.finalLastSync > 0L) {
+            "Последняя загрузка: ${formatSyncTime(settings.finalLastSync)}"
+        } else {
+            "Расписание ещё не загружалось (показывается пример)"
+        }
+
+    private fun buildStudyInfo(): String {
+        val schedule = studySource.load()
+        val semester = if (schedule.semesterStart.isBlank()) {
+            "семестр не задан"
+        } else {
+            "${schedule.semesterStart} → ${schedule.semesterEnd}"
+        }
+        val source = if (settings.finalLastSync > 0L) {
+            "Final · ${formatSyncTime(settings.finalLastSync)}"
+        } else {
+            "пример"
+        }
+        return "$semester · занятий: ${schedule.lessons.size} · $source"
+    }
+
+    private fun formatSyncTime(epochMillis: Long): String =
+        Instant.ofEpochMilli(epochMillis)
+            .atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("dd.MM HH:mm"))
+
+    companion object {
+        fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                val app = context.applicationContext
+                val studyRepo = StudyScheduleRepository(app).apply { ensureSeeded() }
+                val scheduler = object : RefreshSchedulerClient {
+                    override fun scheduleInterval(minutes: Long) = RefreshScheduler.schedule(app, minutes)
+                    override fun scheduleMidnight() = RefreshScheduler.scheduleMidnight(app)
+                }
+                return SettingsViewModel(
+                    scheduleRepo = ScheduleRepository(app),
+                    studySource = studyRepo,
+                    settings = AppPrefs(app),
+                    refreshScheduler = scheduler,
+                    widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) }
+                ) as T
+            }
+        }
+    }
+}

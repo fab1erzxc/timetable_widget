@@ -89,7 +89,7 @@ class ScheduleViewModel(
         }
     }
 
-    fun reload() {
+    fun reload(publishWidget: Boolean = false) {
         val snapshot = scheduleRepo.snapshotForToday()
         val banner = resolveSetupBannerText()
         _uiState.update { current ->
@@ -98,6 +98,9 @@ class ScheduleViewModel(
                 projection = projectSchedule(snapshot, current.mode, current.filter),
                 setupBannerText = banner
             )
+        }
+        if (publishWidget) {
+            scope.launch { runCatching { widgetPublisher.publish() } }
         }
     }
 

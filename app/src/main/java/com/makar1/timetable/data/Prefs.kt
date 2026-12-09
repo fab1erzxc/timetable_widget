@@ -11,8 +11,22 @@ interface SchedulePreferences {
     val finalLastSync: Long
 }
 
+/** Preferences read and updated by the Settings ViewModel without requiring Android Context in JVM tests. */
+interface SettingsPreferences : SchedulePreferences {
+    override var widgetMode: String
+    override var finalLastSync: Long
+    var intervalMinutes: Long
+    var showClientsInWidget: Boolean
+    var finalStudent: String
+    var semesterStart: String
+    var semesterEnd: String
+    var lastMessage: String
+    val userName: String
+    val userLogin: String
+}
+
 /** Non-sensitive settings and cached widget state. */
-class AppPrefs(context: Context) : SchedulePreferences {
+class AppPrefs(context: Context) : SettingsPreferences {
     private val p: SharedPreferences =
         context.applicationContext.getSharedPreferences("timetable_prefs", Context.MODE_PRIVATE)
 
@@ -24,11 +38,11 @@ class AppPrefs(context: Context) : SchedulePreferences {
         get() = p.getString("maps_json", "") ?: ""
         set(value) = p.edit().putString("maps_json", value).apply()
 
-    var userName: String
+    override var userName: String
         get() = p.getString("user_name", "") ?: ""
         set(value) = p.edit().putString("user_name", value).apply()
 
-    var userLogin: String
+    override var userLogin: String
         get() = p.getString("user_login", "") ?: ""
         set(value) = p.edit().putString("user_login", value).apply()
 
@@ -52,7 +66,7 @@ class AppPrefs(context: Context) : SchedulePreferences {
         get() = p.getString("places_json", "") ?: ""
         set(value) = p.edit().putString("places_json", value).apply()
 
-    var intervalMinutes: Long
+    override var intervalMinutes: Long
         get() = p.getLong("interval_minutes", 30L)
         set(value) = p.edit().putLong("interval_minutes", value.coerceIn(15L, 360L)).apply()
 
@@ -61,19 +75,19 @@ class AppPrefs(context: Context) : SchedulePreferences {
         get() = p.getString("widget_mode", "TODAY") ?: "TODAY"
         set(value) = p.edit().putString("widget_mode", value).apply()
 
-    var showClientsInWidget: Boolean
+    override var showClientsInWidget: Boolean
         get() = p.getBoolean("show_clients_in_widget", true)
         set(value) = p.edit().putBoolean("show_clients_in_widget", value).apply()
 
-    var finalStudent: String
+    override var finalStudent: String
         get() = p.getString("final_student", "") ?: ""
         set(value) = p.edit().putString("final_student", value).apply()
 
-    var semesterStart: String
+    override var semesterStart: String
         get() = p.getString("semester_start", "") ?: ""
         set(value) = p.edit().putString("semester_start", value).apply()
 
-    var semesterEnd: String
+    override var semesterEnd: String
         get() = p.getString("semester_end", "") ?: ""
         set(value) = p.edit().putString("semester_end", value).apply()
 
@@ -81,7 +95,7 @@ class AppPrefs(context: Context) : SchedulePreferences {
         get() = p.getLong("final_last_sync", 0L)
         set(value) = p.edit().putLong("final_last_sync", value).apply()
 
-    var lastMessage: String
+    override var lastMessage: String
         get() = p.getString("last_message", "") ?: ""
         set(value) = p.edit().putString("last_message", value).apply()
 

@@ -1,0 +1,475 @@
+package com.makar1.timetable.ui.settings
+
+import com.makar1.timetable.data.FinalSchedule
+import com.makar1.timetable.data.FinalStudent
+import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.ScheduleRepository
+import com.makar1.timetable.data.SettingsPreferences
+import com.makar1.timetable.data.SnapshotStore
+import com.makar1.timetable.data.SonlineLoginResult
+import com.makar1.timetable.data.SonlinePlace
+import com.makar1.timetable.data.SonlineUser
+import com.makar1.timetable.data.StudyLesson
+import com.makar1.timetable.data.StudySchedule
+import com.makar1.timetable.data.StudySource
+import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.data.WorkFetchResult
+import com.makar1.timetable.data.WorkSource
+import com.makar1.timetable.ui.schedule.WidgetPublisher
+import com.makar1.timetable.widget.WidgetMode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class SettingsViewModelTest {
+
+    private class FakeStudySource(var schedule: StudySchedule = StudySchedule()) : StudySource {
+        var syncHandler: suspend (String, String, LocalDate, LocalDate) -> FinalSyncResult =
+            { _, _, _, _ -> FinalSyncResult.Empty }
+        var saveHandler: (String) -> StudySchedule = { schedule }
+        var resetCalls = 0
+
+        override fun ensureSeeded() {}
+        override fun rawJson(): String = """{"lessons":[]}"""
+        override fun load(): StudySchedule = schedule
+        override fun save(text: String): StudySchedule = saveHandler(text).also { schedule = it }
+        override fun save(schedule: StudySchedule): StudySchedule {
+            this.schedule = schedule
+            return schedule
+        }
+        override fun resetToSample() {
+            resetCalls++
+        }
+        override suspend fun syncFromFinal(
+            student: String,
+            password: String,
+            semesterStart: LocalDate,
+            semesterEnd: LocalDate
+        ): FinalSyncResult = syncHandler(student, password, semesterStart, semesterEnd)
+    }
+
+    private class FakeWorkSource(var loggedIn: Boolean = false) : WorkSource {
+        var storedPlaces: List<SonlinePlace> = emptyList()
+        var placeId: Long = 0L
+        var loginHandler: suspend (String, String) -> SonlineLoginResult = { login, _ ->
+            loggedIn = true
+            SonlineLoginResult(SonlineUser(1L, login, "Мастер", "tok", 42L, true), false)
+        }
+        var loadPlacesHandler: suspend () -> List<SonlinePlace> = { storedPlaces }
+
+        override suspend fun login(login: String, password: String): SonlineLoginResult =
+            loginHandler(login, password)
+
+        override fun logout() {
+            loggedIn = false
+            storedPlaces = emptyList()
+            placeId = 0L
+        }
+
+        override fun isLoggedIn(): Boolean = loggedIn
+        override fun currentLogin(): String = "master"
+        override fun places(): List<SonlinePlace> = storedPlaces
+        override suspend fun loadPlaces(): List<SonlinePlace> = loadPlacesHandler().also { storedPlaces = it }
+        override fun selectPlace(id: Long, title: String) {
+            placeId = id
+        }
+        override fun currentPlaceId(): Long = placeId
+        override suspend fun fetchRange(from: LocalDate, to: LocalDate): WorkFetchResult =
+            WorkFetchResult.Success(emptyMap())
+    }
+
+    private class InMemorySnapshotStore : SnapshotStore {
+        override var snapshotJson: String = ""
+        override var lastMessage: String = ""
+    }
+
+    private class FakeSettingsPreferences(
+        override var widgetMode: String = "TODAY",
+        override var finalLastSync: Long = 0L,
+        override var intervalMinutes: Long = 30L,
+        override var showClientsInWidget: Boolean = true,
+        override var finalStudent: String = "",
+        override var semesterStart: String = "",
+        override var semesterEnd: String = "",
+        override var lastMessage: String = "",
+        override var userName: String = "",
+        override var userLogin: String = ""
+    ) : SettingsPreferences
+
+    private class FakeScheduler : RefreshSchedulerClient {
+        val scheduledIntervals = mutableListOf<Long>()
+        var midnightCalls = 0
+        override fun scheduleInterval(minutes: Long) {
+            scheduledIntervals += minutes
+        }
+        override fun scheduleMidnight() {
+            midnightCalls++
+        }
+    }
+
+    private fun testScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @Test
+    fun `widget settings update preferences, scheduler, widget publisher and emit toast`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val study = FakeStudySource(
+            StudySchedule(
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(StudyLesson(1, "09:00", "10:30", "CS101"))
+            )
+        )
+        val work = FakeWorkSource(loggedIn = false)
+        val prefs = FakeSettingsPreferences(widgetMode = "TWO_DAYS", intervalMinutes = 30L, showClientsInWidget = true)
+        val scheduler = FakeScheduler()
+        var publishCalls = 0
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, work, InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = prefs,
+            refreshScheduler = scheduler,
+            widgetPublisher = WidgetPublisher { publishCalls++ },
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        val initial = vm.uiState.value
+        assertEquals(WidgetMode.TODAY, initial.widgetMode)
+        assertEquals(30L, initial.intervalMinutes)
+        assertTrue(initial.showClientsInWidget)
+        assertEquals("2026-09-21", initial.semesterStart) // today.minusWeeks(11) -> Monday
+        assertEquals("2027-02-14", initial.semesterEnd)   // today.plusWeeks(9) -> Sunday
+        assertEquals("2026-09-14 → 2027-02-07 · занятий: 1 · пример", initial.studyInfo)
+
+        vm.selectWidgetMode(WidgetMode.WEEK)
+        assertEquals("WEEK", prefs.widgetMode)
+        assertEquals(WidgetMode.WEEK, vm.uiState.value.widgetMode)
+        assertEquals(1, publishCalls)
+
+        vm.selectInterval(60L)
+        assertEquals(60L, prefs.intervalMinutes)
+        assertEquals(listOf(60L), scheduler.scheduledIntervals)
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Автообновление: каждые 60 мин")))
+
+        vm.setShowClientsInWidget(false)
+        assertFalse(prefs.showClientsInWidget)
+        assertFalse(vm.uiState.value.showClientsInWidget)
+        assertEquals(2, publishCalls)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `Sonline login validates blanks, shows busy state, updates account and requests refresh`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val study = FakeStudySource()
+        val gate = CompletableDeferred<SonlineLoginResult>()
+        val work = FakeWorkSource(loggedIn = false)
+        val prefs = FakeSettingsPreferences()
+        work.loginHandler = { login, _ ->
+            val res = gate.await()
+            work.loggedIn = true
+            prefs.userName = res.user.name
+            prefs.userLogin = res.user.login
+            work.storedPlaces = listOf(SonlinePlace(10L, "Салон А", "ул. Первая"))
+            work.placeId = 10L
+            res
+        }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, work, InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        vm.login(" ", "secret")
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Введите логин и пароль Sonline")))
+        assertFalse(vm.uiState.value.isLoggingIn)
+
+        vm.startEditingAccount()
+        assertTrue(vm.uiState.value.editingAccount)
+        vm.cancelEditingAccount()
+        assertFalse(vm.uiState.value.editingAccount)
+        assertTrue(events.contains(SettingsUiEvent.ClearSonlinePassword))
+
+        vm.login("master", "secret")
+        assertTrue(vm.uiState.value.isLoggingIn)
+
+        gate.complete(SonlineLoginResult(SonlineUser(1L, "master", "Иван", "tok", 42L, true), false))
+
+        val state = vm.uiState.value
+        assertFalse(state.isLoggingIn)
+        assertFalse(state.editingAccount)
+        assertTrue(state.isLoggedIn)
+        assertEquals("Иван", state.accountName)
+        assertEquals(1, state.places.size)
+        assertEquals(10L, state.selectedPlaceId)
+        assertTrue(events.contains(SettingsUiEvent.ScheduleNeedsRefresh))
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `Sonline login failure sets sync error and emits LoginFailed`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val work = FakeWorkSource(loggedIn = false).apply {
+            loginHandler = { _, _ -> throw IllegalStateException("неверный пароль") }
+        }
+        val study = FakeStudySource()
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, work, InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = FakeSettingsPreferences(),
+            refreshScheduler = FakeScheduler(),
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        vm.login("master", "wrong")
+
+        assertFalse(vm.uiState.value.isLoggingIn)
+        assertFalse(vm.uiState.value.isLoggedIn)
+        assertEquals("Ошибка входа: неверный пароль", vm.uiState.value.sonlineSyncStatus)
+        assertTrue(events.contains(SettingsUiEvent.LoginFailed))
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Не удалось войти: неверный пароль")))
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `selectPlace switches salon and clears lastMessage while logout clears session`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val place1 = SonlinePlace(10L, "Салон 1")
+        val place2 = SonlinePlace(20L, "Салон 2")
+        val work = FakeWorkSource(loggedIn = true).apply {
+            storedPlaces = listOf(place1, place2)
+            placeId = 10L
+        }
+        val prefs = FakeSettingsPreferences(lastMessage = "старая ошибка", userName = "Иван")
+        val study = FakeStudySource()
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, work, InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        vm.selectPlace(place1)
+        assertEquals("старая ошибка", prefs.lastMessage)
+        assertEquals(0, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
+
+        vm.selectPlace(place2)
+        assertEquals(20L, work.placeId)
+        assertEquals(20L, vm.uiState.value.selectedPlaceId)
+        assertEquals("", prefs.lastMessage)
+        assertEquals(1, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
+
+        vm.logout()
+        assertFalse(vm.uiState.value.isLoggedIn)
+        assertTrue(vm.uiState.value.places.isEmpty())
+        assertEquals(2, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
+        assertTrue(events.contains(SettingsUiEvent.ClearSonlinePassword))
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `Final sync validates inputs, handles loading, Empty, Imported and error states`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val study = FakeStudySource()
+        val prefs = FakeSettingsPreferences()
+        val scheduler = FakeScheduler()
+        val gate = CompletableDeferred<FinalSyncResult>()
+        study.syncHandler = { _, _, _, _ -> gate.await() }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = prefs,
+            refreshScheduler = scheduler,
+            todayProvider = { today },
+            clockMillis = { 1_700_000_000_000L },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        vm.syncFinalSchedule("", "pass", "2026-09-14", "2027-02-07")
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Введите логин и пароль СИС")))
+
+        vm.syncFinalSchedule("ali.veli", "pass", "2027-02-07", "2026-09-14")
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Проверьте даты семестра")))
+
+        vm.updateSemesterStart(LocalDate.of(2026, 9, 14))
+        vm.updateSemesterEnd(LocalDate.of(2027, 2, 7))
+        assertEquals("2026-09-14", vm.uiState.value.semesterStart)
+        assertEquals("2027-02-07", vm.uiState.value.semesterEnd)
+
+        vm.syncFinalSchedule("ali.veli", "pass", "2026-09-14", "2027-02-07")
+        assertTrue(vm.uiState.value.isFinalSyncing)
+        assertEquals("Вход в СИС и загрузка расписания…", vm.uiState.value.finalStatus)
+
+        val importedSchedule = StudySchedule(
+            semesterStart = "2026-09-14",
+            semesterEnd = "2027-02-07",
+            lessons = listOf(
+                StudyLesson(1, "09:00", "10:30", "CS101"),
+                StudyLesson(2, "11:00", "12:30", "MATH101")
+            )
+        )
+        study.schedule = importedSchedule
+        gate.complete(
+            FinalSyncResult.Imported(
+                student = FinalStudent(no = "1", name = "Ali Veli", department = "CS", className = "1"),
+                schedule = importedSchedule
+            )
+        )
+
+        val state = vm.uiState.value
+        assertFalse(state.isFinalSyncing)
+        assertEquals("ali.veli", prefs.finalStudent)
+        assertEquals("2026-09-14", prefs.semesterStart)
+        assertEquals("2027-02-07", prefs.semesterEnd)
+        assertEquals(1_700_000_000_000L, prefs.finalLastSync)
+        assertEquals(1, scheduler.midnightCalls)
+        assertEquals("Загружено: 2 занятий · Ali Veli · CS", state.finalStatus)
+        assertTrue(state.studyInfo.contains("занятий: 2"))
+        assertTrue(events.contains(SettingsUiEvent.ClearFinalPassword))
+        assertTrue(events.contains(SettingsUiEvent.ScheduleNeedsRefresh))
+
+        // Empty result keeps previous saved schedule & informs user
+        study.syncHandler = { _, _, _, _ -> FinalSyncResult.Empty }
+        vm.syncFinalSchedule("ali.veli", "pass", "2026-09-14", "2027-02-07")
+        assertEquals("СИС вернул пустое расписание (каникулы?). Старое сохранено.", vm.uiState.value.finalStatus)
+
+        // Error result restores button & emits toast
+        study.syncHandler = { _, _, _, _ -> throw IllegalStateException("нет связи с СИС") }
+        vm.syncFinalSchedule("ali.veli", "pass", "2026-09-14", "2027-02-07")
+        assertFalse(vm.uiState.value.isFinalSyncing)
+        assertEquals("Ошибка: нет связи с СИС", vm.uiState.value.finalStatus)
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Не удалось загрузить: нет связи с СИС")))
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `study JSON import, export and reset update studyInfo and schedule refresh`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val study = FakeStudySource().apply {
+            saveHandler = { text ->
+                if (text.contains("bad")) error("битый JSON")
+                StudySchedule(
+                    semesterStart = "2026-09-01",
+                    semesterEnd = "2026-12-30",
+                    lessons = listOf(StudyLesson(1, "09:00", "10:30", "Algo"))
+                )
+            }
+        }
+        val scheduler = FakeScheduler()
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = FakeSettingsPreferences(),
+            refreshScheduler = scheduler,
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        vm.importStudyJson("bad")
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Ошибка импорта: битый JSON")))
+
+        vm.importStudyJson("""{"lessons":[]}""")
+        assertEquals(1, scheduler.midnightCalls)
+        assertEquals("2026-09-01 → 2026-12-30 · занятий: 1 · пример", vm.uiState.value.studyInfo)
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Импортировано занятий: 1")))
+        assertEquals(1, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
+
+        assertEquals("""{"lessons":[]}""", vm.exportStudyJson())
+
+        vm.resetStudyToSample()
+        assertEquals(1, study.resetCalls)
+        assertEquals(2, scheduler.midnightCalls)
+        assertEquals(2, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Расписание учёбы сброшено к примеру")))
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `onResume reloads settings without duplicating in-flight loadPlaces and syncs snapshot status`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val placesGate = CompletableDeferred<List<SonlinePlace>>()
+        var loadPlacesCalls = 0
+        val work = FakeWorkSource(loggedIn = true).apply {
+            loadPlacesHandler = {
+                loadPlacesCalls++
+                placesGate.await()
+            }
+        }
+        val prefs = FakeSettingsPreferences(widgetMode = "TODAY", userName = "Мастер")
+        val study = FakeStudySource()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, work, InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            todayProvider = { today },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        prefs.widgetMode = "WEEK"
+        vm.onResume()
+        assertEquals(WidgetMode.WEEK, vm.uiState.value.widgetMode)
+        assertEquals(1, loadPlacesCalls)
+
+        placesGate.complete(listOf(SonlinePlace(10L, "Салон А")))
+        assertEquals("Салонов: 1", vm.uiState.value.sonlineSyncStatus)
+        assertEquals(1, vm.uiState.value.places.size)
+
+        vm.syncSnapshotStatus(WidgetSnapshot(sonlineOk = false, message = "Sonline: нет сети"))
+        assertEquals("Sonline: нет сети", vm.uiState.value.sonlineSyncStatus)
+
+        vm.onRefreshFailed("таймаут")
+        assertEquals("Ошибка обновления: таймаут", vm.uiState.value.sonlineSyncStatus)
+    }
+}
