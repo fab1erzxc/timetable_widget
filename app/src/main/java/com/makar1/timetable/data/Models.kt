@@ -103,6 +103,7 @@ data class SonlineUser(
     val isMaster: Boolean
 )
 
+@Serializable
 data class SonlinePlace(
     val id: Long,
     val title: String,

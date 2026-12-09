@@ -22,6 +22,21 @@ class ApiException(
 
 data class ApiResponse(val httpCode: Int, val json: JSONObject)
 
+interface SonlineClient {
+    suspend fun login(login: String, password: String): SonlineUser
+    suspend fun places(token: String): List<SonlinePlace>
+    suspend fun timelineRange(
+        token: String,
+        placeId: Long,
+        from: LocalDate,
+        to: LocalDate,
+        maps: SonlineMaps,
+        staffId: Long = 0L,
+        staffName: String? = null
+    ): Map<LocalDate, List<ScheduleEvent>>
+    suspend fun globalMaps(token: String, placeId: Long): SonlineMaps
+}
+
 /**
  * Thin client for the Sonline Pro mobile API (api.sonline.su/v3).
  *
@@ -32,7 +47,7 @@ data class ApiResponse(val httpCode: Int, val json: JSONObject)
  *  - orders:  GET  timeline_get_day_data?place_id=&date_from=&date_to=
  *  - meta:    GET  get_global_data?place_id=
  */
-class SonlineApi {
+class SonlineApi : SonlineClient {
 
     companion object {
         const val BASE_URL = "https://api.sonline.su/v3/"
@@ -105,7 +120,7 @@ class SonlineApi {
         }
     }
 
-    suspend fun login(login: String, password: String): SonlineUser {
+    override suspend fun login(login: String, password: String): SonlineUser {
         val body = JSONObject()
             .put("login", login.trim())
             .put("password", password)
@@ -132,7 +147,7 @@ class SonlineApi {
         )
     }
 
-    suspend fun places(token: String): List<SonlinePlace> {
+    override suspend fun places(token: String): List<SonlinePlace> {
         val response = execute("GET", "places", token)
         val data = response.json.opt("data")
         val array: JSONArray = when (data) {
@@ -158,14 +173,14 @@ class SonlineApi {
      * Fetches several days in one request. The API returns a list of day objects
      * (`TimeLineDayDataList`), even for a single day.
      */
-    suspend fun timelineRange(
+    override suspend fun timelineRange(
         token: String,
         placeId: Long,
         from: LocalDate,
         to: LocalDate,
         maps: SonlineMaps,
-        staffId: Long = 0L,
-        staffName: String? = null
+        staffId: Long,
+        staffName: String?
     ): Map<LocalDate, List<ScheduleEvent>> {
         val response = execute(
             "GET",
@@ -190,7 +205,7 @@ class SonlineApi {
         return result
     }
 
-    suspend fun globalMaps(token: String, placeId: Long): SonlineMaps {
+    override suspend fun globalMaps(token: String, placeId: Long): SonlineMaps {
         val response = execute(
             "GET",
             "get_global_data",

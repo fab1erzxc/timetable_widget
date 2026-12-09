@@ -24,8 +24,7 @@ import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.makar1.timetable.data.AppPrefs
-import com.makar1.timetable.data.FinalApi
-import com.makar1.timetable.data.FinalScheduleConverter
+import com.makar1.timetable.data.FinalSyncResult
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SonlinePlace
@@ -387,32 +386,33 @@ class MainActivity : AppCompatActivity() {
         finalSyncButton.isEnabled = false
         finalStatus.text = "Вход в СИС и загрузка расписания…"
         lifecycleScope.launch {
-            runCatching { FinalApi().fetch(student, password) }
-                .onSuccess { schedule ->
-                    if (schedule.slots.isEmpty()) {
-                        finalStatus.text = "СИС вернул пустое расписание (каникулы?). Старое сохранено."
-                        return@onSuccess
-                    }
-                    val study = FinalScheduleConverter.toStudySchedule(schedule, start, end)
-                    studyRepo.save(study)
-                    RefreshScheduler.scheduleMidnight(this@MainActivity)
-                    prefs.finalStudent = student
-                    prefs.semesterStart = start.toString()
-                    prefs.semesterEnd = end.toString()
-                    prefs.finalLastSync = System.currentTimeMillis()
-                    finalPasswordInput.setText("")
-                    finalStatus.text = buildString {
-                        append("Загружено: ")
-                        append(study.lessons.size)
-                        append(" пар · ")
-                        append(schedule.student.name)
-                        if (schedule.student.department.isNotBlank()) {
-                            append(" · ")
-                            append(schedule.student.department)
+            runCatching { studyRepo.syncFromFinal(student, password, start, end) }
+                .onSuccess { result ->
+                    when (result) {
+                        FinalSyncResult.Empty -> {
+                            finalStatus.text = "СИС вернул пустое расписание (каникулы?). Старое сохранено."
+                        }
+                        is FinalSyncResult.Imported -> {
+                            RefreshScheduler.scheduleMidnight(this@MainActivity)
+                            prefs.finalStudent = student
+                            prefs.semesterStart = start.toString()
+                            prefs.semesterEnd = end.toString()
+                            prefs.finalLastSync = System.currentTimeMillis()
+                            finalPasswordInput.setText("")
+                            finalStatus.text = buildString {
+                                append("Загружено: ")
+                                append(result.schedule.lessons.size)
+                                append(" пар · ")
+                                append(result.student.name)
+                                if (result.student.department.isNotBlank()) {
+                                    append(" · ")
+                                    append(result.student.department)
+                                }
+                            }
+                            renderStudyInfo()
+                            refreshNow()
                         }
                     }
-                    renderStudyInfo()
-                    refreshNow()
                 }
                 .onFailure { error ->
                     finalStatus.text = "Ошибка: ${error.message}"

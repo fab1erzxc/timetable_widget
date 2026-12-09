@@ -1,22 +1,44 @@
 package com.makar1.timetable.data
 
 import android.content.Context
+import com.makar1.timetable.util.TimeUtils
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
+import java.time.ZoneId
+
+interface SnapshotStore {
+    var snapshotJson: String
+    var lastMessage: String
+}
+
+private class PrefsSnapshotStore(private val prefs: AppPrefs) : SnapshotStore {
+    override var snapshotJson: String
+        get() = prefs.snapshotJson
+        set(value) { prefs.snapshotJson = value }
+
+    override var lastMessage: String
+        get() = prefs.lastMessage
+        set(value) { prefs.lastMessage = value }
+}
 
 /**
- * Combines the local study schedule with Sonline appointments and caches the result.
+ * Combines [StudySource] lessons with [WorkSource] appointments into a 7-day [WidgetSnapshot]
+ * and caches the result.
  */
-class ScheduleRepository(context: Context) {
+class ScheduleRepository(
+    private val studySource: StudySource,
+    private val workSource: WorkSource,
+    private val snapshotStore: SnapshotStore,
+    private val todayProvider: (ZoneId) -> LocalDate = { zone -> LocalDate.now(zone) }
+) {
 
-    private val appContext = context.applicationContext
-    private val prefs = AppPrefs(appContext)
-    private val secure = SecurePrefs(appContext)
-    private val studyRepo = StudyScheduleRepository(appContext)
-    /** Created lazily: [snapshotForToday] (the widget render path) never touches the network. */
-    private val api by lazy { SonlineApi() }
+    constructor(context: Context) : this(
+        studySource = StudyScheduleRepository(context.applicationContext),
+        workSource = SonlineWorkSource(context.applicationContext),
+        snapshotStore = PrefsSnapshotStore(AppPrefs(context.applicationContext))
+    )
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -24,7 +46,7 @@ class ScheduleRepository(context: Context) {
     }
 
     fun snapshot(): WidgetSnapshot {
-        val raw = prefs.snapshotJson
+        val raw = snapshotStore.snapshotJson
         if (raw.isBlank()) return WidgetSnapshot()
         return runCatching { json.decodeFromString<WidgetSnapshot>(raw) }
             .getOrElse { WidgetSnapshot() }
@@ -32,9 +54,9 @@ class ScheduleRepository(context: Context) {
 
     /** Snapshot for the widget: always rebuilds study events from the local JSON. */
     fun snapshotForToday(): WidgetSnapshot {
-        val schedule = studyRepo.load()
-        val zone = com.makar1.timetable.util.TimeUtils.zone(schedule.timezone)
-        val today = LocalDate.now(zone)
+        val schedule = studySource.load()
+        val zone = TimeUtils.zone(schedule.timezone)
+        val today = todayProvider(zone)
         val cached = snapshot()
 
         val week = mergeWeek(
@@ -58,80 +80,42 @@ class ScheduleRepository(context: Context) {
     }
 
     fun studyEvents(date: LocalDate): List<ScheduleEvent> =
-        com.makar1.timetable.data.studyEvents(date, studyRepo.load())
+        com.makar1.timetable.data.studyEvents(date, studySource.load())
 
     // -----------------------------------------------------------------------
-    // Sonline account
+    // Work account delegation
     // -----------------------------------------------------------------------
 
     suspend fun login(login: String, password: String): SonlineUser {
-        val previousStaffId = prefs.staffId
-        val user = api.login(login, password)
-        if (previousStaffId != 0L && user.staffId != previousStaffId) {
-            prefs.snapshotJson = ""
+        val result = workSource.login(login, password)
+        if (result.accountChanged) {
+            snapshotStore.snapshotJson = ""
         }
-        secure.token = user.token
-        secure.login = login.trim()
-        secure.password = password
-        prefs.userName = user.name
-        prefs.userLogin = user.login
-        prefs.userId = user.id
-        prefs.staffId = user.staffId
-        prefs.placeId = 0L
-        prefs.placeTitle = ""
-        prefs.mapsJson = ""
-        prefs.placesJson = ""
-
-        // Best effort: load the list of salons and pick the first one.
-        runCatching { loadPlaces() }
-        return user
+        return result.user
     }
 
     fun logout() {
-        secure.clear()
-        prefs.clearSession()
-        prefs.snapshotJson = ""
+        workSource.logout()
+        snapshotStore.snapshotJson = ""
     }
 
-    fun isLoggedIn(): Boolean = secure.token.isNotBlank()
+    fun isLoggedIn(): Boolean = workSource.isLoggedIn()
 
-    fun currentLogin(): String = prefs.userLogin.ifBlank { secure.login }
+    fun currentLogin(): String = workSource.currentLogin()
 
-    fun places(): List<SonlinePlace> {
-        val raw = prefs.placesJson
-        if (raw.isBlank()) return emptyList()
-        return runCatching {
-            val array = org.json.JSONArray(raw)
-            (0 until array.length()).mapNotNull { i ->
-                val o = array.optJSONObject(i) ?: return@mapNotNull null
-                SonlinePlace(o.optLong("id"), o.optString("title"), o.optString("address"))
-            }
-        }.getOrElse { emptyList() }
-    }
+    fun places(): List<SonlinePlace> = workSource.places()
 
-    suspend fun loadPlaces(): List<SonlinePlace> {
-        val places = withAuth { token -> api.places(token) }
-        prefs.placesJson = org.json.JSONArray().apply {
-            places.forEach { p ->
-                put(org.json.JSONObject().put("id", p.id).put("title", p.title).put("address", p.address))
-            }
-        }.toString()
-        if (prefs.placeId == 0L && places.isNotEmpty()) {
-            selectPlace(places.first().id, places.first().title)
-        }
-        return places
-    }
+    suspend fun loadPlaces(): List<SonlinePlace> = workSource.loadPlaces()
 
     fun selectPlace(id: Long, title: String) {
-        if (prefs.placeId != 0L && prefs.placeId != id) {
-            prefs.snapshotJson = ""
+        val previous = workSource.currentPlaceId()
+        if (previous != 0L && previous != id) {
+            snapshotStore.snapshotJson = ""
         }
-        prefs.placeId = id
-        prefs.placeTitle = title
-        prefs.mapsJson = ""
+        workSource.selectPlace(id, title)
     }
 
-    fun currentPlaceId(): Long = prefs.placeId
+    fun currentPlaceId(): Long = workSource.currentPlaceId()
 
     // -----------------------------------------------------------------------
     // Refresh
@@ -139,36 +123,25 @@ class ScheduleRepository(context: Context) {
 
     suspend fun refresh(): WidgetSnapshot = refreshMutex.withLock {
         val previous = snapshot()
-        val schedule = studyRepo.load()
-        val zone = com.makar1.timetable.util.TimeUtils.zone(schedule.timezone)
-        val today = LocalDate.now(zone)
+        val schedule = studySource.load()
+        val zone = TimeUtils.zone(schedule.timezone)
+        val today = todayProvider(zone)
         val weekEnd = today.plusDays(6)
 
-        var workByDay: Map<LocalDate, List<ScheduleEvent>> = emptyMap()
-        var sonlineOk = false
-        var message: String? = null
+        val workByDay: Map<LocalDate, List<ScheduleEvent>>
+        val sonlineOk: Boolean
+        val message: String?
 
-        if (secure.token.isBlank()) {
-            message = "Sonline: войдите в аккаунт"
-        } else {
-            try {
-                val placeId = ensurePlace()
-                if (placeId == 0L) {
-                    message = "Sonline: не найден салон"
-                } else {
-                    val maps = runCatching { ensureMaps(placeId) }.getOrDefault(SonlineMaps())
-                    workByDay = withAuth { token ->
-                        api.timelineRange(
-                            token, placeId, today, weekEnd, maps,
-                            prefs.staffId, prefs.userName
-                        )
-                    }
-                    sonlineOk = true
-                }
-            } catch (e: ApiException) {
-                message = "Sonline: ${e.message}"
-            } catch (e: Exception) {
-                message = "Sonline: ${e.message ?: "ошибка сети"}"
+        when (val workResult = workSource.fetchRange(today, weekEnd)) {
+            is WorkFetchResult.Success -> {
+                workByDay = workResult.byDay
+                sonlineOk = true
+                message = null
+            }
+            is WorkFetchResult.Failure -> {
+                workByDay = emptyMap()
+                sonlineOk = false
+                message = workResult.message
             }
         }
 
@@ -190,58 +163,13 @@ class ScheduleRepository(context: Context) {
             message = message,
             timezone = schedule.timezone
         )
-        prefs.snapshotJson = json.encodeToString(WidgetSnapshot.serializer(), snapshot)
-        prefs.lastMessage = message.orEmpty()
+        snapshotStore.snapshotJson = json.encodeToString(WidgetSnapshot.serializer(), snapshot)
+        snapshotStore.lastMessage = message.orEmpty()
         snapshot
-    }
-
-    private suspend fun ensurePlace(): Long {
-        if (prefs.placeId != 0L) return prefs.placeId
-        val places = withAuth { token -> api.places(token) }
-        if (places.isEmpty()) return 0L
-        prefs.placesJson = org.json.JSONArray().apply {
-            places.forEach { p ->
-                put(org.json.JSONObject().put("id", p.id).put("title", p.title).put("address", p.address))
-            }
-        }.toString()
-        selectPlace(places.first().id, places.first().title)
-        return prefs.placeId
-    }
-
-    private suspend fun ensureMaps(placeId: Long): SonlineMaps {
-        val raw = prefs.mapsJson
-        if (raw.isNotBlank()) {
-            val cached = runCatching { json.decodeFromString<SonlineMaps>(raw) }.getOrNull()
-            if (cached != null && System.currentTimeMillis() - cached.fetchedAt < MAPS_TTL_MS) {
-                return cached
-            }
-        }
-        val fresh = withAuth { token -> api.globalMaps(token, placeId) }
-        prefs.mapsJson = json.encodeToString(SonlineMaps.serializer(), fresh)
-        return fresh
-    }
-
-    /** Calls [block]; if the API says the token is bad, logs in again and retries once. */
-    private suspend fun <T> withAuth(block: suspend (String) -> T): T {
-        val token = secure.token
-        try {
-            return block(token)
-        } catch (e: ApiException) {
-            if (e.code !in AUTH_ERRORS || secure.login.isBlank()) throw e
-            val user = api.login(secure.login, secure.password)
-            secure.token = user.token
-            prefs.userName = user.name
-            prefs.userLogin = user.login
-            prefs.userId = user.id
-            prefs.staffId = user.staffId
-            return block(user.token)
-        }
     }
 
     companion object {
         private val refreshMutex = Mutex()
-        private const val MAPS_TTL_MS = 24L * 60 * 60 * 1000
-        private val AUTH_ERRORS = setOf("bad-token", "access-denied", "user-not-found", "auth-required")
     }
 }
 
