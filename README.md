@@ -34,7 +34,9 @@
 
 | Компонент | Назначение |
 |---|---|
-| `MainActivity` + `ScheduleScreen` + `ScheduleViewModel` + `ScheduleProjection` | вкладка «Расписание» (`ScheduleScreen` на XML Views + ViewBinding с `ScheduleViewModel`: День — Сегодня + Завтра / Неделя, фильтры, клиенты, цены) и вкладка «Настройки» (Sonline, Final, JSON, опции виджета), Day/Night тема |
+| `MainActivity` | тонкая оболочка: insets, верхняя шапка синхронизации, переключение вкладок и SAF-лаунчеры, Day/Night тема |
+| `ScheduleScreen` + `ScheduleViewModel` + `ScheduleProjection` | вкладка «Расписание» (XML Views + ViewBinding): День — Сегодня + Завтра / Неделя, фильтры, клиенты, цены |
+| `SettingsScreen` + `SettingsViewModel` | вкладка «Настройки» (XML Views + ViewBinding): параметры виджета, Sonline Pro, Final University и учебный JSON |
 | `ScheduleRepository` | агрегирующий репозиторий: объединяет `StudySource` и `WorkSource` в 7-дневный `WidgetSnapshot` и управляет кэшем |
 | `SonlineWorkSource` + `SonlineApi` | источник Работы (`WorkSource`): авторизация, выбор салона, 24ч-кэш справочников и клиент Sonline API |
 | `StudyScheduleRepository` + `FinalApi` + `FinalScheduleConverter` | источник Учёбы (`StudySource`): локальный JSON, Basic Auth к СИС Final и конвертация слотов в шаблон семестра |
