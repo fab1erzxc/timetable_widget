@@ -15,8 +15,8 @@
 
 Виджет и приложение обновлены в **v2.0 («Clean Frosted Glass»)**, а в **v2.0.1–2.0.5** доведена геометрия виджета:
 
-* **Виджет (Jetpack Glance):** `SizeMode.Exact` (реальный размер карточки), малые размеры (`1×2`, `1×3`, `1×4`, короткие широкие плитки) — одна компактная карточка `CompactCard`; `4×2` — асимметричный сплит; `4×3…4×6` — режимы «День / 2 дня / Неделя», нативный `ColorProvider(day, night)`, семантический `Hero` с прогресс-баром, одноуровневые слоты (плюс 1 последнее прошедшее при наличии места), 30-слотовые полоски занятости недели (`08:00–23:00`), бюджет строк в `WidgetBudget`.
-* **Приложение (`MainActivity`):** две вкладки («Расписание» + «Настройки»), фильтры «Все / Учёба / Работа», отображение клиентов и цен, выбор дат Final через `MaterialDatePicker`, полная светлая/тёмная тема Material 3 `DayNight`.
+* **Виджет (Jetpack Glance):** `SizeMode.Exact` (реальный размер карточки), малые размеры (`1×2`, `1×3`, `1×4`, короткие широкие плитки) — одна компактная карточка `CompactCard`; `4×2` — асимметричный сплит; `4×3…4×6` — режимы «День / Неделя», нативный `ColorProvider(day, night)`, семантический `Hero` с прогресс-баром, одноуровневые слоты (плюс 1 последнее прошедшее при наличии места и добор «Завтра»), 30-слотовые полоски занятости недели (`08:00–23:00`), бюджет строк в `WidgetBudget`.
+* **Приложение (`MainActivity`):** две вкладки («Расписание» + «Настройки»), режимы «День» (Сегодня + Завтра) и «Неделя», фильтры «Все / Учёба / Работа», отображение клиентов и цен, выбор дат Final через `MaterialDatePicker`, полная светлая/тёмная тема Material 3 `DayNight`.
 
 Пользователь подтвердил: **v2.0** одобрен и влит в `main`; **v2.0.5** проверена на телефоне (1×2 «шикарно») и на планшете (4×2 и 4×N одобрены).
 
@@ -63,7 +63,7 @@
 
 ### Виджет
 
-* Режимы переключаются сегментами `День | 2 дня | Нед` через `WidgetModeActivity`; данные и флаг `show_clients` лежат в `WidgetState`.
+* Режимы переключаются сегментами `День | Нед` через `WidgetModeActivity`; данные и флаг `show_clients` лежат в `WidgetState`. Устаревший сохранённый режим `TWO_DAYS` безопасно откатывается в `TODAY`.
 * «Неделя» всегда пересобирается из локального JSON в `snapshotForToday()` и показывает 30-слотовые полоски занятости (`08:00–23:00`).
 * Светлая и тёмная темы резолвятся лаунчером синхронно через `androidx.glance.color.ColorProvider(day, night)` и `drawable-night`.
 * `v2.0.5` проверена на телефоне: `1×2` одобрен («шикарно»), `1×3` / `1×4` переведены на ту же `CompactCard`. На планшете одобрены сплит `4×2` и режимы `4×N` — геометрия зависит от ширины ячейки, поэтому 4 колонки на планшете выглядят просторнее, чем на телефоне.
@@ -72,7 +72,7 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **42 unit-теста** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `SonlineApiTest`: 4; `StudyEventsTest`: 4; `EventFormatTest`: 7; `WidgetBudgetTest`: 16; `WidgetStateTest`: 2; `RefreshSchedulerTest`: 3).
+* `testDebugUnitTest` — успешно: **48 unit-тестов** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 3; `SonlineApiTest`: 4; `SonlineWorkSourceTest`: 4; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 5; `EventFormatTest`: 7; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
 * APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись, ~11 МБ (`v2.0.5`, `versionCode 11`).
 
 ---
@@ -80,26 +80,27 @@
 ## 3. Архитектура
 
 ```
-MainActivity (DayNight Material 3)
-  ├─ Вкладка «Расписание»: День / 2 дня / Неделя, фильтр Все / Учёба / Работа, карточки с клиентами и ценами
+MainActivity (DayNight Material 3) + ScheduleProjection
+  ├─ Вкладка «Расписание»: День (Сегодня + Завтра) / Неделя, фильтр Все / Учёба / Работа, карточки с клиентами и ценами
   └─ Вкладка «Настройки»:
        ├─ Виджет и обновление: режим, интервал (15/30/60/120 м), тумблер имён клиентов
        ├─ Sonline: логин/выход, скрытие формы после входа, выбор салона
-       ├─ Final: логин/пароль, MaterialDatePicker для дат семестра, «Загрузить расписание»
+       ├─ Final: логин/пароль, MaterialDatePicker для дат семестра, «Загрузить расписание» (через StudyScheduleRepository.syncFromFinal)
        └─ Учебный JSON: импорт / экспорт / сброс
 
-ScheduleRepository
-  ├─ StudyScheduleRepository (локальный study_schedule.json)
-  ├─ SonlineApi (login/places/global/timeline)
-  ├─ слияние учёбы и работы, кэш WidgetSnapshot
+ScheduleRepository (агрегация StudySource + WorkSource + SnapshotStore)
+  ├─ StudyScheduleRepository (StudySource: локальный study_schedule.json + FinalApi / FinalScheduleConverter)
+  ├─ SonlineWorkSource (WorkSource: SonlineClient/SonlineApi, сессия, выбор салона, 24ч-кэш справочников)
+  ├─ слияние учёбы и работы (mergeWeek), кэш WidgetSnapshot
   └─ snapshotForToday(): всегда пересобирает неделю учёбы + работа из кэша
 
 TimetableWidget (Glance, SizeMode.Exact)
-  ├─ CompactCard: всё, что меньше 210 dp по ширине или 92 dp по высоте
+  ├─ WidgetCompactCard (`CompactCard`): всё, что меньше 210 dp по ширине или 92 dp по высоте
   │    (1×2, 1×3, 1×4, короткие широкие) — время + отсчёт + название
-  ├─ Wide4x2: 4×2 (асимметричный сплит: Hero слева + «Далее» справа)
-  └─ FullContent: 4×3…4×6, режимы Today / TwoDays / Week (полоски занятости)
-       └─ WidgetBudget: высоты блоков, ёмкость строк, раскладка «2 дня»
+  ├─ WidgetWideSplit (`Wide4x2`): 4×2 (асимметричный сплит: Hero слева + «Далее» справа)
+  ├─ WidgetFullContent (`FullContent`): 4×3…4×6, режимы Today (с добором Завтра) / Week (полоски занятости)
+  ├─ WidgetPalette + WidgetComponents: палитра Day/Night, SlotList, EventSlotRow, planSlots
+  └─ WidgetBudget: высоты блоков, ёмкость строк, заполнение остатка
 
 RefreshWorker / RefreshScheduler (WorkManager + AlarmManager.setAndAllowWhileIdle на 00:00)
 TimeChangeReceiver (полночь/дата/время/пояс/загрузка → сначала локальный publish(), затем сеть)
@@ -110,29 +111,40 @@ TimeChangeReceiver (полночь/дата/время/пояс/загрузка
 | Файл | Что делает |
 |---|---|
 | `app/src/main/java/com/makar1/timetable/MainActivity.kt` | UI вкладок «Расписание / Настройки», Sonline-логин, Final-загрузка, MaterialDatePicker |
-| `data/SonlineApi.kt` | клиент Sonline, парсинг `timeline_get_day_data` |
+| `ScheduleProjection.kt` | чистая проекция `WidgetSnapshot` в секции «Сегодня + Завтра» / «Неделя» и фильтр категорий |
+| `data/SonlineApi.kt` | интерфейс `SonlineClient`, клиент Sonline, парсинг `timeline_get_day_data` |
+| `data/SonlineWorkSource.kt` | источник Работы `WorkSource` (`SonlineWorkSource`, автоперелогин `withAuth`, 24ч-кэш `SonlineMaps`, салоны) |
 | `data/FinalApi.kt` | Basic Auth, cookie jar, `/api/ogrenci/`, `/DersProgrami`, `/api/ogrenciders` |
 | `data/FinalApi.kt` (`FinalScheduleConverter`) | слияние слотов → `StudySchedule` |
-| `data/ScheduleRepository.kt` | слияние (`mergeWeek`, `studyEvents`), кэш, `snapshotForToday()` |
-| `data/StudyScheduleRepository.kt` | чтение/запись `study_schedule.json` |
-| `data/Models.kt` | `ScheduleEvent`, `WidgetSnapshot`, `DayEvents`, `StudySchedule` |
+| `data/ScheduleRepository.kt` | агрегация `StudySource` + `WorkSource` (`mergeWeek`, `studyEvents`), `SnapshotStore`, `snapshotForToday()` |
+| `data/StudyScheduleRepository.kt` | `StudySource`: чтение/запись `study_schedule.json` и `syncFromFinal()` |
+| `data/Models.kt` | `ScheduleEvent`, `WidgetSnapshot`, `DayEvents`, `StudySchedule`, `SonlinePlace` |
 | `data/Prefs.kt` | `AppPrefs` + `SecurePrefs` |
 | `util/EventFormat.kt` | форматирование названий курсов, отсчёт/прогресс, фильтр с 1 прошедшим, шкала недели |
 | `util/TimeUtils.kt` | парсинг дат и расчёт номера недели |
-| `widget/TimetableWidget.kt` | Glance-виджет (`SizeMode.Exact`), `WidgetPalette`, `CompactCard` / `4×2` / `4×N`, полоски недели, `errorUiLayout` |
-| `widget/WidgetBudget.kt` | бюджет высоты: тело после шапки, высота `Hero`, ёмкость строк, раскладка «2 дня», заполнение остатка |
+| `widget/TimetableWidget.kt` | точка входа Glance (`SizeMode.Exact`), `WidgetMode` (`TODAY` / `WEEK`), роутинг `TimetableContent` |
+| `widget/WidgetPalette.kt` | палитра `ColorProvider(day, night)` и цветовые хелперы |
+| `widget/WidgetCompactCard.kt` | компактная карточка `CompactCard` (`1×2`…`1×4`, короткие широкие) |
+| `widget/WidgetWideSplit.kt` | широкий сплит `Wide4x2` (`4×2`) |
+| `widget/WidgetFullContent.kt` | `FullContent`, `Header`, `ModeSwitcher`, `TodayBody`, `Hero`, `WeekBody` |
+| `widget/WidgetComponents.kt` | `SlotList`, `EventSlotRow`, `SectionTitle`, `MoreRow`, `EmptyState`, `SlotPlan`, `planSlots` |
+| `widget/WidgetBudget.kt` | бюджет высоты: тело после шапки, высота `Hero`, ёмкость строк, заполнение остатка |
 | `app/src/main/res/layout/widget_error.xml` | карточка-ошибка вместо системного «Невозможно показать контент» |
 | `widget/WidgetState.kt` | хранение снимка, режима, `show_clients` и `revision` в Glance-state |
 | `widget/WidgetModeActivity.kt` | прозрачная активити для мгновенного переключения режимов |
 | `work/*` | WorkManager и реакция на смену времени |
 | `app/src/main/assets/study_schedule.json` | пример учебного расписания |
+| `app/src/test/java/com/makar1/timetable/ScheduleProjectionTest.kt` | тесты проекции «Сегодня + Завтра» / «Неделя» и фильтров |
 | `app/src/test/java/com/makar1/timetable/data/FinalScheduleConverterTest.kt` | тесты слияния слотов Final |
 | `app/src/test/java/com/makar1/timetable/data/ScheduleRepositoryMergeTest.kt` | тесты `mergeWeek` (ошибка сети, полночь, смена формата) |
+| `app/src/test/java/com/makar1/timetable/data/ScheduleRepositoryTest.kt` | тесты агрегации `StudySource` + `WorkSource` и кэша |
+| `app/src/test/java/com/makar1/timetable/data/StudyScheduleRepositoryTest.kt` | тесты `syncFromFinal` (конвертация и защита старого расписания) |
 | `app/src/test/java/com/makar1/timetable/data/StudyEventsTest.kt` | тесты `studyEvents` и `canceled`-исключений |
 | `app/src/test/java/com/makar1/timetable/data/SonlineApiTest.kt` | тесты нормализации времени и `null`-полей Sonline |
+| `app/src/test/java/com/makar1/timetable/data/SonlineWorkSourceTest.kt` | тесты `WorkSource` (без токена, автоперелогин, кэш справочников) |
 | `app/src/test/java/com/makar1/timetable/util/EventFormatTest.kt` | тесты форматирования, шкалы недели и `nearestEvent`/`recentPast` |
-| `app/src/test/java/com/makar1/timetable/widget/WidgetBudgetTest.kt` | тесты бюджета высоты и раскладки строк |
-| `app/src/test/java/com/makar1/timetable/widget/WidgetStateTest.kt` | тесты `freshestSnapshot` (переход через полночь) |
+| `app/src/test/java/com/makar1/timetable/widget/WidgetBudgetTest.kt` | тесты бюджета высоты для `TODAY` и `WEEK` |
+| `app/src/test/java/com/makar1/timetable/widget/WidgetStateTest.kt` | тесты `freshestSnapshot` и фоллбэка `WidgetMode.from("TWO_DAYS")` |
 | `app/src/test/java/com/makar1/timetable/work/RefreshSchedulerTest.kt` | тесты расчёта следующего будильника на полночь |
 | `tools/sonline_probe.py` | пробник Sonline |
 | `tools/final_probe.py` | пробник Final |
@@ -228,12 +240,11 @@ Final-импорт перезаписывает файл. Импорт/эксп�
 * **Компактная карточка (v2.0.5).** Всё, что уже 210 dp по ширине или ниже 92 dp, рисует `CompactCard`: `точка · время начала · отсчёт` и название в 1–3 строки (13 → 17 sp), без времени конца и без имени клиента; на высоте ≥ 100 dp заголовок центрируется. Один макет на `1×2`, `1×3`, `1×4` и короткие широкие плитки.
 * `4×2` — асимметричный сплит: слева семантическая карточка `Hero` (с прогрессом), справа до 3 следующих событий в «Далее».
 * `4×3…4×6` — шапка + тело режима; нижний `Footer` убран, тап по шапке или любому событию открывает `MainActivity`.
-* **Бюджет строк (v2.0.1–2.0.2).** Все высоты блоков — в `widget/WidgetBudget.kt` (`bodyHeight`, `heroHeight`, `rowCapacity`, `twoDayLayout`, `weekRows`, `rowPaddingBonus`). «Ещё N →» печатается только если строка влезает поверх событий; остаток высоты распределяется между строками, а не остаётся дырой внизу.
+* **Бюджет строк (v2.0.1–2.0.2).** Все высоты блоков — в `widget/WidgetBudget.kt` (`bodyHeight`, `heroHeight`, `rowCapacity`, `weekRows`, `rowPaddingBonus`). «Ещё N →» печатается только если строка влезает поверх событий; остаток высоты распределяется между строками, а не остаётся дырой внизу.
 * Режимы:
-  * `TODAY` (`День`) — `Hero` (с `LinearProgressIndicator`, если идёт сейчас) + одноуровневые слоты; приоритет у предстоящих, при наличии места добавляется 1 последнее прошедшее (`прошло`);
-  * `TWO_DAYS` (`2 дня`) — динамическое распределение бюджета строк между «Сегодня» (включая до 1 прошедшего при наличии места) и «Завтра»;
+  * `TODAY` (`День`) — `Hero` (с `LinearProgressIndicator`, если идёт сейчас) + одноуровневые слоты; приоритет у предстоящих, при наличии места добавляется 1 последнее прошедшее (`прошло`) и добираются события «Завтра»;
   * `WEEK` (`Нед`) — 7 дней с выделением «Сегодня», ведущим событием, диапазоном дня (`08:30 – 18:00`), счётчиком и **30-слотовой полоской занятости** (`08:00–23:00`, `3 × 10` слотов в рамках 10-child лимита Glance-контейнеров).
-* Переключение — **сегментированный переключатель из трёх кнопок** (`День | 2 дня | Нед`) в шапке; каждый сегмент — свой PendingIntent на `WidgetModeActivity`.
+* Переключение — **сегментированный переключатель из двух кнопок** (`День | Нед`) в шапке; каждый сегмент — свой PendingIntent на `WidgetModeActivity`.
 * Тап по сегменту открывает **прозрачную `WidgetModeActivity`**, а не `ActionCallback`-broadcast: на ColorOS процесс с одним виджетом замораживается, и broadcast-клик доставляется через минуты. Введено в v1.3.
 * **Главное про Glance (v1.4).** `provideGlance` вызывается один раз на *сессию* виджета, а `update()`/`updateAll()` не перезапускают его: они перечитывают Glance-state и перекомпоновывают закэшированную content-лямбду. Поэтому все динамические данные (`snapshot_json`, `mode`, `show_clients`, `revision`) складываются в `WidgetState` и читаются **внутри** `provideContent { }`.
 * Id виджетов берутся напрямую из `AppWidgetManager.getAppWidgetIds`, а не из `updateAll`.
@@ -357,11 +368,12 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Что читать (и что не читать)
 
-Минимум, чтобы начать любую задачу — три файла, ~15 минут:
+Минимум, чтобы начать любую задачу — четыре документа, ~15 минут:
 
-1. **[future-work.md](future-work.md)** — очередь работ (раздел 2 — мелкие улучшения, раздел 3 — отказные рефакторинги, раздел 5 — чек-лист проверки на устройстве).
-2. **Этот файл** — §3 (архитектура и ключевые файлы), §7 (ограничения Glance), §8 (сборка), §10 (долг).
-3. **`README.md`** — контракт с пользователем: формат `study_schedule.json`, семантика `exceptions`/`holidays`, поведение виджета.
+1. **[../CONTEXT.md](../CONTEXT.md)** и **[docs/adr/](adr/0001-xml-views-with-viewmodel-no-compose.md)** — единый словарь домена и принятые архитектурные ограничения (без Room, без переписывания приложения на Compose).
+2. **[future-work.md](future-work.md)** — очередь работ (раздел 2 — мелкие улучшения, раздел 3 — отказные решения и согласованный план нарезки/фич, раздел 5 — чек-лист проверки на устройстве).
+3. **Этот файл** — §3 (архитектура и ключевые файлы), §7 (ограничения Glance), §8 (сборка), §10 (долг).
+4. **`README.md`** — контракт с пользователем: формат `study_schedule.json`, семантика `exceptions`/`holidays`, поведение виджета.
 
 Дальше — только под конкретную задачу:
 
@@ -378,7 +390,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `docs/future-work.md` и `docs/HANDOFF.md` (§3, §7, §8, §10). Проект — Android-виджет расписания, v2.0.5 работает на телефоне и планшете. Не повторяй реверс Sonline/Final — API восстановлены. Сейчас нужно: <следующая фича или правки из раздела 2 `future-work.md`>; рефакторинги из раздела 3 не делать.
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0001-architecture-cleanup.md`, `docs/future-work.md` и `docs/HANDOFF.md` (§3, §7, §8, §10). Подготовительный рефакторинг идёт по тикетам в `.scratch/architecture-cleanup/issues/`: тикеты `01`–`03` выполнены и закоммичены в `main` (48 JVM unit-тестов и `assembleDebug` зелёные). Не повторяй реверс Sonline/Final — API восстановлены. Сейчас нужно выполнить тикеты `04` (экран «Расписание» + `ViewModel` с JVM-тестами) и `05` (экран «Настройки» + тонкая `MainActivity`), а уже затем переходить к новым фичам.
 
 ### Порядок работы
 
@@ -388,10 +400,10 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 4. `future-work.md` после правки: пункт удалить, а не пометить «сделано»; если поменялось поведение — поправить `README.md`.
 5. Если меняется API — прогнать `tools/*_probe.py`.
 
-### Открытые вопросы к пользователю
+### Открытые вопросы к пользователю (решено 2026-12-09)
 
-* Что важнее следующим: экзамены Final, уведомления о событиях или редактор исключений/праздников в приложении?
-* Нужен ли режим «все сотрудники» в Sonline или достаточно только своих записей?
+* Приоритеты фич после подготовительного рефакторинга: экзамены Final (в общей ленте как `Экзамен`), отдельная вкладка «Оценки» (+ уведомления), расчёт «Доход» за месяц (по умолчанию 40% от оплаченных неотменённых записей со скидкой, раздельно Факт/Прогноз).
+* Нужен ли режим «все сотрудники» в Sonline или достаточно только своих записей? (Пока только свои.)
 
 ### Полезные проверки
 
@@ -422,3 +434,4 @@ python tools\final_probe.py --student <login>
 * **Бюджет строк виджета (v2.0.1–2.0.2):** `LocalSize` под `SizeMode.Responsive` — это *округлённый* кандидат, а не реальная высота; на лестнице `60/110/180/250/320/390` виджет 4×3 (≈224 dp) считался как 180 dp, терял строку и печатал «Ещё 1 →» при пустой половине карточки. Все высоты блоков вынесены в `widget/WidgetBudget.kt` (`bodyHeight`, `heroHeight`, `twoDayLayout`, `weekRows`, `rowPaddingBonus`), остаток высоты уходит в отступы строк, а «Ещё N →» печатается только если строка влезает поверх событий.
 * **SizeMode.Exact (v2.0.4):** вместо `SizeMode.Responsive` с лестницей из 17 размеров — один layout и точный `LocalSize`. У Responsive Glance собирает отдельный layout под каждый размер из набора, и раздутый набор ломал обновление на устройстве. Плюс `errorUiLayout` (`res/layout/widget_error.xml`), чтобы при сбое композиции показывать свою карточку, а не «Невозможно показать контент» от лаунчера.
 * **Компактная карточка (v2.0.5):** все малые размеры (`1×2`, `1×3`, `1×4` и короткие широкие плитки) рисуются одной `CompactCard`: `точка · время начала · отсчёт` и название в 1–3 строки (13→17sp), без времени конца и без имени клиента; на высоте ≥ 100dp заголовок центрируется. Раньше `1×2` укладывал всё в одну строку и резал название до «Ст…», а `1×3`/`1×4` дорисовывали день/место и список «Далее» — пользователь это забраковал.
+* **Архитектурные решения и рефакторинг (2026-12-09):** остаёмся на XML Views + `ViewModel` без Compose в приложении ([ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md)) и без Room ([ADR-0002](adr/0002-json-and-prefs-without-room.md)). По спеке [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) уже выполнены шаги 1–3: удалён режим `TWO_DAYS` и в приложении режим «День» показывает «Сегодня» + «Завтра», `TimetableWidget` разбит на тематические файлы, `FinalApi` убран из UI, а `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`; осталось выделить экраны «Расписание»/«Настройки» и `ViewModel`.

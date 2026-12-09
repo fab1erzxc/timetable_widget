@@ -32,29 +32,32 @@
 
 **2.2 `finalLastSync` и даты семестра не сбрасываются при импорте/сбросе (было №7).** `importStudy()` и обработчик сброса в [MainActivity.kt](../app/src/main/java/com/makar1/timetable/MainActivity.kt) меняют только JSON, а `finalLastSync`, `prefs.semesterStart/End` остаются от прошлой загрузки Final. Последствия: `renderStudyInfo()` продолжает писать «Final · дата», `updateSetupBanner()` считает Final подключённым, а `MaterialDatePicker` предзаполняется старыми датами Final. Сброс — `finalLastSync = 0`, даты — из импортированного JSON или пустые.
 
-**2.3 Гонка `withAuth` (было №6).** `loadPlaces()` в [ScheduleRepository.kt](../app/src/main/java/com/makar1/timetable/data/ScheduleRepository.kt) вызывает `withAuth` вне `refreshMutex`, а `withAuth` при перелогине пишет `secure.token`. Вреда мало: логин один, худший случай — лишний `login` и болтанка токена. Чинится обёрткой `loadPlaces` в тот же мьютекс или отдельным `authMutex` внутри `withAuth`.
+**2.3 Гонка `withAuth` (было №6).** `loadPlaces()` в [SonlineWorkSource.kt](../app/src/main/java/com/makar1/timetable/data/SonlineWorkSource.kt) вызывает `withAuth` вне `refreshMutex`, а `withAuth` при перелогине пишет `session.token`. Вреда мало: логин один, худший случай — лишний `login` и болтанка токена. Чинится отдельным `authMutex` внутри `withAuth`.
 
-**2.4 `twoDayLayout` / `planSlots` и устаревший KDoc (было №9).** Механизм описан в срезе неточно, но несостыковка есть: `SAFETY` фигурирует в четырёх формулах (`twoDayLayout`, `fixedDp` в `TwoDaysBody`, `rowCapacity`, `rowPaddingBonus`), часть вычитаний взаимно гасится — в итоге теряется ~8 dp. Плюс когда после строк остаётся `spare < MORE` (это ~60% случаев, `spare ∈ [4, 26)`), `todayHasMore` ложно, и скрытые события пропадают **без** строки «Ещё N →». Это осознанное решение, но его стоит либо зафиксировать комментарием, либо добрать строку. KDoc в [WidgetBudget.kt](../app/src/main/java/com/makar1/timetable/widget/WidgetBudget.kt) всё ещё описывает `SizeMode.Responsive` и «snapped bucket» — устарел с `v2.0.4`.
+**2.4 Мёртвый код (подтверждено: ни одного чтения).** `AppPrefs.lastMessage` ([Prefs.kt](../app/src/main/java/com/makar1/timetable/data/Prefs.kt)) — пишется в `refresh()` и не читается никогда; реальный текст ошибки UI берёт из `snapshot.message`. `ScheduleEvent.color`, `COLOR_STUDY`, `COLOR_WORK` — заполняются и сериализуются в `snapshot_json`, но весь UI считает цвета по `isStudy`/`isCanceled`. Удаление безопасно: `color` имеет `= null` по умолчанию, а `ignoreUnknownKeys = true`, так что старый кэш декодируется.
 
-**2.5 Мёртвый код (подтверждено: ни одного чтения).** `AppPrefs.lastMessage` ([Prefs.kt](../app/src/main/java/com/makar1/timetable/data/Prefs.kt)) — пишется в `refresh()` и очищается при смене салона, не читается никогда; реальный текст ошибки UI берёт из `snapshot.message`. `ScheduleEvent.color`, `COLOR_STUDY`, `COLOR_WORK` — заполняются и сериализуются в `snapshot_json`, но весь UI считает цвета по `isStudy`/`isCanceled`. Удаление безопасно: `color` имеет `= null` по умолчанию, а `ignoreUnknownKeys = true`, так что старый кэш декодируется.
+**2.5 `TimeUtils.kt` — публичные мёртвые методы (уточнено).** Помимо живых `zone`, `parseDate`, `weekNumber`, `normalizeHhmm` и внутренних `DATE`/`TIME`/`mondayOf`, остаются неиспользуемые `HUMAN_DATE`, `HUMAN_SHORT_DATE`, `humanDate`, `parseDateTime`, `iso`, `nowIn`, `epochToLocal`, `dayStart`. Мёртвые восемь можно удалять, `DATE`/`TIME`/`mondayOf` — сделать `internal`.
 
-**2.6 `TimeUtils.kt` — публичные мёртвые методы (уточнено).** Помимо живых `zone`, `parseDate`, `weekNumber`, `normalizeHhmm` и внутренних `DATE`/`TIME`/`mondayOf`, остаются неиспользуемые `HUMAN_DATE`, `HUMAN_SHORT_DATE`, `humanDate`, `parseDateTime`, `iso`, `nowIn`, `epochToLocal`, `dayStart`. Мёртвые восемь можно удалять, `DATE`/`TIME`/`mondayOf` — сделать `internal`.
+**2.6 `refreshNow()` в `TimetableApp.onCreate` (было №4).** Каждый холодный старт процесса тянет сеть; на ColorOS тап по сегменту режима поднимает процесс и даёт лишний синк вдобавок к перерисовке. Не баг, а неоплаченная стоимость. Убрать вызов: периодический worker и `MainActivity.onResume` уже всё покрывают.
 
-**2.7 `refreshNow()` в `TimetableApp.onCreate` (было №4).** Каждый холодный старт процесса тянет сеть; на ColorOS тап по сегменту режима поднимает процесс и даёт лишний синк вдобавок к перерисовке. Не баг, а неоплаченная стоимость. Убрать вызов: периодический worker и `MainActivity.onResume` уже всё покрывают.
-
-**2.8 `FinalApi.SLOT_FORMAT` (было №14).** Android ждёт только пробел ([FinalApi.kt](../app/src/main/java/com/makar1/timetable/data/FinalApi.kt)), iOS принимает и `T`. На живых данных Android работает, значит API отдаёт пробел, но `docs/final-university.md` показывает пример с `T` — расхождение стоит проверить [пробником](../tools/final_probe.py) и принимать оба разделителя. При несовпадении слот молча теряется (`?: continue`).
+**2.7 `FinalApi.SLOT_FORMAT` (было №14).** Android ждёт только пробел ([FinalApi.kt](../app/src/main/java/com/makar1/timetable/data/FinalApi.kt)), iOS принимает и `T`. На живых данных Android работает, значит API отдаёт пробел, но `docs/final-university.md` показывает пример с `T` — расхождение стоит проверить [пробником](../tools/final_probe.py) и принимать оба разделителя. При несовпадении слот молча теряется (`?: continue`).
 
 ---
 
-## 3. ⚪ Не делать (бывший раздел «Идеи по архитектуре»)
+## 3. ⚪ Сознательно не делать (архитектурные границы)
 
-Четыре оставшихся рефакторинга — осознанный отказ, и это не лень, а оценка риска:
+См. также [CONTEXT.md](../CONTEXT.md) и [docs/adr/](adr/0001-xml-views-with-viewmodel-no-compose.md):
 
-1. **Единый модуль расписания, синка и кэша** — самый заманчивый пункт и самый опасный. Проект работает на телефоне и планшете, а рефакторинг идёт по `ScheduleRepository`, `MainActivity` (~810 строк) и `TimetableWidget` (~1340 строк Glance-геометрии, которую доводили четыре итерации). Шов `mergeWeek()` + `studyEvents()` уже вынесен и покрыт тестами без перестройки модулей.
-2. **Полный планировщик виджета в `WidgetBudget`** — делать только *вместе* со следующей правкой разметки, не отдельной задачей.
-3. **Разделить локальную перерисовку и сетевой синк** — локальный `WidgetUpdater.publish()` на полночь и смену времени/пояса уже разведён с сетью в `TimeChangeReceiver`; полноценный развод всех триггеров не нужен.
-4. **Общая проекция дней и карточек** — не делать: дублирование между `MainActivity` и виджетом сейчас меньше, чем стоимость общего слоя.
+1. **Переписывание хранилища на Room** — см. [ADR-0002](adr/0002-json-and-prefs-without-room.md). Для 10 пар в неделю и 7-дневного снимка SQLite не нужен. При разработке «Дохода за месяц» сначала проверяем через [sonline_probe.py](../tools/sonline_probe.py), отдаёт ли API прошлые даты месяца; Room добавляем только если сервер не хранит историю или понадобится локальный архив оценок/чеков.
+2. **Переписывание UI приложения на Jetpack Compose** — см. [ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md). Экраны остаются на XML Views; режем только структуру классов (`MainActivity` → экраны + `ViewModel`).
+3. **Универсальная плагин-система на N бэкендов и переделка `EventFormat`** — домен фиксирован («Учёба + Работа», язык только русский), поэтому общие реестры источников и переписывание `EventFormat` на `Locale` не нужны.
+4. **Полный планировщик виджета в `WidgetBudget`** — делать только *вместе* со следующей правкой разметки, не отдельной задачей.
 5. **Внутренняя структура iOS-скрипта** — заморожено (раздел 4).
+
+### Запланированная гигиена и следующие фичи (согласовано 2026-12-09)
+
+* **Подготовительный рефакторинг (до новых фич, без изменения поведения):** спека [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md). Выполнено (тикеты 01–03): удалён режим `TWO_DAYS` (`День | Нед`), в приложении «День» показывает «Сегодня» + «Завтра», `TimetableWidget` разбит на компактные модули, `FinalApi` убран из UI, а `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`. Осталось (тикеты 04–05): вынести экраны «Расписание»/«Настройки» и `ViewModel` с JVM-тестами, оставив `MainActivity` тонкой оболочкой.
+* **Ближайшие фичи после нарезки:** экзамены Final как `Экзамен` в общей ленте, вкладка «Оценка» + уведомления об оценках, расчёт «Доход» за месяц (настраиваемые 40% от оплаты со скидками, раздельно Факт и Прогноз).
 
 ---
 
