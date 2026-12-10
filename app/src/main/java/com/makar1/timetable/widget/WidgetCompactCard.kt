@@ -101,7 +101,7 @@ internal fun CompactCard(
             Dot(accent, 5)
             Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
-                text = EventFormat.hhmm(next.start),
+                text = EventFormat.compactTimeHeader(next),
                 style = ts(WidgetPalette.text, 11.5.sp, FontWeight.Bold),
                 maxLines = 1
             )

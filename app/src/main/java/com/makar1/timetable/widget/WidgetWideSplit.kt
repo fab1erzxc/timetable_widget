@@ -152,7 +152,7 @@ internal fun Wide4x2(
                         Dot(barColor(item), 5)
                         Spacer(modifier = GlanceModifier.width(5.dp))
                         Text(
-                            text = EventFormat.displayTitle(item),
+                            text = EventFormat.compactRowTitle(item),
                             modifier = GlanceModifier.defaultWeight(),
                             style = ts(WidgetPalette.text, 11.5.sp, FontWeight.Medium),
                             maxLines = 1

@@ -1,12 +1,19 @@
 package com.makar1.timetable.ui.settings
 
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.ArrayAdapter
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.FragmentManager
 import com.google.android.material.datepicker.MaterialDatePicker
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.makar1.timetable.R
+import com.makar1.timetable.data.ExamEntry
 import com.makar1.timetable.data.SonlinePlace
+import com.makar1.timetable.databinding.DialogAddExamBinding
+import com.makar1.timetable.databinding.ItemExamEntryBinding
 import com.makar1.timetable.databinding.ScreenSettingsBinding
+import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.widget.WidgetMode
 import java.time.Instant
 import java.time.LocalDate
@@ -35,6 +42,9 @@ class SettingsScreen(
     private val onFinalSyncClicked: (student: String, password: String, start: String, end: String) -> Unit,
     private val onFinalSaveClicked: (student: String, password: String) -> Unit,
     private val onFinalLogoutClicked: () -> Unit,
+    private val onAddExam: (ExamDraft) -> Boolean,
+    private val onDeleteExamClicked: (id: String) -> Unit,
+    private val onImportExamsClicked: () -> Unit,
     private val onImportClicked: () -> Unit,
     private val onExportClicked: () -> Unit,
     private val onResetClicked: () -> Unit
@@ -43,6 +53,7 @@ class SettingsScreen(
     private var rendering = false
     private var renderedPlaces: List<SonlinePlace>? = null
     private var renderedPlaceId: Long = -1L
+    private var renderedExams: List<ExamEntry>? = null
     private var lastSyncedAccountLogin: String? = null
     private var lastSyncedFinalStudent: String? = null
     private var lastSyncedMasterShare: Int = -1
@@ -103,6 +114,9 @@ class SettingsScreen(
         }
         binding.finalLogoutButton.setOnClickListener { onFinalLogoutClicked() }
 
+        binding.addExamButton.setOnClickListener { showAddExamDialog() }
+        binding.importExamsButton.setOnClickListener { onImportExamsClicked() }
+
         binding.importButton.setOnClickListener { onImportClicked() }
         binding.exportButton.setOnClickListener { onExportClicked() }
         binding.resetButton.setOnClickListener { onResetClicked() }
@@ -131,6 +145,7 @@ class SettingsScreen(
             renderSonlineSection(state, scheduleBusy)
             renderIncomeSection(state)
             renderFinalSection(state)
+            renderExamsSection(state)
             binding.studyInfo.text = state.studyInfo
         } finally {
             rendering = false
@@ -230,6 +245,69 @@ class SettingsScreen(
             binding.root.context.getString(R.string.hint_final_password)
         }
         binding.finalStatus.text = state.finalStatus
+    }
+
+    private fun renderExamsSection(state: SettingsUiState) {
+        if (renderedExams == state.exams) return
+        renderedExams = state.exams
+
+        val container = binding.examsListContainer
+        container.removeAllViews()
+        binding.examsEmptyText.visibility = if (state.exams.isEmpty()) View.VISIBLE else View.GONE
+        if (state.exams.isEmpty()) return
+
+        val inflater = LayoutInflater.from(container.context)
+        for (exam in state.exams) {
+            val row = ItemExamEntryBinding.inflate(inflater, container, false)
+            row.examDateAndTime.text = EventFormat.examDateAndTime(exam)
+            row.examTitle.text = EventFormat.examDisplayTitle(exam)
+            if (exam.room.isNotBlank()) {
+                row.examRoom.visibility = View.VISIBLE
+                row.examRoom.text = "Ауд. ${exam.room}"
+            } else {
+                row.examRoom.visibility = View.GONE
+            }
+            row.examDeleteButton.setOnClickListener { onDeleteExamClicked(exam.id) }
+            container.addView(row.root)
+        }
+    }
+
+    private fun showAddExamDialog() {
+        val context = binding.root.context
+        val dialogBinding = DialogAddExamBinding.inflate(LayoutInflater.from(context))
+        dialogBinding.examDateInput.setText(LocalDate.now().toString())
+        dialogBinding.examDateInput.setOnClickListener {
+            pickDate(
+                title = "Дата экзамена",
+                currentRaw = dialogBinding.examDateInput.text?.toString().orEmpty()
+            ) { date ->
+                dialogBinding.examDateInput.setText(date.toString())
+            }
+        }
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.dialog_add_exam_title)
+            .setView(dialogBinding.root)
+            .setPositiveButton(R.string.action_add_exam, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val added = onAddExam(
+                ExamDraft(
+                    date = dialogBinding.examDateInput.text?.toString().orEmpty(),
+                    start = dialogBinding.examStartInput.text?.toString().orEmpty(),
+                    end = dialogBinding.examEndInput.text?.toString().orEmpty(),
+                    courseCode = dialogBinding.examCourseCodeInput.text?.toString().orEmpty(),
+                    title = dialogBinding.examTitleInput.text?.toString().orEmpty(),
+                    room = dialogBinding.examRoomInput.text?.toString().orEmpty()
+                )
+            )
+            if (added) {
+                dialog.dismiss()
+            }
+        }
     }
 
     private fun pickDate(title: String, currentRaw: String, onPicked: (LocalDate) -> Unit) {

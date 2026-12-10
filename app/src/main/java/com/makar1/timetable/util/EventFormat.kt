@@ -1,5 +1,6 @@
 package com.makar1.timetable.util
 
+import com.makar1.timetable.data.ExamEntry
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.WidgetSnapshot
 import java.time.Duration
@@ -204,6 +205,19 @@ object EventFormat {
         return parts.joinToString(" · ").ifBlank { null }
     }
 
+    fun kindLabel(event: ScheduleEvent): String = when {
+        event.isExam -> "Экзамен"
+        event.isStudy -> "Учёба"
+        else -> "Работа"
+    }
+
+    /** Secondary line for widget event rows, preserving an explicit exam marker when needed. */
+    fun eventRowMetaLine(event: ScheduleEvent, showClient: Boolean): String? {
+        val base = metaLine(event, showClient, includeClientInLine = false)
+        if (!event.isExam) return base
+        return if (base.isNullOrBlank()) "Экзамен" else "Экзамен · $base"
+    }
+
     /** Right-hand label: room for study, client (if enabled) or employee for work. */
     fun rightLabel(event: ScheduleEvent, showClient: Boolean): String? {
         if (event.isStudy) return event.location?.takeIf { it.isNotBlank() }
@@ -212,6 +226,41 @@ object EventFormat {
         }
         return event.location?.takeIf { it.isNotBlank() }
     }
+
+    /** Right-hand label for widget event rows; preserves an explicit exam marker on single-line/past rows. */
+    fun eventRowRightLabel(
+        event: ScheduleEvent,
+        showClient: Boolean,
+        hasMetaLine: Boolean,
+        past: Boolean = false,
+        canceled: Boolean = isCanceled(event)
+    ): String? {
+        val base = when {
+            canceled -> "отмена"
+            past -> "прошло"
+            else -> rightLabel(event, showClient)
+        }
+        if (!event.isExam || (hasMetaLine && !past && !canceled)) return base
+        return if (base.isNullOrBlank()) "Экзамен" else "Экзамен · $base"
+    }
+
+    fun compactTimeHeader(event: ScheduleEvent): String =
+        if (event.isExam) "${hhmm(event.start)} · Экзамен" else hhmm(event.start)
+
+    fun compactRowTitle(event: ScheduleEvent): String =
+        if (event.isExam) "Экз. · ${displayTitle(event)}" else displayTitle(event)
+
+    fun examDateAndTime(exam: ExamEntry): String {
+        val timeRange = if (exam.end.isNotBlank() && exam.end != exam.start) {
+            "${exam.start} – ${exam.end}"
+        } else {
+            exam.start
+        }
+        return "${dayLabelShort(exam.date)} · $timeRange"
+    }
+
+    fun examDisplayTitle(exam: ExamEntry): String =
+        listOfNotNull(exam.courseCode.ifBlank { null }, exam.title.ifBlank { null }).joinToString(" · ")
 
     fun countdown(event: ScheduleEvent, now: LocalDateTime): String {
         if (isCanceled(event)) return "отменена"
@@ -260,7 +309,7 @@ object EventFormat {
     }
 
     fun categoryLabel(event: ScheduleEvent, today: String): String {
-        val kind = if (event.isStudy) "Учёба" else "Работа"
+        val kind = kindLabel(event)
         val date = event.start.take(10)
         val tomorrow = runCatching { LocalDate.parse(today).plusDays(1).toString() }.getOrDefault("")
         return when (date) {
@@ -310,9 +359,11 @@ object EventFormat {
 
     fun countsLabel(events: List<ScheduleEvent>): String {
         if (events.isEmpty()) return "—"
-        val study = events.count { it.isStudy }
+        val exams = events.count { it.isExam }
+        val study = events.count { it.isStudy && !it.isExam }
         val work = events.count { !it.isStudy && !isCanceled(it) }
-        val parts = ArrayList<String>(2)
+        val parts = ArrayList<String>(3)
+        if (exams > 0) parts += "$exams ${plural(exams, "экзамен", "экзамена", "экзаменов")}"
         if (study > 0) parts += "$study ${plural(study, "пара", "пары", "пар")}"
         if (work > 0) parts += "$work ${plural(work, "смена", "смены", "смен")}"
         if (parts.isEmpty()) return "${events.size} отм."
@@ -321,12 +372,20 @@ object EventFormat {
 
     fun countsCompact(events: List<ScheduleEvent>): String {
         if (events.isEmpty()) return "—"
-        val study = events.count { it.isStudy }
+        val exams = events.count { it.isExam }
+        val study = events.count { it.isStudy && !it.isExam }
         val work = events.count { !it.isStudy && !isCanceled(it) }
-        if (study > 0 && work > 0) return "${study}п · ${work}с"
-        if (study > 0) return "$study ${plural(study, "пара", "пары", "пар")}"
-        if (work > 0) return "$work ${plural(work, "смена", "смены", "смен")}"
-        return "${events.size} отм."
+        val parts = ArrayList<String>(3)
+        if (exams > 0) parts += "${exams}э"
+        if (study > 0) parts += "${study}п"
+        if (work > 0) parts += "${work}с"
+        return when {
+            parts.size > 1 -> parts.joinToString(" · ")
+            exams > 0 -> "$exams экз."
+            study > 0 -> "$study ${plural(study, "пара", "пары", "пар")}"
+            work > 0 -> "$work ${plural(work, "смена", "смены", "смен")}"
+            else -> "${events.size} отм."
+        }
     }
 
     fun daySpan(events: List<ScheduleEvent>): String? {

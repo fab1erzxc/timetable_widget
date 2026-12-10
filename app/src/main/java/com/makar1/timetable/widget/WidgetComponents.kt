@@ -62,16 +62,18 @@ internal fun EventSlotRow(
     val canceled = EventFormat.isCanceled(event)
     val dimmed = past || canceled
     val accent = if (dimmed) WidgetPalette.pastBar else barColor(event)
-    val right = when {
-        canceled -> "отмена"
-        past -> "прошло"
-        else -> EventFormat.rightLabel(event, showClients)
-    }
     val meta = if (showMetaLine && !dimmed) {
-        EventFormat.metaLine(event, showClients, includeClientInLine = false)
+        EventFormat.eventRowMetaLine(event, showClients)
     } else {
         null
     }
+    val right = EventFormat.eventRowRightLabel(
+        event = event,
+        showClient = showClients,
+        hasMetaLine = meta != null,
+        past = past,
+        canceled = canceled
+    )
 
     Row(
         modifier = GlanceModifier

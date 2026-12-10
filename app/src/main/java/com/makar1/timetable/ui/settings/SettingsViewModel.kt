@@ -5,8 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.ExamEntry
+import com.makar1.timetable.data.ExamRepository
+import com.makar1.timetable.data.ExamStore
 import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.InMemoryExamFileStorage
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
@@ -47,12 +51,22 @@ interface RefreshSchedulerClient {
     fun scheduleMidnight()
 }
 
+data class ExamDraft(
+    val date: String,
+    val start: String,
+    val end: String,
+    val courseCode: String,
+    val title: String,
+    val room: String
+)
+
 sealed interface SettingsUiEvent {
     data class ShowToast(val message: String) : SettingsUiEvent
     data object ClearSonlinePassword : SettingsUiEvent
     data object ClearFinalPassword : SettingsUiEvent
     data object FinalCredentialsChanged : SettingsUiEvent
     data object MasterShareChanged : SettingsUiEvent
+    data object ExamsChanged : SettingsUiEvent
     data object ScheduleNeedsRefresh : SettingsUiEvent
     data object LoginFailed : SettingsUiEvent
 }
@@ -76,7 +90,8 @@ data class SettingsUiState(
     val semesterEnd: String = "",
     val isFinalSyncing: Boolean = false,
     val finalStatus: String = "",
-    val studyInfo: String = ""
+    val studyInfo: String = "",
+    val exams: List<ExamEntry> = emptyList()
 )
 
 /**
@@ -89,6 +104,7 @@ class SettingsViewModel(
     private val settings: SettingsPreferences,
     private val refreshScheduler: RefreshSchedulerClient,
     private val finalCredentials: FinalCredentialsStore = InMemoryFinalCredentialsStore(),
+    private val examStore: ExamStore = ExamRepository(InMemoryExamFileStorage()),
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val todayProvider: () -> LocalDate = { LocalDate.now() },
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
@@ -377,6 +393,51 @@ class SettingsViewModel(
         _events.trySend(SettingsUiEvent.ShowToast("Расписание учёбы сброшено к примеру"))
     }
 
+    fun addExam(draft: ExamDraft): Boolean = runCatching {
+        examStore.add(
+            ExamEntry(
+                date = draft.date,
+                start = draft.start,
+                end = draft.end,
+                courseCode = draft.courseCode,
+                title = draft.title,
+                room = draft.room,
+                source = ExamEntry.SOURCE_MANUAL
+            )
+        )
+    }.fold(
+        onSuccess = { updated ->
+            refreshScheduler.scheduleMidnight()
+            _uiState.update { it.copy(exams = updated) }
+            _events.trySend(SettingsUiEvent.ExamsChanged)
+            _events.trySend(SettingsUiEvent.ShowToast("Экзамен добавлен"))
+            true
+        },
+        onFailure = { error ->
+            _events.trySend(SettingsUiEvent.ShowToast(error.message ?: "Не удалось добавить экзамен"))
+            false
+        }
+    )
+
+    fun deleteExam(id: String) {
+        val updated = examStore.delete(id)
+        _uiState.update { it.copy(exams = updated) }
+        _events.trySend(SettingsUiEvent.ExamsChanged)
+        _events.trySend(SettingsUiEvent.ShowToast("Экзамен удалён"))
+    }
+
+    fun importExamsJson(jsonText: String) {
+        runCatching {
+            val result = examStore.importJson(jsonText)
+            refreshScheduler.scheduleMidnight()
+            _uiState.update { it.copy(exams = result.exams) }
+            _events.trySend(SettingsUiEvent.ExamsChanged)
+            _events.trySend(SettingsUiEvent.ShowToast("Импортировано экзаменов: ${result.importedCount}"))
+        }.onFailure { error ->
+            _events.trySend(SettingsUiEvent.ShowToast("Ошибка импорта экзаменов: ${error.message}"))
+        }
+    }
+
     fun syncSnapshotStatus(snapshot: WidgetSnapshot) {
         val detail = when {
             snapshot.sonlineOk -> "Данные Sonline актуальны (${EventFormat.formatTime(snapshot.updatedAt)})"
@@ -403,7 +464,8 @@ class SettingsViewModel(
                 editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
                 finalStudent = finalCredentials.finalStudent,
                 hasFinalCredentials = finalCredentials.hasCredentials(),
-                studyInfo = buildStudyInfo()
+                studyInfo = buildStudyInfo(),
+                exams = examStore.load()
             )
         }
         val state = _uiState.value
@@ -468,7 +530,8 @@ class SettingsViewModel(
             semesterStart = settings.semesterStart.ifBlank { defaultStart.toString() },
             semesterEnd = settings.semesterEnd.ifBlank { defaultEnd.toString() },
             finalStatus = buildFinalStatus(),
-            studyInfo = buildStudyInfo()
+            studyInfo = buildStudyInfo(),
+            exams = examStore.load()
         )
     }
 
@@ -515,6 +578,7 @@ class SettingsViewModel(
                     settings = AppPrefs(app),
                     refreshScheduler = scheduler,
                     finalCredentials = PrefsFinalCredentialsStore(app),
+                    examStore = ExamRepository(app),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) }
                 ) as T
             }

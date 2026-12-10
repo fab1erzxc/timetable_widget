@@ -138,7 +138,7 @@ class ScheduleScreen(
         card.eventEndTime.text = EventFormat.hhmm(event.end)
         card.eventAccentBar.backgroundTintList = ColorStateList.valueOf(accentColor)
 
-        val kind = if (event.isStudy) "Учёба" else "Работа"
+        val kind = EventFormat.kindLabel(event)
         val timing = EventFormat.countdown(event, now)
         card.eventKicker.apply {
             text = if (timing.isBlank()) kind else "$kind · $timing"

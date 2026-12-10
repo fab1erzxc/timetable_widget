@@ -1,8 +1,11 @@
 package com.makar1.timetable.ui.settings
 
+import com.makar1.timetable.data.ExamEntry
+import com.makar1.timetable.data.ExamRepository
 import com.makar1.timetable.data.FinalSchedule
 import com.makar1.timetable.data.FinalStudent
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.InMemoryExamFileStorage
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
@@ -570,6 +573,59 @@ class SettingsViewModelTest {
         prefs.masterSharePercent = 45
         vm.onResume()
         assertEquals(45, vm.uiState.value.masterSharePercent)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `manual exam add, delete, and JSON import update state and survive study reset`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val study = FakeStudySource()
+        val examRepo = ExamRepository(InMemoryExamFileStorage())
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore(), examRepo) { today },
+            studySource = study,
+            settings = FakeSettingsPreferences(),
+            refreshScheduler = FakeScheduler(),
+            examStore = examRepo,
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.exams.isEmpty())
+
+        // Invalid input returns false and emits error toast without saving
+        assertFalse(vm.addExam(ExamDraft("bad-date", "09:00", "11:00", "CS101", "Algo", "CR120")))
+        assertTrue(vm.uiState.value.exams.isEmpty())
+
+        // Valid add updates state and emits ExamsChanged
+        assertTrue(vm.addExam(ExamDraft("2027-01-18", "9:30", "11:30", "CS101", "Algorithms", "CR120")))
+        assertEquals(1, vm.uiState.value.exams.size)
+        assertEquals("09:30", vm.uiState.value.exams[0].start)
+        assertEquals(1, events.count { it == SettingsUiEvent.ExamsChanged })
+
+        // Import JSON merges without deleting existing manual exam
+        vm.importExamsJson("""[{"date":"2027-01-20","start":"14:00","end":"16:00","title":"Physics"}]""")
+        assertEquals(2, vm.uiState.value.exams.size)
+        assertEquals(2, events.count { it == SettingsUiEvent.ExamsChanged })
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Импортировано экзаменов: 1")))
+
+        // Study reset/import never erases exams
+        vm.resetStudyToSample()
+        vm.importStudyJson("""{"lessons":[]}""")
+        assertEquals(2, vm.uiState.value.exams.size)
+
+        // Delete removes only the selected exam
+        val firstId = vm.uiState.value.exams[0].id
+        vm.deleteExam(firstId)
+        assertEquals(1, vm.uiState.value.exams.size)
+        assertEquals("Physics", vm.uiState.value.exams[0].title)
+        assertEquals(3, events.count { it == SettingsUiEvent.ExamsChanged })
 
         collector.cancel()
     }

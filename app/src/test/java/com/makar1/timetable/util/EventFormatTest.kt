@@ -154,4 +154,56 @@ class EventFormatTest {
 
         assertEquals("p1", EventFormat.recentPast(events, now)?.id)
     }
+
+    @Test
+    fun `formats exam labels, counts, and widget slot badges distinctly from regular study`() {
+        val exam = ScheduleEvent(
+            id = "e1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "ELEE426 EMBEDDED SYSTEMS",
+            start = "2026-12-10T10:00",
+            end = "2026-12-10T12:00",
+            location = "CR120",
+            isExam = true
+        )
+        val lesson = ScheduleEvent(
+            id = "s1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS101 INTRO",
+            start = "2026-12-10T13:00",
+            end = "2026-12-10T14:30",
+            isExam = false
+        )
+        val work = ScheduleEvent(
+            id = "w1",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка",
+            start = "2026-12-10T17:00",
+            end = "2026-12-10T18:00"
+        )
+
+        assertEquals("Экзамен", EventFormat.kindLabel(exam))
+        assertEquals("Учёба", EventFormat.kindLabel(lesson))
+        assertEquals("Работа", EventFormat.kindLabel(work))
+
+        assertEquals("Экзамен", EventFormat.categoryLabel(exam, "2026-12-10"))
+        assertEquals("Экзамен · Завтра", EventFormat.categoryLabel(exam, "2026-12-09"))
+        assertEquals("Экзамен · 10 дек", EventFormat.categoryLabel(exam, "2026-12-07"))
+
+        assertEquals("1 экзамен", EventFormat.countsLabel(listOf(exam)))
+        assertEquals("2 экзамена", EventFormat.countsLabel(listOf(exam, exam.copy(id = "e2"))))
+        assertEquals("1 экзамен · 1 смена", EventFormat.countsLabel(listOf(exam, work)))
+        assertEquals("1 экзамен · 1 пара", EventFormat.countsLabel(listOf(exam, lesson)))
+
+        assertEquals("1 экз.", EventFormat.countsCompact(listOf(exam)))
+        assertEquals("1э · 1с", EventFormat.countsCompact(listOf(exam, work)))
+        assertEquals("1э · 1п · 1с", EventFormat.countsCompact(listOf(exam, lesson, work)))
+
+        assertEquals("Экзамен · ELEE426", EventFormat.eventRowMetaLine(exam, showClient = true))
+        assertEquals("CR120", EventFormat.eventRowRightLabel(exam, showClient = true, hasMetaLine = true))
+        assertEquals("Экзамен · CR120", EventFormat.eventRowRightLabel(exam, showClient = true, hasMetaLine = false))
+        assertEquals("Экзамен · прошло", EventFormat.eventRowRightLabel(exam, showClient = true, hasMetaLine = true, past = true))
+        assertEquals("10:00 · Экзамен", EventFormat.compactTimeHeader(exam))
+        assertEquals("Экз. · Embedded Systems", EventFormat.compactRowTitle(exam))
+    }
 }

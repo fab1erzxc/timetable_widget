@@ -126,4 +126,35 @@ class ScheduleProjectionTest {
         assertEquals("Пятница, 11 декабря", workOnly.sections[2].title)
         assertEquals("Свободно", workOnly.sections[2].countText)
     }
+
+    @Test
+    fun `exam events appear in ALL and STUDY filters with exam counts and are excluded in WORK filter`() {
+        val exam = ScheduleEvent(
+            id = "e1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "ELEE426 EMBEDDED SYSTEMS",
+            start = "2026-12-09T10:00",
+            end = "2026-12-09T12:00",
+            location = "CR120",
+            isExam = true
+        )
+        val work = workEvent("w1", "2026-12-09")
+        val snapshot = WidgetSnapshot(
+            date = "2026-12-09",
+            events = listOf(exam, work),
+            tomorrow = emptyList()
+        )
+
+        val all = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.ALL)
+        assertEquals("1 экзамен · 1 смена", all.sections[0].countText)
+        assertEquals(listOf("e1", "w1"), all.sections[0].events.map { it.id })
+
+        val studyOnly = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.STUDY)
+        assertEquals("1 экзамен", studyOnly.sections[0].countText)
+        assertEquals(listOf("e1"), studyOnly.sections[0].events.map { it.id })
+
+        val workOnly = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.WORK)
+        assertEquals("1 смена", workOnly.sections[0].countText)
+        assertEquals(listOf("w1"), workOnly.sections[0].events.map { it.id })
+    }
 }

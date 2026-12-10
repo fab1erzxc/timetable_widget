@@ -54,6 +54,10 @@ class ScheduleRepositoryTest {
         override var lastMessage: String = ""
     }
 
+    private class FakeExamSource(var exams: List<ExamEntry> = emptyList()) : ExamSource {
+        override fun load(): List<ExamEntry> = exams
+    }
+
     @Test
     fun `refresh combines study and work sources into 7-day snapshot and caches it`() = runBlocking {
         val today = LocalDate.of(2026, 12, 9) // Wednesday (weekday = 3)
@@ -152,5 +156,101 @@ class ScheduleRepositoryTest {
         repo.selectPlace(20L, "Other Salon")
         assertEquals("", store.snapshotJson)
         assertEquals(20L, repo.currentPlaceId())
+    }
+
+    @Test
+    fun `exam day hides regular lessons while keeping non-canceled exceptions, work, and other days lessons`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 9)       // Wednesday (weekday = 3)
+        val tomorrow = today.plusDays(1)            // Thursday (weekday = 4)
+        val afterSemester = today.plusDays(2)       // Friday (outside semesterEnd)
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = tomorrow.toString(),
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "09:00", end = "10:30", title = "CS101 INTRO"),
+                    StudyLesson(weekday = 4, start = "11:00", end = "12:30", title = "MATH201")
+                ),
+                exceptions = listOf(
+                    StudyException(
+                        date = today.toString(),
+                        start = "16:00",
+                        end = "17:00",
+                        title = "Consultation",
+                        canceled = false
+                    )
+                )
+            )
+        )
+        val work = FakeWorkSource().apply {
+            fetchResult = WorkFetchResult.Success(
+                mapOf(
+                    today to listOf(
+                        ScheduleEvent(
+                            id = "w1",
+                            kind = ScheduleEvent.KIND_WORK,
+                            title = "Стрижка",
+                            start = "${today}T14:00",
+                            end = "${today}T15:00"
+                        )
+                    )
+                )
+            )
+        }
+        val exams = FakeExamSource(
+            listOf(
+                ExamEntry(
+                    id = "ex1",
+                    date = today.toString(),
+                    start = "10:00",
+                    end = "12:00",
+                    courseCode = "ELEE426",
+                    title = "Embedded Systems",
+                    room = "CR120"
+                ),
+                ExamEntry(
+                    id = "ex2",
+                    date = afterSemester.toString(),
+                    start = "09:30",
+                    end = "11:30",
+                    courseCode = "",
+                    title = "Final Project Defense",
+                    room = "Hall A"
+                )
+            )
+        )
+        val repo = ScheduleRepository(study, work, InMemorySnapshotStore(), exams) { today }
+
+        val snapshot = repo.refresh()
+
+        assertEquals(listOf("ELEE426 Embedded Systems", "Стрижка", "Consultation"), snapshot.events.map { it.title })
+        val examEvent = snapshot.events[0]
+        assertTrue(examEvent.isExam)
+        assertTrue(examEvent.isStudy)
+        assertEquals(ScheduleEvent.KIND_STUDY, examEvent.kind)
+        assertEquals("CR120", examEvent.location)
+
+        val workEvent = snapshot.events[1]
+        assertFalse(workEvent.isExam)
+        assertFalse(workEvent.isStudy)
+
+        val exceptionEvent = snapshot.events[2]
+        assertFalse(exceptionEvent.isExam)
+        assertTrue(exceptionEvent.isStudy)
+
+        // Tomorrow has no exam, so regular Thursday lesson remains visible
+        assertEquals(listOf("MATH201"), snapshot.tomorrow.map { it.title })
+        assertFalse(snapshot.tomorrow[0].isExam)
+
+        // Exam after semesterEnd is still included in the 7-day week
+        assertEquals(listOf("Final Project Defense"), snapshot.week[2].events.map { it.title })
+        assertTrue(snapshot.week[2].events[0].isExam)
+
+        // snapshotForToday() applies the exact same exam hiding rule
+        val todaySnapshot = repo.snapshotForToday()
+        assertEquals(listOf("ELEE426 Embedded Systems", "Стрижка", "Consultation"), todaySnapshot.events.map { it.title })
+        assertEquals(listOf("MATH201"), todaySnapshot.tomorrow.map { it.title })
+        assertEquals(listOf("Final Project Defense"), todaySnapshot.week[2].events.map { it.title })
     }
 }

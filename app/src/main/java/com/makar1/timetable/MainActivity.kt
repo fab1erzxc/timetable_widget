@@ -98,6 +98,11 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) importStudyFromUri(uri)
         }
 
+    private val examsImportLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importExamsFromUri(uri)
+        }
+
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri != null) exportStudyToUri(uri)
@@ -164,6 +169,9 @@ class MainActivity : AppCompatActivity() {
             onFinalSyncClicked = settingsViewModel::syncFinalSchedule,
             onFinalSaveClicked = settingsViewModel::saveFinalCredentials,
             onFinalLogoutClicked = settingsViewModel::logoutFinal,
+            onAddExam = settingsViewModel::addExam,
+            onDeleteExamClicked = settingsViewModel::deleteExam,
+            onImportExamsClicked = { examsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onImportClicked = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onExportClicked = { exportLauncher.launch("study_schedule.json") },
             onResetClicked = settingsViewModel::resetStudyToSample
@@ -322,6 +330,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             SettingsUiEvent.MasterShareChanged -> incomeViewModel.reload()
+            SettingsUiEvent.ExamsChanged -> scheduleViewModel.reload(publishWidget = true)
             SettingsUiEvent.ScheduleNeedsRefresh -> {
                 scheduleViewModel.refresh()
                 incomeViewModel.onAccountOrPlaceChanged()
@@ -379,14 +388,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun importStudyFromUri(uri: Uri) {
+    private fun importStudyFromUri(uri: Uri) =
+        importTextFromUri(uri, "Ошибка импорта", settingsViewModel::importStudyJson)
+
+    private fun importExamsFromUri(uri: Uri) =
+        importTextFromUri(uri, "Ошибка импорта экзаменов", settingsViewModel::importExamsJson)
+
+    private fun importTextFromUri(uri: Uri, errorPrefix: String, onLoaded: (String) -> Unit) {
         runCatching {
             contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                 ?: error("Не удалось прочитать файл")
-        }.onSuccess { text ->
-            settingsViewModel.importStudyJson(text)
-        }.onFailure { error ->
-            toast("Ошибка импорта: ${error.message}")
+        }.onSuccess(onLoaded).onFailure { error ->
+            toast("$errorPrefix: ${error.message}")
         }
     }
 

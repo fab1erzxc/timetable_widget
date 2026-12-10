@@ -16,7 +16,8 @@ data class ScheduleEvent(
     val statusCode: Int? = null,
     val statusText: String? = null,
     val price: String? = null,
-    val color: Long? = null
+    val color: Long? = null,
+    val isExam: Boolean = false
 ) {
     val isStudy: Boolean get() = kind == KIND_STUDY
 
@@ -89,6 +90,23 @@ data class StudyException(
     val teacher: String = "",
     val canceled: Boolean = false
 )
+
+@Serializable
+data class ExamEntry(
+    val id: String = "",
+    val date: String,              // yyyy-MM-dd
+    val start: String,             // HH:mm
+    val end: String = "",          // HH:mm
+    val courseCode: String = "",
+    val title: String = "",
+    val room: String = "",
+    val source: String = ""
+) {
+    companion object {
+        const val SOURCE_MANUAL = "manual"
+        const val SOURCE_IMPORT = "import"
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Sonline Pro DTOs (parsed manually from JSON)
