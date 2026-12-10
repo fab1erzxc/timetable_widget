@@ -11,10 +11,16 @@ import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalGradesClient
 import com.makar1.timetable.data.FinalGradesParser
 import com.makar1.timetable.data.FinalGradesSnapshot
+import com.makar1.timetable.data.GradeNotifier
+import com.makar1.timetable.data.GradesBaselineStore
 import com.makar1.timetable.data.GradesCacheStore
+import com.makar1.timetable.data.GradesRepository
+import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
+import com.makar1.timetable.data.PrefsGradesBaselineStore
 import com.makar1.timetable.data.PrefsGradesCacheStore
+import com.makar1.timetable.notifications.AndroidGradeNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -43,10 +49,21 @@ class GradesViewModel(
     private val gradesClient: FinalGradesClient,
     private val credentialsStore: FinalCredentialsStore,
     private val cacheStore: GradesCacheStore = InMemoryGradesCacheStore(),
+    private val baselineStore: GradesBaselineStore = InMemoryGradesBaselineStore(),
+    private val gradeNotifier: GradeNotifier = GradeNotifier {},
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
+
+    private val gradesRepository = GradesRepository(
+        gradesClient = gradesClient,
+        credentialsStore = credentialsStore,
+        cacheStore = cacheStore,
+        baselineStore = baselineStore,
+        notifier = gradeNotifier,
+        clockMillis = clockMillis
+    )
 
     private val scope: CoroutineScope
         get() = coroutineScope ?: viewModelScope
@@ -55,6 +72,7 @@ class GradesViewModel(
     val uiState: StateFlow<GradesUiState> = _uiState.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var silentJob: Job? = null
     private var refreshToken = 0L
 
     fun reload() {
@@ -63,7 +81,8 @@ class GradesViewModel(
         if (!hasCreds) {
             refreshToken++
             refreshJob?.cancel()
-            cacheStore.clear()
+            silentJob?.cancel()
+            gradesRepository.clearLocalData()
             _uiState.value = GradesUiState(hasCredentials = false, studentLogin = login)
             return
         }
@@ -72,16 +91,24 @@ class GradesViewModel(
         if (studentChanged) {
             refreshToken++
             refreshJob?.cancel()
-            cacheStore.clear()
+            silentJob?.cancel()
+            gradesRepository.clearLocalData()
             _uiState.value = GradesUiState(hasCredentials = true, studentLogin = login)
             return
         }
         val cached = cacheStore.load()
         _uiState.update { state ->
+            val currentSnapshot = state.snapshot
+            val adopted = when {
+                cached == null -> currentSnapshot
+                currentSnapshot == null -> cached
+                cached.updatedAt >= currentSnapshot.updatedAt -> cached
+                else -> currentSnapshot
+            }
             state.copy(
                 hasCredentials = true,
                 studentLogin = login,
-                snapshot = state.snapshot ?: cached
+                snapshot = adopted
             )
         }
     }
@@ -93,10 +120,23 @@ class GradesViewModel(
         }
     }
 
+    fun refreshSilently() {
+        if (!credentialsStore.hasCredentials() || _uiState.value.isLoading) return
+        val token = refreshToken
+        silentJob?.cancel()
+        silentJob = scope.launch {
+            val loaded = withContext(ioDispatcher) { gradesRepository.syncSilently() }
+            if (loaded != null && token == refreshToken && credentialsStore.hasCredentials()) {
+                _uiState.update { state ->
+                    if (state.isLoading) state else state.copy(snapshot = loaded)
+                }
+            }
+        }
+    }
+
     fun refresh() {
         val hasCreds = credentialsStore.hasCredentials()
         val student = credentialsStore.finalStudent
-        val password = credentialsStore.finalPassword
         if (!hasCreds) {
             _uiState.update {
                 it.copy(
@@ -112,6 +152,7 @@ class GradesViewModel(
 
         val token = ++refreshToken
         refreshJob?.cancel()
+        silentJob?.cancel()
         _uiState.update {
             it.copy(
                 hasCredentials = true,
@@ -124,12 +165,21 @@ class GradesViewModel(
 
         refreshJob = scope.launch {
             try {
-                val loaded = withContext(ioDispatcher) {
-                    gradesClient.fetchGrades(student, password)
+                val stamped = withContext(ioDispatcher) {
+                    gradesRepository.sync()
                 }
                 if (token != refreshToken) return@launch
-                val stamped = if (loaded.updatedAt > 0L) loaded else loaded.copy(updatedAt = clockMillis())
-                cacheStore.save(stamped)
+                if (stamped == null) {
+                    _uiState.update {
+                        it.copy(
+                            hasCredentials = false,
+                            isLoading = false,
+                            errorMessage = null,
+                            isPaymentError = false
+                        )
+                    }
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -179,10 +229,13 @@ class GradesViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val app = context.applicationContext
+                val prefs = AppPrefs(app)
                 return GradesViewModel(
                     gradesClient = FinalApi(),
                     credentialsStore = PrefsFinalCredentialsStore(app),
-                    cacheStore = PrefsGradesCacheStore(AppPrefs(app))
+                    cacheStore = PrefsGradesCacheStore(prefs),
+                    baselineStore = PrefsGradesBaselineStore(prefs),
+                    gradeNotifier = AndroidGradeNotifier(app)
                 ) as T
             }
         }

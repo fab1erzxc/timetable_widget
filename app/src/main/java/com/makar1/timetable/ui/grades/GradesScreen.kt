@@ -18,22 +18,31 @@ import com.makar1.timetable.util.EventFormat
 class GradesScreen(
     private val binding: ScreenGradesBinding,
     private val onRefreshClicked: () -> Unit,
-    private val onOpenSettings: () -> Unit
+    private val onOpenSettings: () -> Unit,
+    private val onEnableNotificationsClicked: () -> Unit,
+    private val onDismissNotificationsClicked: () -> Unit
 ) {
 
     init {
         binding.gradesRefreshButton.setOnClickListener { onRefreshClicked() }
         binding.gradesOpenSettingsButton.setOnClickListener { onOpenSettings() }
+        binding.gradesEnableNotificationsButton.setOnClickListener { onEnableNotificationsClicked() }
+        binding.gradesDismissNotificationsButton.setOnClickListener { onDismissNotificationsClicked() }
     }
 
     fun setVisible(visible: Boolean) {
         binding.root.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    fun setNotificationBannerVisible(visible: Boolean) {
+        binding.gradesNotificationCard.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
     fun render(state: GradesUiState) {
         if (!state.hasCredentials) {
             binding.gradesConnectCard.visibility = View.VISIBLE
             binding.gradesSummaryCard.visibility = View.GONE
+            binding.gradesNotificationCard.visibility = View.GONE
             binding.gradesErrorCard.visibility = View.GONE
             binding.gradesCoursesContainer.removeAllViews()
             binding.gradesEmptyCourses.visibility = View.GONE

@@ -17,6 +17,12 @@
     <string name="grades_no_items">Оценки пока не выставлены</string>
     <string name="grades_error_payment_title">Требуется оплата обучения</string>
     <string name="grades_error_title">Не удалось загрузить оценки</string>
+    <string name="grades_notification_channel_name">Оценки Final SIS</string>
+    <string name="grades_notification_channel_desc">Уведомления о новых и изменённых оценках по курсам</string>
+    <string name="grades_notif_banner_title">Уведомления об оценках</string>
+    <string name="grades_notif_banner_body">Разрешите уведомления, чтобы сразу узнавать о новых баллах. Синхронизация работает и без них.</string>
+    <string name="grades_notif_enable">Включить</string>
+    <string name="grades_notif_dismiss">Понятно</string>
     <string name="income_placeholder_kicker">Работа · Sonline Pro</string>
     <string name="income_placeholder_title">Личный доход</string>
     <string name="income_placeholder_subtitle">Раздел расчёта фактического и прогнозируемого дохода за период появится на следующем шаге.</string>

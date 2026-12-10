@@ -5,8 +5,11 @@ import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.FinalGradesClient
 import com.makar1.timetable.data.FinalGradesParser
 import com.makar1.timetable.data.FinalGradesSnapshot
+import com.makar1.timetable.data.GradeChange
 import com.makar1.timetable.data.GradeItem
+import com.makar1.timetable.data.GradeNotifier
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -131,5 +134,84 @@ class GradesViewModelTest {
         assertFalse(vm.uiState.value.hasCredentials)
         assertNull(vm.uiState.value.snapshot)
         assertNull(cache.load())
+    }
+
+    @Test
+    fun `refresh and refreshSilently notify only after silent baseline, swallow silent errors, and clear baseline on logout`() = runBlocking {
+        var shouldFail = false
+        var current = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.70",
+            courses = listOf(
+                CourseGrades(
+                    id = 101L,
+                    code = "AINE301",
+                    title = "BASIC SEARCH METHODS",
+                    items = listOf(GradeItem("Midterm", "77"), GradeItem("Final", null))
+                )
+            )
+        )
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val cache = InMemoryGradesCacheStore()
+        val baseline = InMemoryGradesBaselineStore()
+        val notified = mutableListOf<List<GradeChange>>()
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ ->
+                if (shouldFail) throw ApiException("net", "network down", 503)
+                current
+            },
+            credentialsStore = creds,
+            cacheStore = cache,
+            baselineStore = baseline,
+            gradeNotifier = GradeNotifier { notified += it },
+            clockMillis = { 1_700_000_000_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // First refresh records silent baseline
+        vm.refresh()
+        assertEquals(0, notified.size)
+        assertEquals("2503070080", baseline.load()?.studentLogin)
+
+        // Silent refresh with new score notifies and updates snapshot
+        current = current.copy(
+            courses = listOf(
+                CourseGrades(
+                    id = 101L,
+                    code = "AINE301",
+                    title = "BASIC SEARCH METHODS",
+                    items = listOf(GradeItem("Midterm", "77"), GradeItem("Final", "88")),
+                    letterGrade = "BA"
+                )
+            )
+        )
+        vm.refreshSilently()
+        assertEquals(1, notified.size)
+        assertEquals("BA", vm.uiState.value.snapshot?.courses?.single()?.letterGrade)
+        assertNull(vm.uiState.value.errorMessage)
+
+        // Silent refresh failure does not overwrite cached snapshot or surface an error
+        shouldFail = true
+        vm.refreshSilently()
+        assertFalse(vm.uiState.value.isLoading)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals("BA", vm.uiState.value.snapshot?.courses?.single()?.letterGrade)
+
+        // Background worker updating cacheStore is adopted on reload()
+        val workerSnapshot = current.copy(
+            gano = "3.85",
+            updatedAt = 1_700_000_500_000L
+        )
+        cache.save(workerSnapshot)
+        vm.reload()
+        assertEquals("3.85", vm.uiState.value.snapshot?.gano)
+
+        // Logout clears baseline as well as cache
+        creds.clearFinal()
+        vm.reload()
+        assertNull(cache.load())
+        assertNull(baseline.load())
     }
 }

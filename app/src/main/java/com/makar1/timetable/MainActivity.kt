@@ -1,8 +1,12 @@
 package com.makar1.timetable
 
+import android.Manifest
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,8 +18,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.databinding.ActivityMainBinding
+import com.makar1.timetable.notifications.AndroidGradeNotifier
 import com.makar1.timetable.ui.grades.GradesScreen
 import com.makar1.timetable.ui.grades.GradesUiState
 import com.makar1.timetable.ui.grades.GradesViewModel
@@ -72,6 +78,15 @@ class MainActivity : AppCompatActivity() {
     private var currentTab: MainTab = MainTab.SCHEDULE
     private var wasScheduleRefreshing = false
     private var headerErrorOverride: String? = null
+    private val appPrefs by lazy { AppPrefs(applicationContext) }
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            updateNotificationBanner()
+            if (!granted) {
+                toast("Уведомления отключены — оценки продолжат обновляться тихо")
+            }
+        }
 
     private val importLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -109,7 +124,12 @@ class MainActivity : AppCompatActivity() {
         gradesScreen = GradesScreen(
             binding = binding.gradesPage,
             onRefreshClicked = gradesViewModel::refresh,
-            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
+            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings },
+            onEnableNotificationsClicked = ::requestOrOpenNotificationSettings,
+            onDismissNotificationsClicked = {
+                appPrefs.notificationPromptDismissed = true
+                updateNotificationBanner()
+            }
         )
         incomeScreen = IncomeScreen(binding = binding.incomePage)
 
@@ -135,7 +155,9 @@ class MainActivity : AppCompatActivity() {
             onResetClicked = settingsViewModel::resetStudyToSample
         )
 
-        val initialTab = MainTab.fromName(savedInstanceState?.getString(KEY_SELECTED_TAB))
+        val initialTab = MainTab.fromName(
+            savedInstanceState?.getString(KEY_SELECTED_TAB) ?: intent?.getStringExtra(EXTRA_OPEN_TAB)
+        )
         setupTabs(initialTab)
         binding.refreshButton.setOnClickListener {
             headerErrorOverride = null
@@ -143,6 +165,7 @@ class MainActivity : AppCompatActivity() {
                 gradesViewModel.refresh()
             } else {
                 scheduleViewModel.refresh()
+                gradesViewModel.refreshSilently()
             }
         }
 
@@ -162,10 +185,22 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_SELECTED_TAB, currentTab.name)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val requested = intent.getStringExtra(EXTRA_OPEN_TAB)
+        if (!requested.isNullOrBlank()) {
+            val tab = MainTab.fromName(requested)
+            binding.bottomNav.selectedItemId = tab.menuId
+            showTab(tab)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         settingsViewModel.onResume()
         gradesViewModel.reload()
+        updateNotificationBanner()
         scheduleViewModel.reload(publishWidget = true)
     }
 
@@ -190,6 +225,8 @@ class MainActivity : AppCompatActivity() {
         settingsScreen.setVisible(tab == MainTab.SETTINGS)
         if (tab == MainTab.GRADES) {
             gradesViewModel.refreshIfNeeded()
+            maybeRequestNotificationPermission()
+            updateNotificationBanner()
         }
         renderTopBar()
     }
@@ -213,6 +250,7 @@ class MainActivity : AppCompatActivity() {
             headerErrorOverride = null
         }
         gradesScreen.render(state)
+        updateNotificationBanner(state.hasCredentials)
         renderTopBar()
     }
 
@@ -243,6 +281,10 @@ class MainActivity : AppCompatActivity() {
             SettingsUiEvent.ClearFinalPassword -> settingsScreen.clearFinalPassword()
             SettingsUiEvent.FinalCredentialsChanged -> {
                 gradesViewModel.reload()
+                if (settingsViewModel.uiState.value.hasFinalCredentials) {
+                    maybeRequestNotificationPermission()
+                }
+                updateNotificationBanner()
                 if (currentTab == MainTab.GRADES) {
                     gradesViewModel.refreshIfNeeded()
                 }
@@ -317,11 +359,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun maybeRequestNotificationPermission() {
+        if (!canPromptNotifications()) return
+        if (!appPrefs.notificationPermissionPrompted) {
+            launchNotificationPermissionPrompt()
+        }
+    }
+
+    private fun requestOrOpenNotificationSettings() {
+        if (!canPromptNotifications()) {
+            updateNotificationBanner()
+            return
+        }
+        if (!appPrefs.notificationPermissionPrompted ||
+            shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            launchNotificationPermissionPrompt()
+        } else {
+            val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
+            runCatching { startActivity(intent) }
+        }
+    }
+
+    private fun canPromptNotifications(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            gradesViewModel.uiState.value.hasCredentials &&
+            !AndroidGradeNotifier.hasPermission(this)
+
+    private fun launchNotificationPermissionPrompt() {
+        appPrefs.notificationPermissionPrompted = true
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun updateNotificationBanner(hasCredentials: Boolean = gradesViewModel.uiState.value.hasCredentials) {
+        val visible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            hasCredentials &&
+            !AndroidGradeNotifier.hasPermission(this) &&
+            !appPrefs.notificationPromptDismissed
+        gradesScreen.setNotificationBannerVisible(visible)
+    }
+
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
-    private companion object {
-        const val KEY_SELECTED_TAB = "selected_tab"
+    companion object {
+        private const val EXTRA_OPEN_TAB = "open_tab"
+        private const val KEY_SELECTED_TAB = "selected_tab"
+
+        fun openGradesIntent(context: android.content.Context): Intent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(EXTRA_OPEN_TAB, MainTab.GRADES.name)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
     }
 }

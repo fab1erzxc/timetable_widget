@@ -103,6 +103,18 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getString("grades_cache_json", "") ?: ""
         set(value) = p.edit().putString("grades_cache_json", value).apply()
 
+    var gradesBaselineJson: String
+        get() = p.getString("grades_baseline_json", "") ?: ""
+        set(value) = p.edit().putString("grades_baseline_json", value).apply()
+
+    var notificationPermissionPrompted: Boolean
+        get() = p.getBoolean("notification_permission_prompted", false)
+        set(value) = p.edit().putBoolean("notification_permission_prompted", value).apply()
+
+    var notificationPromptDismissed: Boolean
+        get() = p.getBoolean("notification_prompt_dismissed", false)
+        set(value) = p.edit().putBoolean("notification_prompt_dismissed", value).apply()
+
     fun clearSession() {
         p.edit()
             .remove("user_name")
