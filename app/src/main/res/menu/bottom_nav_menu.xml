@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/navSchedule"
+        android:icon="@drawable/ic_nav_schedule"
+        android:title="@string/tab_schedule" />
+    <item
+        android:id="@+id/navGrades"
+        android:icon="@drawable/ic_nav_grades"
+        android:title="@string/tab_grades" />
+    <item
+        android:id="@+id/navIncome"
+        android:icon="@drawable/ic_nav_income"
+        android:title="@string/tab_income" />
+    <item
+        android:id="@+id/navSettings"
+        android:icon="@drawable/ic_nav_settings"
+        android:title="@string/tab_settings" />
+</menu>

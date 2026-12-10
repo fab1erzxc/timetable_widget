@@ -16,6 +16,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.databinding.ActivityMainBinding
+import com.makar1.timetable.ui.grades.GradesScreen
+import com.makar1.timetable.ui.income.IncomeScreen
 import com.makar1.timetable.ui.schedule.ScheduleScreen
 import com.makar1.timetable.ui.schedule.ScheduleUiEvent
 import com.makar1.timetable.ui.schedule.ScheduleUiState
@@ -29,9 +31,25 @@ import kotlinx.coroutines.launch
 
 /**
  * Thin top-level activity shell hosting window insets, the sync status header,
- * tab switching between [ScheduleScreen] and [SettingsScreen], and SAF file launchers.
+ * bottom navigation between [ScheduleScreen], [GradesScreen], [IncomeScreen], and [SettingsScreen],
+ * and SAF file launchers.
  */
 class MainActivity : AppCompatActivity() {
+
+    private enum class MainTab(val menuId: Int) {
+        SCHEDULE(R.id.navSchedule),
+        GRADES(R.id.navGrades),
+        INCOME(R.id.navIncome),
+        SETTINGS(R.id.navSettings);
+
+        companion object {
+            fun fromName(name: String?): MainTab =
+                entries.firstOrNull { it.name == name } ?: SCHEDULE
+
+            fun fromMenuId(menuId: Int): MainTab? =
+                entries.firstOrNull { it.menuId == menuId }
+        }
+    }
 
     private lateinit var binding: ActivityMainBinding
     private val scheduleViewModel: ScheduleViewModel by viewModels {
@@ -42,8 +60,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var scheduleScreen: ScheduleScreen
+    private lateinit var gradesScreen: GradesScreen
+    private lateinit var incomeScreen: IncomeScreen
     private lateinit var settingsScreen: SettingsScreen
 
+    private var currentTab: MainTab = MainTab.SCHEDULE
     private var wasScheduleRefreshing = false
     private var headerErrorOverride: String? = null
 
@@ -65,7 +86,12 @@ class MainActivity : AppCompatActivity() {
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            view.setPadding(bars.left, bars.top, bars.right, 0)
+            insets
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(binding.bottomNav) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(0, 0, 0, bars.bottom)
             insets
         }
 
@@ -73,8 +99,10 @@ class MainActivity : AppCompatActivity() {
             binding = binding.schedulePage,
             onModeSelected = scheduleViewModel::selectMode,
             onFilterSelected = scheduleViewModel::selectFilter,
-            onOpenSettings = { binding.tabGroup.check(R.id.tabSettings) }
+            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
         )
+        gradesScreen = GradesScreen(binding = binding.gradesPage)
+        incomeScreen = IncomeScreen(binding = binding.incomePage)
 
         settingsScreen = SettingsScreen(
             binding = binding.settingsPage,
@@ -96,7 +124,8 @@ class MainActivity : AppCompatActivity() {
             onResetClicked = settingsViewModel::resetStudyToSample
         )
 
-        setupTabs()
+        val initialTab = MainTab.fromName(savedInstanceState?.getString(KEY_SELECTED_TAB))
+        setupTabs(initialTab)
         binding.refreshButton.setOnClickListener { scheduleViewModel.refresh() }
 
         lifecycleScope.launch {
@@ -109,19 +138,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_SELECTED_TAB, currentTab.name)
+    }
+
     override fun onResume() {
         super.onResume()
         settingsViewModel.onResume()
         scheduleViewModel.reload(publishWidget = true)
     }
 
-    private fun setupTabs() {
-        binding.tabGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            val isSchedule = checkedId == R.id.tabSchedule
-            scheduleScreen.setVisible(isSchedule)
-            settingsScreen.setVisible(!isSchedule)
+    private fun setupTabs(initialTab: MainTab) {
+        binding.bottomNav.setOnItemSelectedListener { item ->
+            val tab = MainTab.fromMenuId(item.itemId) ?: return@setOnItemSelectedListener false
+            if (tab != currentTab) {
+                binding.mainScroll.scrollTo(0, 0)
+            }
+            showTab(tab)
+            true
         }
+        binding.bottomNav.selectedItemId = initialTab.menuId
+        showTab(initialTab)
+    }
+
+    private fun showTab(tab: MainTab) {
+        currentTab = tab
+        scheduleScreen.setVisible(tab == MainTab.SCHEDULE)
+        gradesScreen.setVisible(tab == MainTab.GRADES)
+        incomeScreen.setVisible(tab == MainTab.INCOME)
+        settingsScreen.setVisible(tab == MainTab.SETTINGS)
     }
 
     private fun onScheduleState(state: ScheduleUiState) {
@@ -228,5 +274,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private companion object {
+        const val KEY_SELECTED_TAB = "selected_tab"
     }
 }

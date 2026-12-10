@@ -74,38 +74,6 @@
                 android:textSize="13sp"
                 app:cornerRadius="999dp" />
         </LinearLayout>
-
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/tabGroup"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            app:checkedButton="@id/tabSchedule"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/tabSchedule"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="@string/tab_schedule"
-                android:textSize="13sp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/tabSettings"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:text="@string/tab_settings"
-                android:textSize="13sp" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
     </LinearLayout>
 
     <View
@@ -132,10 +100,37 @@
                 android:id="@+id/schedulePage"
                 layout="@layout/screen_schedule" />
 
-            <!-- TAB 2: Settings -->
+            <!-- TAB 2: Grades -->
+            <include
+                android:id="@+id/gradesPage"
+                layout="@layout/screen_grades" />
+
+            <!-- TAB 3: Income -->
+            <include
+                android:id="@+id/incomePage"
+                layout="@layout/screen_income" />
+
+            <!-- TAB 4: Settings -->
             <include
                 android:id="@+id/settingsPage"
                 layout="@layout/screen_settings" />
         </FrameLayout>
     </ScrollView>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/stroke" />
+
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/bottomNav"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/card"
+        app:backgroundTint="@color/card"
+        app:elevation="0dp"
+        app:itemIconTint="@color/bottom_nav_item_tint"
+        app:itemTextColor="@color/bottom_nav_item_tint"
+        app:labelVisibilityMode="labeled"
+        app:menu="@menu/bottom_nav_menu" />
 </LinearLayout>
