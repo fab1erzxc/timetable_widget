@@ -168,4 +168,26 @@ class SonlineWorkSourceTest {
         source.fetchRange(today, today.plusDays(6))
         assertEquals(2, client.globalMapsCalls)
     }
+
+    @Test
+    fun `currencySymbol resolves from cached SonlineMaps and defaults to euro`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 9)
+        val client = FakeSonlineClient().apply {
+            nextMaps = SonlineMaps(
+                services = mapOf(1L to "Стрижка"),
+                fetchedAt = System.currentTimeMillis(),
+                currencySymbol = "$"
+            )
+        }
+        val session = InMemoryWorkSession().apply {
+            token = "tok-1"
+            placeId = 10L
+            staffId = 42L
+        }
+        val source = SonlineWorkSource(client, session)
+        assertEquals("€", source.currencySymbol())
+
+        source.fetchRange(today, today.plusDays(6))
+        assertEquals("$", source.currencySymbol())
+    }
 }

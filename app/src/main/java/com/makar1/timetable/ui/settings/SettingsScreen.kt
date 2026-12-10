@@ -29,6 +29,7 @@ class SettingsScreen(
     private val onLogoutClicked: () -> Unit,
     private val onEditAccountClicked: () -> Unit,
     private val onCancelEditAccountClicked: () -> Unit,
+    private val onMasterShareSaved: (String) -> Unit,
     private val onSemesterStartPicked: (LocalDate) -> Unit,
     private val onSemesterEndPicked: (LocalDate) -> Unit,
     private val onFinalSyncClicked: (student: String, password: String, start: String, end: String) -> Unit,
@@ -44,6 +45,7 @@ class SettingsScreen(
     private var renderedPlaceId: Long = -1L
     private var lastSyncedAccountLogin: String? = null
     private var lastSyncedFinalStudent: String? = null
+    private var lastSyncedMasterShare: Int = -1
 
     init {
         binding.widgetModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -77,6 +79,9 @@ class SettingsScreen(
         binding.logoutButton.setOnClickListener { onLogoutClicked() }
         binding.changeAccountButton.setOnClickListener { onEditAccountClicked() }
         binding.cancelAuthEditButton.setOnClickListener { onCancelEditAccountClicked() }
+        binding.masterShareSaveButton.setOnClickListener {
+            onMasterShareSaved(binding.masterShareInput.text?.toString().orEmpty())
+        }
 
         binding.finalSemesterStartInput.setOnClickListener {
             pickDate("Начало семестра", binding.finalSemesterStartInput.text?.toString().orEmpty(), onSemesterStartPicked)
@@ -124,6 +129,7 @@ class SettingsScreen(
         try {
             renderWidgetSection(state)
             renderSonlineSection(state, scheduleBusy)
+            renderIncomeSection(state)
             renderFinalSection(state)
             binding.studyInfo.text = state.studyInfo
         } finally {
@@ -177,6 +183,15 @@ class SettingsScreen(
 
         binding.syncStatus.text = state.sonlineSyncStatus
         binding.syncStatus.visibility = if (state.sonlineSyncStatus.isBlank()) View.GONE else View.VISIBLE
+    }
+
+    private fun renderIncomeSection(state: SettingsUiState) {
+        if (lastSyncedMasterShare != state.masterSharePercent) {
+            if (!binding.masterShareInput.hasFocus()) {
+                binding.masterShareInput.setText(state.masterSharePercent.toString())
+            }
+            lastSyncedMasterShare = state.masterSharePercent
+        }
     }
 
     private fun renderPlaces(places: List<SonlinePlace>, selectedPlaceId: Long) {

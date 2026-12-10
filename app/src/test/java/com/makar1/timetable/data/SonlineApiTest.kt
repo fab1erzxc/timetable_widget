@@ -87,4 +87,15 @@ class SonlineApiTest {
         )
         assertNull(missing)
     }
+
+    @Test
+    fun `extractCurrencySymbol reads lang place currency_symbol, falls back to currency code and euro`() {
+        val api = SonlineApi()
+        val withPlaceSymbol = """{"currency":"EUR","place":{"currency_symbol":"₺"}}"""
+        val withCodeOnly = """{"currency":"USD","place":{}}"""
+
+        assertEquals("₺", api.extractCurrencySymbol(withPlaceSymbol))
+        assertEquals("$", api.extractCurrencySymbol(withCodeOnly))
+        assertEquals("€", api.extractCurrencySymbol(""))
+    }
 }

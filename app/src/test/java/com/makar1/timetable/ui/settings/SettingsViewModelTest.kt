@@ -102,7 +102,8 @@ class SettingsViewModelTest {
         override var semesterEnd: String = "",
         override var lastMessage: String = "",
         override var userName: String = "",
-        override var userLogin: String = ""
+        override var userLogin: String = "",
+        override var masterSharePercent: Int = 40
     ) : SettingsPreferences
 
     private class FakeScheduler : RefreshSchedulerClient {
@@ -525,6 +526,50 @@ class SettingsViewModelTest {
         assertEquals("", finalCreds.finalPassword)
         assertEquals(2, events.count { it == SettingsUiEvent.ClearFinalPassword })
         assertEquals(2, events.count { it == SettingsUiEvent.FinalCredentialsChanged })
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `updateMasterSharePercent validates, persists, and emits MasterShareChanged`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val prefs = FakeSettingsPreferences()
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { today },
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertEquals(40, vm.uiState.value.masterSharePercent)
+
+        vm.updateMasterSharePercent("abc")
+        assertEquals(40, vm.uiState.value.masterSharePercent)
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Укажите процент от 1 до 100")))
+
+        vm.updateMasterSharePercent("55")
+        assertEquals(55, vm.uiState.value.masterSharePercent)
+        assertEquals(55, prefs.masterSharePercent)
+        assertTrue(events.contains(SettingsUiEvent.MasterShareChanged))
+
+        // Out-of-range values are rejected without overwriting saved percent
+        vm.updateMasterSharePercent("0")
+        vm.updateMasterSharePercent("150")
+        assertEquals(55, vm.uiState.value.masterSharePercent)
+        assertEquals(55, prefs.masterSharePercent)
+        assertEquals(3, events.count { it == SettingsUiEvent.ShowToast("Укажите процент от 1 до 100") })
+
+        // onResume syncs persisted share percent
+        prefs.masterSharePercent = 45
+        vm.onResume()
+        assertEquals(45, vm.uiState.value.masterSharePercent)
 
         collector.cancel()
     }

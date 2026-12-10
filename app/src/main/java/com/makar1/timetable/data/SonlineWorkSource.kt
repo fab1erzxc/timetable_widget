@@ -25,6 +25,7 @@ interface WorkSource {
     suspend fun loadPlaces(): List<SonlinePlace>
     fun selectPlace(id: Long, title: String)
     fun currentPlaceId(): Long
+    fun currencySymbol(): String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
     suspend fun fetchRange(from: LocalDate, to: LocalDate): WorkFetchResult
 }
 
@@ -169,6 +170,14 @@ class SonlineWorkSource(
     }
 
     override fun currentPlaceId(): Long = session.placeId
+
+    override fun currencySymbol(): String {
+        val raw = session.mapsJson
+        if (raw.isBlank()) return IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
+        return runCatching { json.decodeFromString<SonlineMaps>(raw).currencySymbol }
+            .getOrDefault(IncomeCalculator.DEFAULT_CURRENCY_SYMBOL)
+            .ifBlank { IncomeCalculator.DEFAULT_CURRENCY_SYMBOL }
+    }
 
     override suspend fun fetchRange(from: LocalDate, to: LocalDate): WorkFetchResult {
         if (session.token.isBlank()) {

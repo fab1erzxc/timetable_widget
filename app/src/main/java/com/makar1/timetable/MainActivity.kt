@@ -26,6 +26,8 @@ import com.makar1.timetable.ui.grades.GradesScreen
 import com.makar1.timetable.ui.grades.GradesUiState
 import com.makar1.timetable.ui.grades.GradesViewModel
 import com.makar1.timetable.ui.income.IncomeScreen
+import com.makar1.timetable.ui.income.IncomeUiState
+import com.makar1.timetable.ui.income.IncomeViewModel
 import com.makar1.timetable.ui.schedule.ScheduleScreen
 import com.makar1.timetable.ui.schedule.ScheduleUiEvent
 import com.makar1.timetable.ui.schedule.ScheduleUiState
@@ -65,6 +67,9 @@ class MainActivity : AppCompatActivity() {
     }
     private val gradesViewModel: GradesViewModel by viewModels {
         GradesViewModel.factory(this)
+    }
+    private val incomeViewModel: IncomeViewModel by viewModels {
+        IncomeViewModel.factory(this)
     }
     private val settingsViewModel: SettingsViewModel by viewModels {
         SettingsViewModel.factory(this)
@@ -131,7 +136,15 @@ class MainActivity : AppCompatActivity() {
                 updateNotificationBanner()
             }
         )
-        incomeScreen = IncomeScreen(binding = binding.incomePage)
+        incomeScreen = IncomeScreen(
+            binding = binding.incomePage,
+            onModeSelected = incomeViewModel::selectMode,
+            onPrevClicked = incomeViewModel::previousPeriod,
+            onNextClicked = incomeViewModel::nextPeriod,
+            onRefreshClicked = incomeViewModel::refresh,
+            onSharePercentChanged = settingsViewModel::updateMasterSharePercent,
+            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
+        )
 
         settingsScreen = SettingsScreen(
             binding = binding.settingsPage,
@@ -145,6 +158,7 @@ class MainActivity : AppCompatActivity() {
             onLogoutClicked = settingsViewModel::logout,
             onEditAccountClicked = settingsViewModel::startEditingAccount,
             onCancelEditAccountClicked = settingsViewModel::cancelEditingAccount,
+            onMasterShareSaved = settingsViewModel::updateMasterSharePercent,
             onSemesterStartPicked = settingsViewModel::updateSemesterStart,
             onSemesterEndPicked = settingsViewModel::updateSemesterEnd,
             onFinalSyncClicked = settingsViewModel::syncFinalSchedule,
@@ -161,11 +175,17 @@ class MainActivity : AppCompatActivity() {
         setupTabs(initialTab)
         binding.refreshButton.setOnClickListener {
             headerErrorOverride = null
-            if (currentTab == MainTab.GRADES) {
-                gradesViewModel.refresh()
-            } else {
-                scheduleViewModel.refresh()
-                gradesViewModel.refreshSilently()
+            when (currentTab) {
+                MainTab.GRADES -> gradesViewModel.refresh()
+                MainTab.INCOME -> {
+                    incomeViewModel.refresh()
+                    gradesViewModel.refreshSilently()
+                }
+                else -> {
+                    scheduleViewModel.refresh()
+                    incomeViewModel.refresh()
+                    gradesViewModel.refreshSilently()
+                }
             }
         }
 
@@ -174,6 +194,7 @@ class MainActivity : AppCompatActivity() {
                 launch { scheduleViewModel.uiState.collect(::onScheduleState) }
                 launch { scheduleViewModel.events.collect(::onScheduleEvent) }
                 launch { gradesViewModel.uiState.collect(::onGradesState) }
+                launch { incomeViewModel.uiState.collect(::onIncomeState) }
                 launch { settingsViewModel.uiState.collect(::onSettingsState) }
                 launch { settingsViewModel.events.collect(::onSettingsEvent) }
             }
@@ -200,6 +221,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         settingsViewModel.onResume()
         gradesViewModel.reload()
+        incomeViewModel.reload()
         updateNotificationBanner()
         scheduleViewModel.reload(publishWidget = true)
     }
@@ -227,6 +249,8 @@ class MainActivity : AppCompatActivity() {
             gradesViewModel.refreshIfNeeded()
             maybeRequestNotificationPermission()
             updateNotificationBanner()
+        } else if (tab == MainTab.INCOME) {
+            incomeViewModel.refreshIfNeeded()
         }
         renderTopBar()
     }
@@ -251,6 +275,14 @@ class MainActivity : AppCompatActivity() {
         }
         gradesScreen.render(state)
         updateNotificationBanner(state.hasCredentials)
+        renderTopBar()
+    }
+
+    private fun onIncomeState(state: IncomeUiState) {
+        if (state.isLoading) {
+            headerErrorOverride = null
+        }
+        incomeScreen.render(state)
         renderTopBar()
     }
 
@@ -289,7 +321,14 @@ class MainActivity : AppCompatActivity() {
                     gradesViewModel.refreshIfNeeded()
                 }
             }
-            SettingsUiEvent.ScheduleNeedsRefresh -> scheduleViewModel.refresh()
+            SettingsUiEvent.MasterShareChanged -> incomeViewModel.reload()
+            SettingsUiEvent.ScheduleNeedsRefresh -> {
+                scheduleViewModel.refresh()
+                incomeViewModel.onAccountOrPlaceChanged()
+                if (currentTab == MainTab.INCOME) {
+                    incomeViewModel.refreshIfNeeded()
+                }
+            }
             SettingsUiEvent.LoginFailed -> {
                 headerErrorOverride = "Ошибка входа"
                 renderTopBar()
@@ -301,9 +340,11 @@ class MainActivity : AppCompatActivity() {
         val scheduleState = scheduleViewModel.uiState.value
         val settingsState = settingsViewModel.uiState.value
         val gradesState = gradesViewModel.uiState.value
+        val incomeState = incomeViewModel.uiState.value
         val busy = scheduleState.isRefreshing ||
             settingsState.isLoggingIn ||
-            (currentTab == MainTab.GRADES && gradesState.isLoading)
+            (currentTab == MainTab.GRADES && gradesState.isLoading) ||
+            (currentTab == MainTab.INCOME && incomeState.isLoading)
         binding.refreshButton.isEnabled = !busy
         binding.refreshButton.text = if (busy) "…" else getString(R.string.action_refresh)
 
@@ -311,6 +352,8 @@ class MainActivity : AppCompatActivity() {
             settingsState.isLoggingIn -> binding.topSyncText.text = "Вход в Sonline…"
             currentTab == MainTab.GRADES && gradesState.isLoading ->
                 binding.topSyncText.text = "Загрузка оценок…"
+            currentTab == MainTab.INCOME && incomeState.isLoading ->
+                binding.topSyncText.text = "Загрузка дохода…"
             scheduleState.isRefreshing -> binding.topSyncText.text = "Обновление…"
             headerErrorOverride != null -> {
                 binding.topSyncDot.backgroundTintList =

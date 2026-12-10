@@ -11,10 +11,16 @@ interface SchedulePreferences {
     val finalLastSync: Long
 }
 
+/** Preferences read by the Income ViewModel without requiring Android Context in JVM tests. */
+interface IncomePreferences {
+    var masterSharePercent: Int
+}
+
 /** Preferences read and updated by the Settings ViewModel without requiring Android Context in JVM tests. */
-interface SettingsPreferences : SchedulePreferences {
+interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     override var widgetMode: String
     override var finalLastSync: Long
+    override var masterSharePercent: Int
     var intervalMinutes: Long
     var showClientsInWidget: Boolean
     var finalStudent: String
@@ -114,6 +120,14 @@ class AppPrefs(context: Context) : SettingsPreferences {
     var notificationPromptDismissed: Boolean
         get() = p.getBoolean("notification_prompt_dismissed", false)
         set(value) = p.edit().putBoolean("notification_prompt_dismissed", value).apply()
+
+    override var masterSharePercent: Int
+        get() = p.getInt("master_share_percent", IncomeCalculator.DEFAULT_SHARE_PERCENT)
+            .coerceIn(IncomeCalculator.MIN_SHARE_PERCENT, IncomeCalculator.MAX_SHARE_PERCENT)
+        set(value) = p.edit().putInt(
+            "master_share_percent",
+            value.coerceIn(IncomeCalculator.MIN_SHARE_PERCENT, IncomeCalculator.MAX_SHARE_PERCENT)
+        ).apply()
 
     fun clearSession() {
         p.edit()

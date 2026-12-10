@@ -8,6 +8,7 @@ import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalSyncResult
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
@@ -51,6 +52,7 @@ sealed interface SettingsUiEvent {
     data object ClearSonlinePassword : SettingsUiEvent
     data object ClearFinalPassword : SettingsUiEvent
     data object FinalCredentialsChanged : SettingsUiEvent
+    data object MasterShareChanged : SettingsUiEvent
     data object ScheduleNeedsRefresh : SettingsUiEvent
     data object LoginFailed : SettingsUiEvent
 }
@@ -59,6 +61,7 @@ data class SettingsUiState(
     val widgetMode: WidgetMode = WidgetMode.TODAY,
     val intervalMinutes: Long = 30L,
     val showClientsInWidget: Boolean = true,
+    val masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     val isLoggedIn: Boolean = false,
     val accountName: String = "",
     val accountLogin: String = "",
@@ -203,6 +206,18 @@ class SettingsViewModel(
 
     fun onWidgetHelpClicked() {
         _events.trySend(SettingsUiEvent.ShowToast("Долгое нажатие на рабочем столе → Виджеты → «Расписание»"))
+    }
+
+    fun updateMasterSharePercent(raw: String) {
+        val parsed = raw.trim().toIntOrNull()
+        if (parsed == null || parsed !in IncomeCalculator.MIN_SHARE_PERCENT..IncomeCalculator.MAX_SHARE_PERCENT) {
+            _events.trySend(SettingsUiEvent.ShowToast("Укажите процент от 1 до 100"))
+            return
+        }
+        settings.masterSharePercent = parsed
+        _uiState.update { it.copy(masterSharePercent = parsed) }
+        _events.trySend(SettingsUiEvent.MasterShareChanged)
+        _events.trySend(SettingsUiEvent.ShowToast("Доля мастера: $parsed%"))
     }
 
     fun updateSemesterStart(date: LocalDate) {
@@ -384,6 +399,7 @@ class SettingsViewModel(
                 widgetMode = WidgetMode.from(settings.widgetMode),
                 intervalMinutes = settings.intervalMinutes,
                 showClientsInWidget = settings.showClientsInWidget,
+                masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
                 editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
                 finalStudent = finalCredentials.finalStudent,
                 hasFinalCredentials = finalCredentials.hasCredentials(),
@@ -441,6 +457,7 @@ class SettingsViewModel(
             widgetMode = WidgetMode.from(settings.widgetMode),
             intervalMinutes = settings.intervalMinutes,
             showClientsInWidget = settings.showClientsInWidget,
+            masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
             isLoggedIn = loggedIn,
             accountName = if (loggedIn) settings.userName.ifBlank { settings.userLogin } else "",
             accountLogin = settings.userLogin,

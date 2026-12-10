@@ -115,5 +115,6 @@ data class SonlineMaps(
     val employees: Map<Long, String> = emptyMap(),
     val services: Map<Long, String> = emptyMap(),
     val statuses: Map<Int, String> = emptyMap(),
-    val fetchedAt: Long = 0L
+    val fetchedAt: Long = 0L,
+    val currencySymbol: String = "€"
 )

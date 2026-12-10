@@ -3,6 +3,10 @@ package com.makar1.timetable.data
 import com.makar1.timetable.util.TimeUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -239,7 +243,31 @@ class SonlineApi : SonlineClient {
             }
         }
 
-        return SonlineMaps(employees, services, statuses, System.currentTimeMillis())
+        val currencySymbol = extractCurrencySymbol(data.optJSONObject("lang")?.toString().orEmpty())
+        return SonlineMaps(employees, services, statuses, System.currentTimeMillis(), currencySymbol)
+    }
+
+    internal fun extractCurrencySymbol(langJson: String): String {
+        if (langJson.isBlank()) return IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
+        val langObj = runCatching { Json.parseToJsonElement(langJson).jsonObject }.getOrNull()
+            ?: return IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
+        val placeObj = langObj["place"] as? JsonObject
+        val fromPlace = placeObj?.primitiveString("currency_symbol")
+        if (fromPlace != null) return fromPlace
+        return when (val code = langObj.primitiveString("currency")?.uppercase().orEmpty()) {
+            "EUR" -> IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
+            "USD" -> "$"
+            "RUB" -> "₽"
+            "TRY" -> "₺"
+            "GBP" -> "£"
+            else -> code.ifBlank { IncomeCalculator.DEFAULT_CURRENCY_SYMBOL }
+        }
+    }
+
+    private fun JsonObject.primitiveString(key: String): String? {
+        val p = this[key] as? JsonPrimitive ?: return null
+        if (!p.isString && p.content == "null") return null
+        return sanitizeJsonText(p.content).trim().takeIf { it.isNotBlank() }
     }
 
     private fun parseTimelineEvents(
