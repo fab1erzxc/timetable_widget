@@ -13,7 +13,14 @@
 
 ## Статус
 
-**v2.0.5 — рабочая, проверена на телефоне и планшете.** Дизайн «Clean Frosted Glass»: чистый интерфейс приложения (вкладки «Расписание» и «Настройки», Material 3 DayNight), синхронная светлая/тёмная тема виджета через `ColorProvider(day, night)`, одноуровневые слоты, прогресс текущего события и полоски занятости в режиме «Неделя». Sonline-логин, записи и загрузка Final проверены живыми данными.
+**v2.1.0 — 4-вкладочное приложение («Расписание», «Оценки», «Доход», «Настройки») + виджет «Clean Frosted Glass».**
+
+В **v2.1.0** добавлены:
+
+* **Нижняя навигация на 4 вкладки** (`BottomNavigationView`) и компактная шапка статуса/обновления;
+* **Оценки (Final SIS)** — хранение доступа к СИС в `SecurePrefs`, загрузка `GANO` и оценок по курсам, тихий базовый снимок при первом синке и системные уведомления о новых/изменённых баллах;
+* **Доход (Sonline Pro)** — расчёт личной доли мастера (по умолчанию 40%) за `2 нед` (`1–15` / `16–конец месяца`) или `Месяц` с раздельным итогом на **Фактический доход** и **Прогноз дохода**, скрытием нулевых слотов и локальным JSON-кэшем;
+* **Экзамены** — изолированное от `study_schedule.json` хранилище `exams.json` (ручной ввод и JSON-импорт), метка `Экзамен` в ленте и виджете и автоматическое скрытие регулярных занятий в день экзамена.
 
 В `v2.0.1–2.0.5` доведена геометрия виджета:
 
@@ -34,10 +41,12 @@
 
 | Компонент | Назначение |
 |---|---|
-| `MainActivity` | тонкая оболочка: insets, верхняя шапка синхронизации, переключение вкладок и SAF-лаунчеры, Day/Night тема |
-| `ScheduleScreen` + `ScheduleViewModel` + `ScheduleProjection` | вкладка «Расписание» (XML Views + ViewBinding): День — Сегодня + Завтра / Неделя, фильтры, клиенты, цены |
-| `SettingsScreen` + `SettingsViewModel` | вкладка «Настройки» (XML Views + ViewBinding): параметры виджета, Sonline Pro, Final University и учебный JSON |
-| `ScheduleRepository` | агрегирующий репозиторий: объединяет `StudySource` и `WorkSource` в 7-дневный `WidgetSnapshot` и управляет кэшем |
+| `MainActivity` | тонкая оболочка: insets, шапка статуса синхронизации, `BottomNavigationView` (4 вкладки) и SAF-лаунчеры, Day/Night тема |
+| `ScheduleScreen` + `ScheduleViewModel` + `ScheduleProjection` | вкладка «Расписание» (XML Views + ViewBinding): День — Сегодня + Завтра / Неделя, фильтры, клиенты, цены, метки `Экзамен` |
+| `GradesScreen` + `GradesViewModel` + `GradesRepository` + `GradeDiffDetector` | вкладка «Оценки» и уведомления: `GANO`, оценки курсов Final SIS, тихий первый снимок и детектор изменений |
+| `IncomeScreen` + `IncomeViewModel` + `IncomeRepository` + `IncomeCalculator` | вкладка «Доход»: периоды `2 нед` / `Месяц`, Факт vs Прогноз по `discount_price`, настраиваемая доля %, кэш `income_history.json` |
+| `SettingsScreen` + `SettingsViewModel` | вкладка «Настройки» (XML Views + ViewBinding): параметры виджета, Sonline Pro, доля мастера, Final University, экзамены (`exams.json`) и учебный JSON |
+| `ScheduleRepository` + `ExamRepository` | агрегация `StudySource`, `ExamSource` (`exams.json`, скрытие регулярных занятий в день экзамена) и `WorkSource` в 7-дневный `WidgetSnapshot` |
 | `SonlineWorkSource` + `SonlineApi` | источник Работы (`WorkSource`): авторизация, выбор салона, 24ч-кэш справочников и клиент Sonline API |
 | `StudyScheduleRepository` + `FinalApi` + `FinalScheduleConverter` | источник Учёбы (`StudySource`): локальный JSON, Basic Auth к СИС Final и конвертация слотов в шаблон семестра |
 | `EventFormat` | форматирование названий курсов Final, отсчёт/прогресс, 30-слотовая шкала недели |
@@ -58,9 +67,9 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot'
 .\gradlew.bat testDebugUnitTest
 ```
 
-APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.0.7, `versionCode 12`).
+APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.1.0, `versionCode 13`).
 
-В репозитории git есть теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7` — можно откатиться, если потребуется.
+В репозитории git есть теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0` — можно откатиться, если потребуется.
 
 Установка: перекинуть APK на телефон и нажать; ADB не обязателен.
 
@@ -237,9 +246,8 @@ python tools\final_probe.py --student <логин>
 
 ## Безопасность и ограничения
 
-* Логин и пароль **Sonline** хранятся в `EncryptedSharedPreferences` (ключ в Android Keystore). Это нужно для фонового перелогина, когда истекает `token`.
-* Пароль **Final** не сохраняется; вводится при каждой загрузке расписания.
-* Токен и пароли не покидают устройство; сетевые запросы идут только на `api.sonline.su` и `sis.final.edu.tr`.
+* Логин и пароль **Sonline** и **Final** хранятся в `EncryptedSharedPreferences` (`SecurePrefs`, ключ в Android Keystore). Доступ к Final используется для опроса оценок и ручного/фонового обновления и очищается кнопкой «Забыть пароль».
+* Токены и пароли не покидают устройство; сетевые запросы идут только на `api.sonline.su` и `sis.final.edu.tr`.
 * `probe_out/` содержит токен Sonline в `login.json` — не коммитьте и удаляйте перед передачей проекта.
 * Приложение не является официальным клиентом Sonline; API может измениться без предупреждения.
 * Если в аккаунте включено SMS-подтверждение входа, сервер может вернуть ошибку — текущая версия не реализует ввод кода (в исследованной сборке отдельного шага `loginConfirm` фактически нет).

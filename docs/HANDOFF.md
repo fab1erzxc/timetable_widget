@@ -2,7 +2,7 @@
 
 Документ для новой сессии ИИ-агента. Здесь всё, что уже сделано, где лежит, что проверено и что осталось. Секретов (паролей/токенов) здесь нет.
 
-Дата среза: 2026-12-10. Версия APK: **2.0.7** (`versionCode 12`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`) + ветка редизайна `redesign/glass`.
+Дата среза: 2026-12-10. Версия APK: **2.1.0** (`versionCode 13`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`.
 
 ---
 
@@ -39,6 +39,8 @@
 13. `v2.0.3`: малая карточка для `1×2` (заголовок больше не сжимается до «Ст…»).
 14. `v2.0.4`: `SizeMode.Responsive` с 17 размерами ломал обновление на устройстве («Невозможно показать контент») — перешли на `SizeMode.Exact`, добавили `errorUiLayout`.
 15. `v2.0.5`: все малые размеры (`1×2`, `1×3`, `1×4`, короткие широкие) рисуются одной `CompactCard` без времени конца и имени клиента; заголовок растёт и центрируется с высотой.
+16. `v2.0.7`: подготовительный рефакторинг (`0001-architecture-cleanup`) — выделены `*Screen`/`*ViewModel`, нарезка виджета, удалён режим `TWO_DAYS`.
+17. `v2.1.0`: реализованы тикеты `01–05` по спеке `0002-exams-grades-income` — нижняя 4-вкладочная навигация (`BottomNavigationView`), вкладка «Оценки» с шифрованными кредами Final в `SecurePrefs` и уведомлениями об изменениях оценок, раздел «Доход» (`2 нед` / `Месяц`, Факт vs Прогноз), а также экзамены (`exams.json`, ручной ввод/JSON-импорт, метка `Экзамен` и скрытие регулярных занятий в день экзамена). Тикет `06` (живой источник экзаменов Final) запаркован до сессии.
 
 ---
 
@@ -72,8 +74,8 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **63 unit-теста** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 3; `SonlineApiTest`: 4; `SonlineWorkSourceTest`: 4; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 5; `ScheduleViewModelTest`: 8; `SettingsViewModelTest`: 7; `EventFormatTest`: 7; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
-* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись, ~15 МБ (`v2.0.7`, `versionCode 12`).
+* `testDebugUnitTest` — успешно: **89 unit-тестов** (`ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 2; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 4; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 5; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 3; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 8; `SettingsViewModelTest`: 10; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
+* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.1.0`, `versionCode 13`).
 
 ---
 
@@ -288,9 +290,9 @@ $env:JAVA_HOME = '<path-to-jdk-21>'
 
 APK: `app\build\outputs\apk\debug\app-debug.apk`.
 
-Установка: перекинуть APK на телефон и нажать; ADB не обязателен. `versionCode 12` (`2.0.7`) обновляет поставленные ранее `1.0`–`2.0.6` без потери данных.
+Установка: перекинуть APK на телефон и нажать; ADB не обязателен. `versionCode 13` (`2.1.0`) обновляет поставленные ранее `1.0`–`2.0.7` без потери данных.
 
-Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`) + ветка редизайна `redesign/glass`. Каталоги `analysis/`, `tools/gradle-*`, `tools/jadx*`, `probe_out/`, `final_probe_out/`, `*.log` — в `.gitignore`, в истории их нет.
+Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`. Каталоги `analysis/`, `tools/gradle-*`, `tools/jadx*`, `probe_out/`, `final_probe_out/`, `FIU app SRC/`, `*.log` — в `.gitignore`, в истории их нет.
 
 ### Инструменты анализа (в `tools/`, `analysis/`)
 
@@ -396,7 +398,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0001-architecture-cleanup.md`, `docs/future-work.md` и `docs/HANDOFF.md` (§3, §7, §8, §10). Подготовительный рефакторинг по спеке `0001-architecture-cleanup.md` (тикеты `01`–`05` в `.scratch/architecture-cleanup/issues/`) полностью выполнен и закоммичен в `main` (63 JVM unit-теста и `assembleDebug` зелёные). Не повторяй реверс Sonline/Final — API восстановлены. Можно переходить к следующим продуктовым фичам (§11: экзамены Final, вкладка «Оценки», расчёт «Дохода»).
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0002-exams-grades-income.md`, `docs/future-work.md` и `docs/HANDOFF.md`. Тикеты `01`–`05` по спеке `0002-exams-grades-income.md` выполнены и закоммичены в `main` (`v2.1.0`, 89 JVM unit-тестов и `assembleDebug` зелёные). Тикет `06` (подключение живого источника экзаменов Final) запаркован до открытия экзаменационной сессии. Не повторяй реверс Sonline/Final — API восстановлены.
 
 ### Порядок работы
 
@@ -451,3 +453,4 @@ python tools\final_probe.py --student <login>
 * **SizeMode.Exact (v2.0.4):** вместо `SizeMode.Responsive` с лестницей из 17 размеров — один layout и точный `LocalSize`. У Responsive Glance собирает отдельный layout под каждый размер из набора, и раздутый набор ломал обновление на устройстве. Плюс `errorUiLayout` (`res/layout/widget_error.xml`), чтобы при сбое композиции показывать свою карточку, а не «Невозможно показать контент» от лаунчера.
 * **Компактная карточка (v2.0.5):** все малые размеры (`1×2`, `1×3`, `1×4` и короткие широкие плитки) рисуются одной `CompactCard`: `точка · время начала · отсчёт` и название в 1–3 строки (13→17sp), без времени конца и без имени клиента; на высоте ≥ 100dp заголовок центрируется. Раньше `1×2` укладывал всё в одну строку и резал название до «Ст…», а `1×3`/`1×4` дорисовывали день/место и список «Далее» — пользователь это забраковал.
 * **Архитектурные решения и рефакторинг (2026-12-09):** остаёмся на XML Views + `ViewModel` без Compose в приложении ([ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md)) и без Room ([ADR-0002](adr/0002-json-and-prefs-without-room.md)). Подготовительный рефакторинг по спеке [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) завершён (тикеты 01–05): удалён режим `TWO_DAYS` (`День` показывает «Сегодня» + «Завтра»), `TimetableWidget` разбит на тематические файлы, `FinalApi` убран из UI, `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`, обе вкладки вынесены в `ScheduleScreen`/`ScheduleViewModel` и `SettingsScreen`/`SettingsViewModel` с JVM-тестами, а `MainActivity` сведена к тонкой оболочке.
+* **Релиз v2.1.0 (2026-12-10):** выполнены тикеты `01–05` спеки [0002-exams-grades-income.md](specs/0002-exams-grades-income.md) — нижняя 4-вкладочная навигация, вкладка «Оценки» с уведомлениями и хранением доступа Final в `SecurePrefs`, вкладка «Доход» с периодами `2 нед`/`Месяц` (Факт/Прогноз по `discount_price`, кэш `income_history.json`) и раздел «Экзамены» (`exams.json`, скрытие регулярных занятий в день экзамена, ручной ввод и JSON-импорт, метка `Экзамен` в приложении и виджете). Тикет `06` (живой источник экзаменов Final) запаркован до сессии.
