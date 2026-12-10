@@ -58,9 +58,9 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot'
 .\gradlew.bat testDebugUnitTest
 ```
 
-APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.0.5, `versionCode 11`).
+APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.0.7, `versionCode 12`).
 
-В репозитории git есть теги `v1.2`, `v1.3`, `v1.4`, `v2.0` — можно откатиться, если потребуется.
+В репозитории git есть теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7` — можно откатиться, если потребуется.
 
 Установка: перекинуть APK на телефон и нажать; ADB не обязателен.
 

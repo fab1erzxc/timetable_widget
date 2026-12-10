@@ -2,7 +2,7 @@
 
 Документ для новой сессии ИИ-агента. Здесь всё, что уже сделано, где лежит, что проверено и что осталось. Секретов (паролей/токенов) здесь нет.
 
-Дата среза: 2026-12-04, вечер. Версия APK: **2.0.5** (`versionCode 11`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`) + ветка редизайна `redesign/glass`.
+Дата среза: 2026-12-10. Версия APK: **2.0.7** (`versionCode 12`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`) + ветка редизайна `redesign/glass`.
 
 ---
 
@@ -73,7 +73,7 @@
 
 * `assembleDebug` — успешно.
 * `testDebugUnitTest` — успешно: **63 unit-теста** (`FinalScheduleConverterTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 3; `SonlineApiTest`: 4; `SonlineWorkSourceTest`: 4; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 5; `ScheduleViewModelTest`: 8; `SettingsViewModelTest`: 7; `EventFormatTest`: 7; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
-* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись, ~11 МБ (`v2.0.5`, `versionCode 11`).
+* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись, ~15 МБ (`v2.0.7`, `versionCode 12`).
 
 ---
 
@@ -288,9 +288,9 @@ $env:JAVA_HOME = '<path-to-jdk-21>'
 
 APK: `app\build\outputs\apk\debug\app-debug.apk`.
 
-Установка: перекинуть APK на телефон и нажать; ADB не обязателен. `versionCode 11` (`2.0.5`) обновляет поставленные ранее `1.0`–`2.0.4` без потери данных.
+Установка: перекинуть APK на телефон и нажать; ADB не обязателен. `versionCode 12` (`2.0.7`) обновляет поставленные ранее `1.0`–`2.0.6` без потери данных.
 
-Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`) + ветка редизайна `redesign/glass`. Каталоги `analysis/`, `tools/gradle-*`, `tools/jadx*`, `probe_out/`, `final_probe_out/`, `*.log` — в `.gitignore`, в истории их нет.
+Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`) + ветка редизайна `redesign/glass`. Каталоги `analysis/`, `tools/gradle-*`, `tools/jadx*`, `probe_out/`, `final_probe_out/`, `*.log` — в `.gitignore`, в истории их нет.
 
 ### Инструменты анализа (в `tools/`, `analysis/`)
 
@@ -405,6 +405,16 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 3. Перед правкой виджета — §7: `provideGlance` вызывается один раз на сессию, данные читаются в `provideContent`, обновляет `WidgetUpdater.publish()`, а не `update()`.
 4. `future-work.md` после правки: пункт удалить, а не пометить «сделано»; если поменялось поведение — поправить `README.md`.
 5. Если меняется API — прогнать `tools/*_probe.py`.
+
+### Коммиты и версионирование
+
+* **Формат коммитов (английский Conventional Commits):** `<type>(<scope>): <summary>` (при работе по тикетам — суффикс `[NN]`).
+  * Типы: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`.
+  * Области: `schedule`, `settings`, `widget`, `data`, `work`, `mode`, `release`.
+  * Номер версии в обычных рабочих коммитах **не пишется**.
+* **Версионирование (SemVer + `versionCode` + git-теги):**
+  * `PATCH` (`2.0.x`) — багфиксы и рефакторинг без новых фич; `MINOR` (`2.x.0`) — новая продуктовая фича; `MAJOR` (`x.0.0`) — ломающие изменения архитектуры/хранилища.
+  * Версия поднимается отдельным релизным коммитом `chore(release): vX.Y.Z`: обновляются `versionCode` (+1) и `versionName` в `app/build.gradle.kts`, синхронизируются `README.md` и `docs/HANDOFF.md`, ставится аннотированный git-тег `vX.Y.Z`, затем `git push --follow-tags`.
 
 ### Открытые вопросы к пользователю (решено 2026-12-09)
 
