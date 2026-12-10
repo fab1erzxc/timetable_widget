@@ -4,6 +4,7 @@
 * [adr/0001-xml-views-with-viewmodel-no-compose.md](adr/0001-xml-views-with-viewmodel-no-compose.md) — почему экраны приложения остаются на XML Views + ViewModel без Jetpack Compose.
 * [adr/0002-json-and-prefs-without-room.md](adr/0002-json-and-prefs-without-room.md) — почему локальное хранение остаётся на JSON + SharedPreferences без Room.
 * [specs/0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) — спека подготовительного рефакторинга (разделение экранов/`ViewModel`/источников, нарезка виджета, удаление `TWO_DAYS`).
+* [specs/0002-exams-grades-income.md](specs/0002-exams-grades-income.md) — спека новых фич: исследование и реализация «Экзаменов», вкладки «Оценки» с уведомлениями и раздела «Доход».
 * [HANDOFF.md](HANDOFF.md) — **главный документ для новой сессии**: состояние, архитектура, API, тулчейн, ограничения, следующие шаги.
 * [final-university.md](final-university.md) — API Final University, снимок недели, реальные 10 занятий, ограничения.
 * [reverse-engineering.md](reverse-engineering.md) — разбор Sonline Pro APK, blutter, эндпоинты, TLS-перехват.

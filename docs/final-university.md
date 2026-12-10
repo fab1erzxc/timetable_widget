@@ -96,6 +96,8 @@ python tools\final_probe.py --student <номер_или_логин>
 
 ## Ограничения
 
+* `GET https://sis.final.edu.tr/api/ogrenci/` — возвращает данные студента, в том числе `OgrenciGano` / `OgrenciGanoAkts` (используется для вкладки «Оценки»).
+* `GET https://sis.final.edu.tr/api/ogrenciders` — список курсов пользователя (возможны дубли по `Id`, требуется дедупликация). Для оценок используются поля `Vize1Adi..Vize10Adi`, `FinalAdi`, `ButunlemeAdi`, `EkSinavAdi` (формат `"<Название> <br/> <Балл>"`) и `HarfNotKarsilik`; при долге за обучение СИС возвращает сообщение `"Öğretim ücretinizi ödeyiniz."`.
 * `cookie.php` может отдавать 403 для Python-клиента (Cloudflare), но Basic Auth на API работает без него.
 * `/DersProgrami` отдаёт только текущую неделю — это особенность API, а не ошибка.
-* Экзамены идут отдельно: `https://www.final.edu.tr/sinavlist2.php?no=<номер>` (HTML).
+* Экзамены: устаревший эндпоинт `https://www.final.edu.tr/sinavlist2.php?no=<номер>` вне сессии отдаёт HTTP 404, а ссылка `sinavlist.php` перенаправляет на `online.final.edu.tr/exam/` (за Google OAuth). До подключения живого источника (тикет 06) экзамены вводятся вручную или импортируются списком JSON в изолированный `exams.json`.
