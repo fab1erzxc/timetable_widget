@@ -99,6 +99,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getString("last_message", "") ?: ""
         set(value) = p.edit().putString("last_message", value).apply()
 
+    var gradesCacheJson: String
+        get() = p.getString("grades_cache_json", "") ?: ""
+        set(value) = p.edit().putString("grades_cache_json", value).apply()
+
     fun clearSession() {
         p.edit()
             .remove("user_name")
@@ -152,7 +156,89 @@ class SecurePrefs(context: Context) {
         get() = p.getString("password", "") ?: ""
         set(value) = p.edit().putString("password", value).apply()
 
+    var finalStudent: String
+        get() = p.getString("final_student", "") ?: ""
+        set(value) = p.edit().putString("final_student", value).apply()
+
+    var finalPassword: String
+        get() = p.getString("final_password", "") ?: ""
+        set(value) = p.edit().putString("final_password", value).apply()
+
+    fun clearSonline() {
+        p.edit()
+            .remove("token")
+            .remove("login")
+            .remove("password")
+            .apply()
+    }
+
+    fun clearFinal() {
+        p.edit()
+            .remove("final_student")
+            .remove("final_password")
+            .apply()
+    }
+
     fun clear() {
         p.edit().clear().apply()
+    }
+}
+
+/** Encrypted Final SIS credentials store abstracted for JVM testing. */
+interface FinalCredentialsStore {
+    var finalStudent: String
+    var finalPassword: String
+
+    fun hasCredentials(): Boolean = finalStudent.isNotBlank() && finalPassword.isNotBlank()
+
+    fun clearFinal() {
+        finalStudent = ""
+        finalPassword = ""
+    }
+}
+
+class InMemoryFinalCredentialsStore(
+    override var finalStudent: String = "",
+    override var finalPassword: String = ""
+) : FinalCredentialsStore
+
+class PrefsFinalCredentialsStore(
+    private val prefs: AppPrefs,
+    private val secure: SecurePrefs
+) : FinalCredentialsStore {
+
+    constructor(context: Context) : this(
+        prefs = AppPrefs(context.applicationContext),
+        secure = SecurePrefs(context.applicationContext)
+    )
+
+    override var finalStudent: String
+        get() {
+            val saved = secure.finalStudent
+            if (saved.isNotBlank()) return saved
+            val legacy = prefs.finalStudent
+            if (legacy.isNotBlank()) {
+                secure.finalStudent = legacy
+                prefs.finalStudent = ""
+                return legacy
+            }
+            return ""
+        }
+        set(value) {
+            secure.finalStudent = value
+            if (prefs.finalStudent.isNotEmpty()) {
+                prefs.finalStudent = ""
+            }
+        }
+
+    override var finalPassword: String
+        get() = secure.finalPassword
+        set(value) {
+            secure.finalPassword = value
+        }
+
+    override fun clearFinal() {
+        secure.clearFinal()
+        prefs.finalStudent = ""
     }
 }

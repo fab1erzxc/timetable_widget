@@ -17,6 +17,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.databinding.ActivityMainBinding
 import com.makar1.timetable.ui.grades.GradesScreen
+import com.makar1.timetable.ui.grades.GradesUiState
+import com.makar1.timetable.ui.grades.GradesViewModel
 import com.makar1.timetable.ui.income.IncomeScreen
 import com.makar1.timetable.ui.schedule.ScheduleScreen
 import com.makar1.timetable.ui.schedule.ScheduleUiEvent
@@ -54,6 +56,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private val scheduleViewModel: ScheduleViewModel by viewModels {
         ScheduleViewModel.factory(this)
+    }
+    private val gradesViewModel: GradesViewModel by viewModels {
+        GradesViewModel.factory(this)
     }
     private val settingsViewModel: SettingsViewModel by viewModels {
         SettingsViewModel.factory(this)
@@ -101,7 +106,11 @@ class MainActivity : AppCompatActivity() {
             onFilterSelected = scheduleViewModel::selectFilter,
             onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
         )
-        gradesScreen = GradesScreen(binding = binding.gradesPage)
+        gradesScreen = GradesScreen(
+            binding = binding.gradesPage,
+            onRefreshClicked = gradesViewModel::refresh,
+            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
+        )
         incomeScreen = IncomeScreen(binding = binding.incomePage)
 
         settingsScreen = SettingsScreen(
@@ -119,6 +128,8 @@ class MainActivity : AppCompatActivity() {
             onSemesterStartPicked = settingsViewModel::updateSemesterStart,
             onSemesterEndPicked = settingsViewModel::updateSemesterEnd,
             onFinalSyncClicked = settingsViewModel::syncFinalSchedule,
+            onFinalSaveClicked = settingsViewModel::saveFinalCredentials,
+            onFinalLogoutClicked = settingsViewModel::logoutFinal,
             onImportClicked = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onExportClicked = { exportLauncher.launch("study_schedule.json") },
             onResetClicked = settingsViewModel::resetStudyToSample
@@ -126,12 +137,20 @@ class MainActivity : AppCompatActivity() {
 
         val initialTab = MainTab.fromName(savedInstanceState?.getString(KEY_SELECTED_TAB))
         setupTabs(initialTab)
-        binding.refreshButton.setOnClickListener { scheduleViewModel.refresh() }
+        binding.refreshButton.setOnClickListener {
+            headerErrorOverride = null
+            if (currentTab == MainTab.GRADES) {
+                gradesViewModel.refresh()
+            } else {
+                scheduleViewModel.refresh()
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { scheduleViewModel.uiState.collect(::onScheduleState) }
                 launch { scheduleViewModel.events.collect(::onScheduleEvent) }
+                launch { gradesViewModel.uiState.collect(::onGradesState) }
                 launch { settingsViewModel.uiState.collect(::onSettingsState) }
                 launch { settingsViewModel.events.collect(::onSettingsEvent) }
             }
@@ -146,6 +165,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         settingsViewModel.onResume()
+        gradesViewModel.reload()
         scheduleViewModel.reload(publishWidget = true)
     }
 
@@ -168,6 +188,10 @@ class MainActivity : AppCompatActivity() {
         gradesScreen.setVisible(tab == MainTab.GRADES)
         incomeScreen.setVisible(tab == MainTab.INCOME)
         settingsScreen.setVisible(tab == MainTab.SETTINGS)
+        if (tab == MainTab.GRADES) {
+            gradesViewModel.refreshIfNeeded()
+        }
+        renderTopBar()
     }
 
     private fun onScheduleState(state: ScheduleUiState) {
@@ -181,7 +205,15 @@ class MainActivity : AppCompatActivity() {
 
         scheduleScreen.render(state)
         settingsScreen.render(settingsViewModel.uiState.value, state.isRefreshing)
-        renderTopBar(state, settingsViewModel.uiState.value)
+        renderTopBar()
+    }
+
+    private fun onGradesState(state: GradesUiState) {
+        if (state.isLoading) {
+            headerErrorOverride = null
+        }
+        gradesScreen.render(state)
+        renderTopBar()
     }
 
     private fun onScheduleEvent(event: ScheduleUiEvent) {
@@ -189,7 +221,7 @@ class MainActivity : AppCompatActivity() {
             is ScheduleUiEvent.RefreshError -> {
                 headerErrorOverride = "Ошибка обновления: ${event.message}"
                 settingsViewModel.onRefreshFailed(event.message)
-                renderTopBar(scheduleViewModel.uiState.value, settingsViewModel.uiState.value)
+                renderTopBar()
             }
         }
     }
@@ -200,7 +232,7 @@ class MainActivity : AppCompatActivity() {
         }
         val scheduleState = scheduleViewModel.uiState.value
         settingsScreen.render(state, scheduleState.isRefreshing)
-        renderTopBar(scheduleState, state)
+        renderTopBar()
     }
 
     private fun onSettingsEvent(event: SettingsUiEvent) {
@@ -209,21 +241,34 @@ class MainActivity : AppCompatActivity() {
             SettingsUiEvent.ClearSonlinePassword ->
                 settingsScreen.clearSonlinePassword(settingsViewModel.uiState.value.accountLogin)
             SettingsUiEvent.ClearFinalPassword -> settingsScreen.clearFinalPassword()
+            SettingsUiEvent.FinalCredentialsChanged -> {
+                gradesViewModel.reload()
+                if (currentTab == MainTab.GRADES) {
+                    gradesViewModel.refreshIfNeeded()
+                }
+            }
             SettingsUiEvent.ScheduleNeedsRefresh -> scheduleViewModel.refresh()
             SettingsUiEvent.LoginFailed -> {
                 headerErrorOverride = "Ошибка входа"
-                renderTopBar(scheduleViewModel.uiState.value, settingsViewModel.uiState.value)
+                renderTopBar()
             }
         }
     }
 
-    private fun renderTopBar(scheduleState: ScheduleUiState, settingsState: SettingsUiState) {
-        val busy = scheduleState.isRefreshing || settingsState.isLoggingIn
+    private fun renderTopBar() {
+        val scheduleState = scheduleViewModel.uiState.value
+        val settingsState = settingsViewModel.uiState.value
+        val gradesState = gradesViewModel.uiState.value
+        val busy = scheduleState.isRefreshing ||
+            settingsState.isLoggingIn ||
+            (currentTab == MainTab.GRADES && gradesState.isLoading)
         binding.refreshButton.isEnabled = !busy
         binding.refreshButton.text = if (busy) "…" else getString(R.string.action_refresh)
 
         when {
             settingsState.isLoggingIn -> binding.topSyncText.text = "Вход в Sonline…"
+            currentTab == MainTab.GRADES && gradesState.isLoading ->
+                binding.topSyncText.text = "Загрузка оценок…"
             scheduleState.isRefreshing -> binding.topSyncText.text = "Обновление…"
             headerErrorOverride != null -> {
                 binding.topSyncDot.backgroundTintList =

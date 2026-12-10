@@ -92,7 +92,7 @@ private class PrefsWorkSessionStore(
         set(value) { prefs.mapsJson = value }
 
     override fun clearSession() {
-        secure.clear()
+        secure.clearSonline()
         prefs.clearSession()
     }
 }

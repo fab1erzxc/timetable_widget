@@ -1,0 +1,135 @@
+package com.makar1.timetable.ui.grades
+
+import com.makar1.timetable.data.ApiException
+import com.makar1.timetable.data.CourseGrades
+import com.makar1.timetable.data.FinalGradesClient
+import com.makar1.timetable.data.FinalGradesParser
+import com.makar1.timetable.data.FinalGradesSnapshot
+import com.makar1.timetable.data.GradeItem
+import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.InMemoryGradesCacheStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GradesViewModelTest {
+
+    private fun testScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @Test
+    fun `without credentials refresh does not call client and reload clears cached snapshot`() = runBlocking {
+        var fetchCalls = 0
+        val client = FinalGradesClient { _, _ ->
+            fetchCalls++
+            FinalGradesSnapshot()
+        }
+        val creds = InMemoryFinalCredentialsStore()
+        val cache = InMemoryGradesCacheStore(
+            FinalGradesSnapshot(studentName = "Old", gano = "3.50")
+        )
+        val vm = GradesViewModel(
+            gradesClient = client,
+            credentialsStore = creds,
+            cacheStore = cache,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertFalse(vm.uiState.value.hasCredentials)
+        assertNull(vm.uiState.value.snapshot)
+
+        vm.refresh()
+        assertEquals(0, fetchCalls)
+        assertFalse(vm.uiState.value.isLoading)
+    }
+
+    @Test
+    fun `refresh loads grades, caches result, handles payment error and credential logout`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val cache = InMemoryGradesCacheStore()
+        val gate = CompletableDeferred<FinalGradesSnapshot>()
+        val client = FinalGradesClient { _, _ -> gate.await() }
+
+        val vm = GradesViewModel(
+            gradesClient = client,
+            credentialsStore = creds,
+            cacheStore = cache,
+            clockMillis = { 1_700_000_000_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertTrue(vm.uiState.value.hasCredentials)
+        assertEquals("2503070080", vm.uiState.value.studentLogin)
+
+        vm.refreshIfNeeded()
+        assertTrue(vm.uiState.value.isLoading)
+
+        val loaded = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.77",
+            semesterLabel = "2026-2027 · Güz",
+            courses = listOf(
+                CourseGrades(
+                    id = 101L,
+                    code = "AINE301",
+                    title = "BASIC SEARCH METHODS",
+                    items = listOf(GradeItem("Midterm", "77"), GradeItem("Final", null)),
+                    letterGrade = "BA"
+                )
+            )
+        )
+        gate.complete(loaded)
+
+        val ready = vm.uiState.value
+        assertFalse(ready.isLoading)
+        assertNull(ready.errorMessage)
+        assertFalse(ready.isPaymentError)
+        assertEquals("3.77", ready.snapshot?.gano)
+        assertEquals(1_700_000_000_000L, ready.snapshot?.updatedAt)
+        assertEquals("3.77", cache.load()?.gano)
+
+        // Payment error surfaces user-friendly payment flag & message
+        val debtVm = GradesViewModel(
+            gradesClient = { _, _ ->
+                throw ApiException("final-payment", FinalGradesParser.PAYMENT_REQUIRED_MESSAGE, 402)
+            },
+            credentialsStore = creds,
+            cacheStore = cache,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        debtVm.refresh()
+        assertFalse(debtVm.uiState.value.isLoading)
+        assertTrue(debtVm.uiState.value.isPaymentError)
+        assertEquals(FinalGradesParser.PAYMENT_REQUIRED_MESSAGE, debtVm.uiState.value.errorMessage)
+
+        // Switching student login without explicit logout clears old snapshot and cache
+        creds.finalStudent = "2503070080"
+        creds.finalPassword = "pass123"
+        vm.reload()
+        vm.refreshIfNeeded()
+        assertEquals("3.77", vm.uiState.value.snapshot?.gano)
+
+        creds.finalStudent = "2503079999"
+        creds.finalPassword = "other"
+        vm.reload()
+        assertEquals("2503079999", vm.uiState.value.studentLogin)
+        assertNull(vm.uiState.value.snapshot)
+        assertNull(cache.load())
+
+        // Clearing credentials resets state and cache
+        creds.clearFinal()
+        vm.reload()
+        assertFalse(vm.uiState.value.hasCredentials)
+        assertNull(vm.uiState.value.snapshot)
+        assertNull(cache.load())
+    }
+}

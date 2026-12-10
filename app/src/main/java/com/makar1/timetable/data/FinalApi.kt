@@ -47,7 +47,7 @@ data class FinalSchedule(
  *
  * The web SIS/ExtJS is not involved.
  */
-class FinalApi {
+class FinalApi : FinalGradesClient {
 
     companion object {
         private const val BASE = "https://sis.final.edu.tr"
@@ -146,6 +146,18 @@ class FinalApi {
         )
     }
 
+    override suspend fun fetchGrades(student: String, password: String): FinalGradesSnapshot =
+        withContext(Dispatchers.IO) {
+            primeCookie()
+            val studentRaw = try {
+                getRaw("/api/ogrenci/", student, password)
+            } catch (e: ApiException) {
+                throw ApiException(e.code, "Вход: ${e.message}", e.httpCode)
+            }
+            val coursesRaw = getRaw("/api/ogrenciders", student, password)
+            FinalGradesParser.parseSnapshot(studentRaw, coursesRaw, System.currentTimeMillis())
+        }
+
     /**
      * The mobile app primes ASP.NET_SessionId from cookie.php before Basic auth.
      * It is best-effort: the API may work without it, but some sessions need it.
@@ -172,7 +184,10 @@ class FinalApi {
         }
     }
 
-    private fun get(path: String, student: String, password: String): JSONObject {
+    private fun get(path: String, student: String, password: String): JSONObject =
+        JSONObject(getRaw(path, student, password))
+
+    private fun getRaw(path: String, student: String, password: String): String {
         val request = Request.Builder()
             .url(BASE + path)
             .header("Authorization", Credentials.basic(student, password))
@@ -187,13 +202,16 @@ class FinalApi {
             }
             if (!response.isSuccessful) {
                 val serverMessage = json.optString("message", "HTTP ${response.code}")
+                if (FinalGradesParser.isPaymentMessage(serverMessage)) {
+                    throw FinalGradesParser.paymentRequiredException(response.code)
+                }
                 throw ApiException(
                     "final-http",
                     "$serverMessage (HTTP ${response.code})",
                     response.code
                 )
             }
-            return json
+            return text
         }
     }
 

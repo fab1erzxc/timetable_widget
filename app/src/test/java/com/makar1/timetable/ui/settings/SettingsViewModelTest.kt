@@ -3,6 +3,7 @@ package com.makar1.timetable.ui.settings
 import com.makar1.timetable.data.FinalSchedule
 import com.makar1.timetable.data.FinalStudent
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.SnapshotStore
@@ -361,7 +362,7 @@ class SettingsViewModelTest {
 
         val state = vm.uiState.value
         assertFalse(state.isFinalSyncing)
-        assertEquals("ali.veli", prefs.finalStudent)
+        assertEquals("ali.veli", state.finalStudent)
         assertEquals("2026-09-14", prefs.semesterStart)
         assertEquals("2027-02-07", prefs.semesterEnd)
         assertEquals(1_700_000_000_000L, prefs.finalLastSync)
@@ -471,5 +472,60 @@ class SettingsViewModelTest {
 
         vm.onRefreshFailed("таймаут")
         assertEquals("Ошибка обновления: таймаут", vm.uiState.value.sonlineSyncStatus)
+    }
+
+    @Test
+    fun `Final SIS credentials save via saveFinalCredentials or sync and clear via logoutFinal`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val study = FakeStudySource()
+        val prefs = FakeSettingsPreferences()
+        val finalCreds = InMemoryFinalCredentialsStore()
+        var receivedSyncPassword: String? = null
+        study.syncHandler = { _, password, _, _ ->
+            receivedSyncPassword = password
+            FinalSyncResult.Empty
+        }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today },
+            studySource = study,
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            finalCredentials = finalCreds,
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertFalse(vm.uiState.value.hasFinalCredentials)
+
+        vm.saveFinalCredentials("", "secret")
+        assertFalse(vm.uiState.value.hasFinalCredentials)
+        assertTrue(events.contains(SettingsUiEvent.ShowToast("Введите логин и пароль СИС")))
+
+        vm.saveFinalCredentials("2503070080", "secret123")
+        assertTrue(vm.uiState.value.hasFinalCredentials)
+        assertEquals("2503070080", vm.uiState.value.finalStudent)
+        assertEquals("2503070080", finalCreds.finalStudent)
+        assertEquals("secret123", finalCreds.finalPassword)
+        assertTrue(events.contains(SettingsUiEvent.ClearFinalPassword))
+        assertTrue(events.contains(SettingsUiEvent.FinalCredentialsChanged))
+
+        // Sync with blank password reuses saved encrypted password
+        vm.syncFinalSchedule("2503070080", "", "2026-09-14", "2027-02-07")
+        assertEquals("secret123", receivedSyncPassword)
+
+        vm.logoutFinal()
+        assertFalse(vm.uiState.value.hasFinalCredentials)
+        assertEquals("", vm.uiState.value.finalStudent)
+        assertEquals("", finalCreds.finalStudent)
+        assertEquals("", finalCreds.finalPassword)
+        assertEquals(2, events.count { it == SettingsUiEvent.ClearFinalPassword })
+        assertEquals(2, events.count { it == SettingsUiEvent.FinalCredentialsChanged })
+
+        collector.cancel()
     }
 }

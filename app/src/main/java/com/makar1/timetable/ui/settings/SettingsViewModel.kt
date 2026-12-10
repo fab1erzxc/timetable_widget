@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.SonlinePlace
@@ -47,6 +50,7 @@ sealed interface SettingsUiEvent {
     data class ShowToast(val message: String) : SettingsUiEvent
     data object ClearSonlinePassword : SettingsUiEvent
     data object ClearFinalPassword : SettingsUiEvent
+    data object FinalCredentialsChanged : SettingsUiEvent
     data object ScheduleNeedsRefresh : SettingsUiEvent
     data object LoginFailed : SettingsUiEvent
 }
@@ -64,6 +68,7 @@ data class SettingsUiState(
     val selectedPlaceId: Long = 0L,
     val sonlineSyncStatus: String = "",
     val finalStudent: String = "",
+    val hasFinalCredentials: Boolean = false,
     val semesterStart: String = "",
     val semesterEnd: String = "",
     val isFinalSyncing: Boolean = false,
@@ -80,6 +85,7 @@ class SettingsViewModel(
     private val studySource: StudySource,
     private val settings: SettingsPreferences,
     private val refreshScheduler: RefreshSchedulerClient,
+    private val finalCredentials: FinalCredentialsStore = InMemoryFinalCredentialsStore(),
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val todayProvider: () -> LocalDate = { LocalDate.now() },
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
@@ -207,12 +213,48 @@ class SettingsViewModel(
         _uiState.update { it.copy(semesterEnd = date.toString()) }
     }
 
+    fun saveFinalCredentials(student: String, password: String) {
+        val trimmedStudent = student.trim()
+        if (trimmedStudent.isBlank() || password.isBlank()) {
+            _events.trySend(SettingsUiEvent.ShowToast("Введите логин и пароль СИС"))
+            return
+        }
+        persistFinalCredentials(trimmedStudent, password)
+        _uiState.update {
+            it.copy(
+                finalStudent = trimmedStudent,
+                hasFinalCredentials = true,
+                finalStatus = "Доступ к СИС сохранён ($trimmedStudent)"
+            )
+        }
+        _events.trySend(SettingsUiEvent.ClearFinalPassword)
+        _events.trySend(SettingsUiEvent.FinalCredentialsChanged)
+        _events.trySend(SettingsUiEvent.ShowToast("Доступ Final СИС сохранён"))
+    }
+
+    fun logoutFinal() {
+        finalCredentials.clearFinal()
+        _uiState.update {
+            it.copy(
+                finalStudent = "",
+                hasFinalCredentials = false,
+                finalStatus = buildFinalStatus()
+            )
+        }
+        _events.trySend(SettingsUiEvent.ClearFinalPassword)
+        _events.trySend(SettingsUiEvent.FinalCredentialsChanged)
+        _events.trySend(SettingsUiEvent.ShowToast("Доступ Final СИС очищен"))
+    }
+
     fun syncFinalSchedule(student: String, password: String, startRaw: String, endRaw: String) {
         val trimmedStudent = student.trim()
+        val effectivePassword = password.ifBlank {
+            if (trimmedStudent == finalCredentials.finalStudent) finalCredentials.finalPassword else ""
+        }
         val start = runCatching { LocalDate.parse(startRaw.trim()) }.getOrNull()
         val end = runCatching { LocalDate.parse(endRaw.trim()) }.getOrNull()
 
-        if (trimmedStudent.isBlank() || password.isBlank()) {
+        if (trimmedStudent.isBlank() || effectivePassword.isBlank()) {
             _events.trySend(SettingsUiEvent.ShowToast("Введите логин и пароль СИС"))
             return
         }
@@ -230,20 +272,24 @@ class SettingsViewModel(
         scope.launch {
             try {
                 val result = withContext(ioDispatcher) {
-                    studySource.syncFromFinal(trimmedStudent, password, start, end)
+                    studySource.syncFromFinal(trimmedStudent, effectivePassword, start, end)
                 }
+                val credentialsChanged = persistFinalCredentials(trimmedStudent, effectivePassword)
                 when (result) {
                     FinalSyncResult.Empty -> {
                         _uiState.update {
                             it.copy(
                                 isFinalSyncing = false,
+                                finalStudent = trimmedStudent,
+                                hasFinalCredentials = finalCredentials.hasCredentials(),
                                 finalStatus = "СИС вернул пустое расписание (каникулы?). Старое сохранено."
                             )
                         }
+                        if (password.isNotBlank()) _events.trySend(SettingsUiEvent.ClearFinalPassword)
+                        if (credentialsChanged) _events.trySend(SettingsUiEvent.FinalCredentialsChanged)
                     }
                     is FinalSyncResult.Imported -> {
                         refreshScheduler.scheduleMidnight()
-                        settings.finalStudent = trimmedStudent
                         settings.semesterStart = start.toString()
                         settings.semesterEnd = end.toString()
                         settings.finalLastSync = clockMillis()
@@ -261,6 +307,7 @@ class SettingsViewModel(
                             it.copy(
                                 isFinalSyncing = false,
                                 finalStudent = trimmedStudent,
+                                hasFinalCredentials = finalCredentials.hasCredentials(),
                                 semesterStart = start.toString(),
                                 semesterEnd = end.toString(),
                                 finalStatus = status,
@@ -268,6 +315,7 @@ class SettingsViewModel(
                             )
                         }
                         _events.trySend(SettingsUiEvent.ClearFinalPassword)
+                        if (credentialsChanged) _events.trySend(SettingsUiEvent.FinalCredentialsChanged)
                         _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
                     }
                 }
@@ -283,6 +331,13 @@ class SettingsViewModel(
                 _events.trySend(SettingsUiEvent.ShowToast("Не удалось загрузить: ${e.message}"))
             }
         }
+    }
+
+    private fun persistFinalCredentials(student: String, password: String): Boolean {
+        val changed = finalCredentials.finalStudent != student || finalCredentials.finalPassword != password
+        finalCredentials.finalStudent = student
+        finalCredentials.finalPassword = password
+        return changed
     }
 
     fun importStudyJson(jsonText: String) {
@@ -330,6 +385,8 @@ class SettingsViewModel(
                 intervalMinutes = settings.intervalMinutes,
                 showClientsInWidget = settings.showClientsInWidget,
                 editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
+                finalStudent = finalCredentials.finalStudent,
+                hasFinalCredentials = finalCredentials.hasCredentials(),
                 studyInfo = buildStudyInfo()
             )
         }
@@ -389,7 +446,8 @@ class SettingsViewModel(
             accountLogin = settings.userLogin,
             places = if (loggedIn) scheduleRepo.places() else emptyList(),
             selectedPlaceId = if (loggedIn) scheduleRepo.currentPlaceId() else 0L,
-            finalStudent = settings.finalStudent,
+            finalStudent = finalCredentials.finalStudent,
+            hasFinalCredentials = finalCredentials.hasCredentials(),
             semesterStart = settings.semesterStart.ifBlank { defaultStart.toString() },
             semesterEnd = settings.semesterEnd.ifBlank { defaultEnd.toString() },
             finalStatus = buildFinalStatus(),
@@ -439,6 +497,7 @@ class SettingsViewModel(
                     studySource = studyRepo,
                     settings = AppPrefs(app),
                     refreshScheduler = scheduler,
+                    finalCredentials = PrefsFinalCredentialsStore(app),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) }
                 ) as T
             }

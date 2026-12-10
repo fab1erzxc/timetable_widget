@@ -1,15 +1,143 @@
 package com.makar1.timetable.ui.grades
 
+import android.view.LayoutInflater
 import android.view.View
+import androidx.core.content.ContextCompat
+import com.makar1.timetable.R
+import com.makar1.timetable.data.CourseGrades
+import com.makar1.timetable.data.FinalGradesSnapshot
+import com.makar1.timetable.databinding.ItemGradeCourseBinding
+import com.makar1.timetable.databinding.ItemGradeRowBinding
 import com.makar1.timetable.databinding.ScreenGradesBinding
+import com.makar1.timetable.util.EventFormat
 
 /**
- * Renders the Grades tab placeholder shell using XML Views + ViewBinding.
+ * Renders the Final SIS Grades tab (connect prompt, GANO/semester summary,
+ * payment/network error card, and deduplicated course grade cards).
  */
 class GradesScreen(
-    private val binding: ScreenGradesBinding
+    private val binding: ScreenGradesBinding,
+    private val onRefreshClicked: () -> Unit,
+    private val onOpenSettings: () -> Unit
 ) {
+
+    init {
+        binding.gradesRefreshButton.setOnClickListener { onRefreshClicked() }
+        binding.gradesOpenSettingsButton.setOnClickListener { onOpenSettings() }
+    }
+
     fun setVisible(visible: Boolean) {
         binding.root.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun render(state: GradesUiState) {
+        if (!state.hasCredentials) {
+            binding.gradesConnectCard.visibility = View.VISIBLE
+            binding.gradesSummaryCard.visibility = View.GONE
+            binding.gradesErrorCard.visibility = View.GONE
+            binding.gradesCoursesContainer.removeAllViews()
+            binding.gradesEmptyCourses.visibility = View.GONE
+            return
+        }
+
+        binding.gradesConnectCard.visibility = View.GONE
+        binding.gradesSummaryCard.visibility = View.VISIBLE
+
+        renderSummary(state)
+        renderError(state)
+        renderCourses(state.snapshot, state.isLoading, state.errorMessage != null)
+    }
+
+    private fun renderSummary(state: GradesUiState) {
+        val context = binding.root.context
+        val snapshot = state.snapshot
+        binding.gradesStudentTitle.text = snapshot?.studentName?.takeIf { it.isNotBlank() }
+            ?: state.studentLogin
+
+        binding.gradesRefreshButton.isEnabled = !state.isLoading
+        binding.gradesRefreshButton.text = if (state.isLoading) {
+            context.getString(R.string.grades_refreshing)
+        } else {
+            context.getString(R.string.action_refresh)
+        }
+
+        binding.gradesGanoValue.text = snapshot?.gano ?: "—"
+        binding.gradesSemesterText.text = snapshot?.semesterLabel?.takeIf { it.isNotBlank() }
+            ?: if (state.isLoading) "Загрузка данных СИС…" else "Текущий семестр"
+
+        val metaParts = buildList {
+            snapshot?.ganoEcts?.takeIf { it.isNotBlank() }?.let { add("AKTS: $it") }
+            snapshot?.updatedAt?.takeIf { it > 0L }?.let {
+                add("обновлено ${EventFormat.formatTime(it)}")
+            }
+        }
+        binding.gradesMetaText.text = metaParts.joinToString(" · ")
+        binding.gradesMetaText.visibility = if (metaParts.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun renderError(state: GradesUiState) {
+        val message = state.errorMessage
+        if (message.isNullOrBlank()) {
+            binding.gradesErrorCard.visibility = View.GONE
+            return
+        }
+        val context = binding.root.context
+        binding.gradesErrorCard.visibility = View.VISIBLE
+        val accent = ContextCompat.getColor(context, R.color.error)
+        binding.gradesErrorCard.strokeColor = accent
+        binding.gradesErrorTitle.setTextColor(accent)
+        binding.gradesErrorTitle.text = context.getString(
+            if (state.isPaymentError) R.string.grades_error_payment_title else R.string.grades_error_title
+        )
+        binding.gradesErrorBody.text = message
+    }
+
+    private fun renderCourses(snapshot: FinalGradesSnapshot?, isLoading: Boolean, hasError: Boolean) {
+        val container = binding.gradesCoursesContainer
+        container.removeAllViews()
+
+        val courses = snapshot?.courses.orEmpty()
+        binding.gradesEmptyCourses.visibility =
+            if (snapshot != null && courses.isEmpty() && !isLoading && !hasError) View.VISIBLE else View.GONE
+
+        val inflater = LayoutInflater.from(container.context)
+        for (course in courses) {
+            val card = ItemGradeCourseBinding.inflate(inflater, container, false)
+            bindCourseCard(card, course, inflater)
+            container.addView(card.root)
+        }
+    }
+
+    private fun bindCourseCard(
+        card: ItemGradeCourseBinding,
+        course: CourseGrades,
+        inflater: LayoutInflater
+    ) {
+        val context = card.root.context
+        card.courseCodeBadge.text = course.code.ifBlank { "Курс" }
+        card.courseTitle.text = course.title.ifBlank { course.code }
+
+        if (!course.letterGrade.isNullOrBlank()) {
+            card.courseLetterBadge.visibility = View.VISIBLE
+            card.courseLetterBadge.text = course.letterGrade
+        } else {
+            card.courseLetterBadge.visibility = View.GONE
+        }
+
+        card.gradeItemsContainer.removeAllViews()
+        if (course.items.isEmpty()) {
+            card.courseNoItems.visibility = View.VISIBLE
+            return
+        }
+        card.courseNoItems.visibility = View.GONE
+        val textColor = ContextCompat.getColor(context, R.color.text)
+        val mutedColor = ContextCompat.getColor(context, R.color.muted)
+        for (item in course.items) {
+            val row = ItemGradeRowBinding.inflate(inflater, card.gradeItemsContainer, false)
+            row.gradeItemName.text = item.name
+            row.gradeItemScore.text = item.score ?: "—"
+            row.gradeItemScore.setTextColor(if (item.score != null) textColor else mutedColor)
+            card.gradeItemsContainer.addView(row.root)
+        }
     }
 }

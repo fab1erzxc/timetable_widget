@@ -32,6 +32,8 @@ class SettingsScreen(
     private val onSemesterStartPicked: (LocalDate) -> Unit,
     private val onSemesterEndPicked: (LocalDate) -> Unit,
     private val onFinalSyncClicked: (student: String, password: String, start: String, end: String) -> Unit,
+    private val onFinalSaveClicked: (student: String, password: String) -> Unit,
+    private val onFinalLogoutClicked: () -> Unit,
     private val onImportClicked: () -> Unit,
     private val onExportClicked: () -> Unit,
     private val onResetClicked: () -> Unit
@@ -89,6 +91,12 @@ class SettingsScreen(
             val end = binding.finalSemesterEndInput.text?.toString().orEmpty()
             onFinalSyncClicked(student, password, start, end)
         }
+        binding.finalSaveButton.setOnClickListener {
+            val student = binding.finalStudentInput.text?.toString().orEmpty()
+            val password = binding.finalPasswordInput.text?.toString().orEmpty()
+            onFinalSaveClicked(student, password)
+        }
+        binding.finalLogoutButton.setOnClickListener { onFinalLogoutClicked() }
 
         binding.importButton.setOnClickListener { onImportClicked() }
         binding.exportButton.setOnClickListener { onExportClicked() }
@@ -199,6 +207,13 @@ class SettingsScreen(
             binding.finalSemesterEndInput.setText(state.semesterEnd)
         }
         binding.finalSyncButton.isEnabled = !state.isFinalSyncing
+        binding.finalSaveButton.isEnabled = !state.isFinalSyncing
+        binding.finalLogoutButton.visibility = if (state.hasFinalCredentials) View.VISIBLE else View.GONE
+        binding.finalPasswordLayout.hint = if (state.hasFinalCredentials) {
+            "Пароль сохранён (оставьте пустым, чтобы не менять)"
+        } else {
+            binding.root.context.getString(R.string.hint_final_password)
+        }
         binding.finalStatus.text = state.finalStatus
     }
 
