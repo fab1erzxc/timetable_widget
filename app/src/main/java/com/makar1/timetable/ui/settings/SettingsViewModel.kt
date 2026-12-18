@@ -70,12 +70,14 @@ sealed interface SettingsUiEvent {
     data object ExamsChanged : SettingsUiEvent
     data object ScheduleNeedsRefresh : SettingsUiEvent
     data object LoginFailed : SettingsUiEvent
+    data object RequestNotificationPermission : SettingsUiEvent
 }
 
 data class SettingsUiState(
     val widgetMode: WidgetMode = WidgetMode.TODAY,
     val intervalMinutes: Long = 30L,
     val showClientsInWidget: Boolean = true,
+    val notifyWorkBookingChanges: Boolean = true,
     val masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     val isLoggedIn: Boolean = false,
     val accountName: String = "",
@@ -152,6 +154,16 @@ class SettingsViewModel(
             settings.showClientsInWidget = checked
             _uiState.update { it.copy(showClientsInWidget = checked) }
             scope.launch { runCatching { widgetPublisher.publish() } }
+        }
+    }
+
+    fun setNotifyWorkBookingChanges(checked: Boolean) {
+        if (settings.notifyWorkBookingChanges != checked) {
+            settings.notifyWorkBookingChanges = checked
+            _uiState.update { it.copy(notifyWorkBookingChanges = checked) }
+            if (checked) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
         }
     }
 
@@ -475,6 +487,7 @@ class SettingsViewModel(
                 widgetMode = WidgetMode.from(settings.widgetMode),
                 intervalMinutes = settings.intervalMinutes,
                 showClientsInWidget = settings.showClientsInWidget,
+                notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
                 masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
                 editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
                 finalStudent = finalCredentials.finalStudent,
@@ -534,6 +547,7 @@ class SettingsViewModel(
             widgetMode = WidgetMode.from(settings.widgetMode),
             intervalMinutes = settings.intervalMinutes,
             showClientsInWidget = settings.showClientsInWidget,
+            notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
             masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
             isLoggedIn = loggedIn,
             accountName = if (loggedIn) settings.userName.ifBlank { settings.userLogin } else "",

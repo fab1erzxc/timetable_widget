@@ -99,6 +99,7 @@ class SettingsViewModelTest {
         override var finalLastSync: Long = 0L,
         override var intervalMinutes: Long = 30L,
         override var showClientsInWidget: Boolean = true,
+        override var notifyWorkBookingChanges: Boolean = true,
         override var finalStudent: String = "",
         override var semesterStart: String = "",
         override var semesterEnd: String = "",
@@ -644,6 +645,38 @@ class SettingsViewModelTest {
         assertEquals(1, vm.uiState.value.exams.size)
         assertEquals("Physics", vm.uiState.value.exams[0].title)
         assertEquals(3, events.count { it == SettingsUiEvent.ExamsChanged })
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `toggling notifyWorkBookingChanges persists setting and requests permission when enabled`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notifyWorkBookingChanges = true)
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyWorkBookingChanges)
+
+        vm.setNotifyWorkBookingChanges(false)
+        assertFalse(prefs.notifyWorkBookingChanges)
+        assertFalse(vm.uiState.value.notifyWorkBookingChanges)
+        assertTrue(events.isEmpty())
+
+        vm.setNotifyWorkBookingChanges(true)
+        assertTrue(prefs.notifyWorkBookingChanges)
+        assertTrue(vm.uiState.value.notifyWorkBookingChanges)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
 
         collector.cancel()
     }

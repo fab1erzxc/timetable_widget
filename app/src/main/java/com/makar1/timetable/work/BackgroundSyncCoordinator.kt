@@ -4,6 +4,7 @@ import android.content.Context
 import com.makar1.timetable.data.GradesRepository
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.data.WorkBookingChangeTracker
 import com.makar1.timetable.widget.WidgetUpdater
 import kotlinx.coroutines.CancellationException
 
@@ -80,6 +81,7 @@ class BackgroundSyncCoordinator(
         fun from(context: Context): BackgroundSyncCoordinator {
             val app = context.applicationContext
             val scheduleRepo = ScheduleRepository(app)
+            val bookingTracker = WorkBookingChangeTracker.from(app)
             return BackgroundSyncCoordinator(
                 refreshSchedule = { scheduleRepo.refresh() },
                 loadLocalSnapshot = { runCatching { scheduleRepo.snapshotForToday() }.getOrNull() },
@@ -87,7 +89,8 @@ class BackgroundSyncCoordinator(
                 syncGradesSilently = { GradesRepository(app).syncSilently() },
                 rescheduleAlarms = { RefreshScheduler.scheduleMidnight(app) },
                 schedulePeriodicRefresh = { RefreshScheduler.schedule(app) },
-                enqueueImmediateRefresh = { RefreshScheduler.refreshNow(app) }
+                enqueueImmediateRefresh = { RefreshScheduler.refreshNow(app) },
+                onSnapshotRefreshed = { snapshot -> bookingTracker.processSnapshot(snapshot) }
             )
         }
     }

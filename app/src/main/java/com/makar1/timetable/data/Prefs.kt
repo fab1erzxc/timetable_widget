@@ -23,6 +23,7 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     override var masterSharePercent: Int
     var intervalMinutes: Long
     var showClientsInWidget: Boolean
+    var notifyWorkBookingChanges: Boolean
     var finalStudent: String
     var semesterStart: String
     var semesterEnd: String
@@ -84,6 +85,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getBoolean("show_clients_in_widget", true)
         set(value) = p.edit().putBoolean("show_clients_in_widget", value).apply()
 
+    override var notifyWorkBookingChanges: Boolean
+        get() = p.getBoolean("notify_work_booking_changes", true)
+        set(value) = p.edit().putBoolean("notify_work_booking_changes", value).apply()
+
     override var finalStudent: String
         get() = p.getString("final_student", "") ?: ""
         set(value) = p.edit().putString("final_student", value).apply()
@@ -107,6 +112,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
     var gradesBaselineJson: String
         get() = p.getString("grades_baseline_json", "") ?: ""
         set(value) = p.edit().putString("grades_baseline_json", value).apply()
+
+    var workBookingsBaselineJson: String
+        get() = p.getString("work_bookings_baseline_json", "") ?: ""
+        set(value) = p.edit().putString("work_bookings_baseline_json", value).apply()
 
     var notificationPermissionPrompted: Boolean
         get() = p.getBoolean("notification_permission_prompted", false)
@@ -134,6 +143,7 @@ class AppPrefs(context: Context) : SettingsPreferences {
             .remove("place_title")
             .remove("places_json")
             .remove("maps_json")
+            .remove("work_bookings_baseline_json")
             .apply()
     }
 }

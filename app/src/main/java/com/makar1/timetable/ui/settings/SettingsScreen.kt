@@ -30,6 +30,7 @@ class SettingsScreen(
     private val onWidgetModeSelected: (WidgetMode) -> Unit,
     private val onIntervalSelected: (Long) -> Unit,
     private val onShowClientsChanged: (Boolean) -> Unit,
+    private val onNotifyWorkBookingsChanged: (Boolean) -> Unit,
     private val onWidgetHelpClicked: () -> Unit,
     private val onPlaceSelected: (SonlinePlace) -> Unit,
     private val onLoginClicked: (login: String, password: String) -> Unit,
@@ -73,6 +74,10 @@ class SettingsScreen(
 
         binding.showClientsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!rendering) onShowClientsChanged(checked)
+        }
+
+        binding.notifyWorkBookingsSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotifyWorkBookingsChanged(checked)
         }
 
         binding.widgetHelpButton.setOnClickListener { onWidgetHelpClicked() }
@@ -166,6 +171,10 @@ class SettingsScreen(
 
         if (binding.showClientsSwitch.isChecked != state.showClientsInWidget) {
             binding.showClientsSwitch.isChecked = state.showClientsInWidget
+        }
+
+        if (binding.notifyWorkBookingsSwitch.isChecked != state.notifyWorkBookingChanges) {
+            binding.notifyWorkBookingsSwitch.isChecked = state.notifyWorkBookingChanges
         }
     }
 

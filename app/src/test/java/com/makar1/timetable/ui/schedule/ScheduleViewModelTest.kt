@@ -328,6 +328,44 @@ class ScheduleViewModelTest {
     }
 
     @Test
+    fun `manual refresh invokes onSnapshotRefreshed hook with refreshed snapshot`() {
+        val today = LocalDate.of(2026, 12, 9)
+        val work = FakeWorkSource(loggedIn = true).apply {
+            fetchHandler = { _, _ ->
+                WorkFetchResult.Success(
+                    mapOf(
+                        today to listOf(
+                            ScheduleEvent(
+                                id = "work-77-$today-15:00",
+                                kind = ScheduleEvent.KIND_WORK,
+                                title = "Стрижка",
+                                start = "${today}T15:00",
+                                end = "${today}T16:00",
+                                sourceOrderId = "77"
+                            )
+                        )
+                    )
+                )
+            }
+        }
+        val repo = ScheduleRepository(FakeStudySource(), work, InMemorySnapshotStore()) { today }
+        var hookSnapshot: WidgetSnapshot? = null
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            onSnapshotRefreshed = { hookSnapshot = it },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.refresh()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals(vm.uiState.value.snapshot, hookSnapshot)
+        assertTrue(hookSnapshot!!.sonlineOk)
+    }
+
+    @Test
     fun `concurrent refresh keeps isRefreshing true until latest refresh finishes`() {
         val today = LocalDate.of(2026, 12, 9)
         val firstGate = CompletableDeferred<WorkFetchResult>()

@@ -65,6 +65,7 @@ class SonlineApiTest {
         assertNull(event.subtitle)
         assertNull(event.price)
         assertEquals("Стрижка мужская", event.title)
+        assertEquals("123", event.sourceOrderId)
     }
 
     @Test

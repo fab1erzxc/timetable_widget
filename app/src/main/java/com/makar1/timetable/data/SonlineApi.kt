@@ -434,6 +434,8 @@ internal fun buildSonlineEvent(
         clientName.ifBlank { if (hasRealPhone) phone else "Запись" }
     }
 
+    val cleanOrderId = sanitizeJsonText(orderId).trim().takeIf { it.isNotBlank() && it != "0" }
+
     return ScheduleEvent(
         id = "work-$orderId-$date-$from",
         kind = ScheduleEvent.KIND_WORK,
@@ -445,6 +447,7 @@ internal fun buildSonlineEvent(
         location = employeeName?.takeIf { it != staffName },
         statusCode = status,
         statusText = statusText,
-        price = price
+        price = price,
+        sourceOrderId = cleanOrderId
     )
 }

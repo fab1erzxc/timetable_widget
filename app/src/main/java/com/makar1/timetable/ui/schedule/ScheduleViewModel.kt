@@ -11,6 +11,7 @@ import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.data.WorkBookingChangeTracker
 import com.makar1.timetable.projectSchedule
 import com.makar1.timetable.widget.WidgetMode
 import com.makar1.timetable.widget.WidgetUpdater
@@ -53,6 +54,7 @@ class ScheduleViewModel(
     private val scheduleRepo: ScheduleRepository,
     private val settings: SchedulePreferences,
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
+    private val onSnapshotRefreshed: suspend (WidgetSnapshot) -> Unit = {},
     private val coroutineScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
@@ -110,7 +112,17 @@ class ScheduleViewModel(
         _uiState.update { it.copy(isRefreshing = true) }
         refreshJob = scope.launch {
             try {
-                val snapshot = withContext(ioDispatcher) { scheduleRepo.refresh() }
+                val snapshot = withContext(ioDispatcher) {
+                    scheduleRepo.refresh().also { fresh ->
+                        try {
+                            onSnapshotRefreshed(fresh)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Non-fatal notification hook; schedule refresh still succeeds.
+                        }
+                    }
+                }
                 if (token != refreshToken) return@launch
                 val banner = resolveSetupBannerText()
                 _uiState.update { current ->
@@ -161,10 +173,12 @@ class ScheduleViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val app = context.applicationContext
                 StudyScheduleRepository(app).ensureSeeded()
+                val bookingTracker = WorkBookingChangeTracker.from(app)
                 return ScheduleViewModel(
                     scheduleRepo = ScheduleRepository(app),
                     settings = AppPrefs(app),
-                    widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) }
+                    widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
+                    onSnapshotRefreshed = { snapshot -> bookingTracker.processSnapshot(snapshot) }
                 ) as T
             }
         }

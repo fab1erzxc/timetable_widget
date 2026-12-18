@@ -19,6 +19,11 @@
     <string name="grades_error_title">Не удалось загрузить оценки</string>
     <string name="grades_notification_channel_name">Оценки Final SIS</string>
     <string name="grades_notification_channel_desc">Уведомления о новых и изменённых оценках по курсам</string>
+    <string name="work_booking_notification_channel_name">Изменения рабочих записей</string>
+    <string name="work_booking_notification_channel_desc">Уведомления о новых, перенесённых и отменённых записях Sonline</string>
+    <string name="section_notifications">Уведомления</string>
+    <string name="option_notify_work_bookings">Изменения рабочих записей Sonline</string>
+    <string name="hint_notify_work_bookings">Новые, перенесённые и отменённые предстоящие записи на ближайшие 7 дней.</string>
     <string name="grades_notif_banner_title">Уведомления об оценках</string>
     <string name="grades_notif_banner_body">Разрешите уведомления, чтобы сразу узнавать о новых баллах. Синхронизация работает и без них.</string>
     <string name="grades_notif_enable">Включить</string>

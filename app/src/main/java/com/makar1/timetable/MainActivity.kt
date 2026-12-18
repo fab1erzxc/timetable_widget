@@ -89,7 +89,7 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             updateNotificationBanner()
             if (!granted) {
-                toast("Уведомления отключены — оценки продолжат обновляться тихо")
+                toast("Уведомления отключены — данные продолжат обновляться тихо")
             }
         }
 
@@ -157,6 +157,7 @@ class MainActivity : AppCompatActivity() {
             onWidgetModeSelected = settingsViewModel::selectWidgetMode,
             onIntervalSelected = settingsViewModel::selectInterval,
             onShowClientsChanged = settingsViewModel::setShowClientsInWidget,
+            onNotifyWorkBookingsChanged = settingsViewModel::setNotifyWorkBookingChanges,
             onWidgetHelpClicked = settingsViewModel::onWidgetHelpClicked,
             onPlaceSelected = settingsViewModel::selectPlace,
             onLoginClicked = settingsViewModel::login,
@@ -334,6 +335,11 @@ class MainActivity : AppCompatActivity() {
             SettingsUiEvent.ScheduleNeedsRefresh -> {
                 scheduleViewModel.refresh()
                 incomeViewModel.onAccountOrPlaceChanged()
+                if (settingsViewModel.uiState.value.isLoggedIn &&
+                    settingsViewModel.uiState.value.notifyWorkBookingChanges
+                ) {
+                    maybeRequestNotificationPermission()
+                }
                 if (currentTab == MainTab.INCOME) {
                     incomeViewModel.refreshIfNeeded()
                 }
@@ -342,6 +348,8 @@ class MainActivity : AppCompatActivity() {
                 headerErrorOverride = "Ошибка входа"
                 renderTopBar()
             }
+            SettingsUiEvent.RequestNotificationPermission ->
+                requestNotificationPermissionIfNeeded()
         }
     }
 
@@ -428,6 +436,12 @@ class MainActivity : AppCompatActivity() {
             updateNotificationBanner()
             return
         }
+        requestNotificationPermissionIfNeeded()
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (AndroidGradeNotifier.hasPermission(this)) return
         if (!appPrefs.notificationPermissionPrompted ||
             shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
         ) {
@@ -440,10 +454,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun canPromptNotifications(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            gradesViewModel.uiState.value.hasCredentials &&
+    private fun canPromptNotifications(): Boolean {
+        val settingsState = settingsViewModel.uiState.value
+        val hasNotifiableSource = gradesViewModel.uiState.value.hasCredentials ||
+            (settingsState.isLoggedIn && settingsState.notifyWorkBookingChanges)
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            hasNotifiableSource &&
             !AndroidGradeNotifier.hasPermission(this)
+    }
 
     private fun launchNotificationPermissionPrompt() {
         appPrefs.notificationPermissionPrompted = true
@@ -466,9 +484,15 @@ class MainActivity : AppCompatActivity() {
         private const val EXTRA_OPEN_TAB = "open_tab"
         private const val KEY_SELECTED_TAB = "selected_tab"
 
+        fun openScheduleIntent(context: android.content.Context): Intent =
+            openTabIntent(context, MainTab.SCHEDULE)
+
         fun openGradesIntent(context: android.content.Context): Intent =
+            openTabIntent(context, MainTab.GRADES)
+
+        private fun openTabIntent(context: android.content.Context, tab: MainTab): Intent =
             Intent(context, MainActivity::class.java).apply {
-                putExtra(EXTRA_OPEN_TAB, MainTab.GRADES.name)
+                putExtra(EXTRA_OPEN_TAB, tab.name)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
