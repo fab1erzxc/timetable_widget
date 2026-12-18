@@ -2,7 +2,7 @@
 
 Документ для новой сессии ИИ-агента. Здесь всё, что уже сделано, где лежит, что проверено и что осталось. Секретов (паролей/токенов) здесь нет.
 
-Дата среза: 2026-12-19. Версия APK: **2.1.0** (`versionCode 13`, по спеке `0003` закрыты **все тикеты `01–07`**: GitHub Actions CI, пакет фиксов стабильности, `BackgroundSyncCoordinator`, уведомления об изменениях рабочих Записей, напоминания «пора выходить на работу», плавающее вечернее превью/расписание сна и калькулятор целевых баллов по курсу FIU; релизный коммит/тег ещё не выпускались). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`.
+Дата среза: 2026-12-19. Версия APK: **2.2.0** (`versionCode 14`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`, `v2.2.0`) + ветка редизайна `redesign/glass`. Настроен GitHub Actions CI (`.github/workflows/android-ci.yml`).
 
 ---
 
@@ -41,6 +41,7 @@
 15. `v2.0.5`: все малые размеры (`1×2`, `1×3`, `1×4`, короткие широкие) рисуются одной `CompactCard` без времени конца и имени клиента; заголовок растёт и центрируется с высотой.
 16. `v2.0.7`: подготовительный рефакторинг (`0001-architecture-cleanup`) — выделены `*Screen`/`*ViewModel`, нарезка виджета, удалён режим `TWO_DAYS`.
 17. `v2.1.0`: реализованы тикеты `01–05` по спеке `0002-exams-grades-income` — нижняя 4-вкладочная навигация (`BottomNavigationView`), вкладка «Оценки» с шифрованными кредами Final в `SecurePrefs` и уведомлениями об изменениях оценок, раздел «Доход» (`2 нед` / `Месяц`, Факт vs Прогноз), а также экзамены (`exams.json`, ручной ввод/JSON-импорт, метка `Экзамен` и скрытие регулярных занятий в день экзамена). Тикет `06` (живой источник экзаменов Final) запаркован до сессии.
+18. `v2.2.0`: реализованы все тикеты `01–07` по спеке `0003-stability-notifications-sleep-grade-calc` (+ пост-ревью фиксы) — GitHub Actions CI, пакет фиксов стабильности (`lastSuccessfulSync`, `authMutex`, `CancellationException`, `ScheduleEvent.isCanceled`, `' '` и `'T'` в Final), единый `BackgroundSyncCoordinator`, 3 новых типа уведомлений (дифф Записей Sonline на 7 дней, напоминание «пора выходить на работу» за 20 мин с порогом перерыва 1 ч и защитой от запоздалых/дублирующих алармов, плавающий вечерний превью + расписание сна с потолком `22:00`) и калькулятор целевых баллов по курсу по официальной шкале FIU с пресетами локальной Развесовки.
 
 ---
 
@@ -74,8 +75,8 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **148 unit-тестов** (`CourseGradeCalculatorTest`: 7; `ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 3; `FiuGradeScaleTest`: 3; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleNotificationPlannerTest`: 15; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 6; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 6; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `WorkBookingChangeTrackerTest`: 4; `WorkBookingDiffDetectorTest`: 6; `AndroidEveningPreviewNotifierTest`: 3; `AndroidWorkBookingNotifierTest`: 3; `AndroidWorkDepartureNotifierTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 4; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 9; `SettingsViewModelTest`: 13; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 4; `BackgroundSyncCoordinatorTest`: 6; `RefreshSchedulerTest`: 3).
-* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.1.0`, `versionCode 13`).
+* `testDebugUnitTest` — успешно: **151 unit-тест** (`CourseGradeCalculatorTest`: 8; `ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 3; `FiuGradeScaleTest`: 3; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleNotificationPlannerTest`: 17; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 6; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 6; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `WorkBookingChangeTrackerTest`: 4; `WorkBookingDiffDetectorTest`: 6; `AndroidEveningPreviewNotifierTest`: 3; `AndroidWorkBookingNotifierTest`: 3; `AndroidWorkDepartureNotifierTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 4; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 9; `SettingsViewModelTest`: 13; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 4; `BackgroundSyncCoordinatorTest`: 6; `RefreshSchedulerTest`: 3).
+* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.2.0`, `versionCode 14`).
 
 ---
 
@@ -88,6 +89,7 @@ MainActivity (оболочка: insets, шапка статуса, 4 вклад�
   ├─ Вкладка «Доход» (`ui/income/IncomeScreen.kt` + `IncomeViewModel.kt`): периоды `2 нед` / `Месяц`, Фактический доход и Прогноз дохода по доле мастера (`IncomeRepository` / `IncomeCalculator`)
   └─ Вкладка «Настройки» (`ui/settings/SettingsScreen.kt` + `SettingsViewModel.kt`, ViewBinding):
        ├─ Виджет и обновление: режим, интервал (15/30/60/120 м), тумблер имён клиентов
+       ├─ Уведомления и сон: изменения Записей, выход на работу (минуты + точный будильник), плавающий вечерний превью и расписание сна
        ├─ Sonline: логин/выход, скрытие формы после входа, выбор салона, доля мастера %
        ├─ Final: логин/пароль (в `SecurePrefs`), MaterialDatePicker для дат семестра, «Загрузить расписание» (через StudySource.syncFromFinal)
        └─ Учебный JSON и Экзамены: импорт / экспорт / сброс, ручной ввод и импорт `exams.json`
@@ -297,9 +299,9 @@ $env:JAVA_HOME = '<path-to-jdk-21>'
 
 APK: `app\build\outputs\apk\debug\app-debug.apk`.
 
-Установка: перекинуть APK на телефон и нажать; ADB не обязателен. `versionCode 13` (`2.1.0`) обновляет поставленные ранее `1.0`–`2.0.7` без потери данных.
+Установка: перекинуть APK на телефон и нажать; ADB не обязателен. `versionCode 14` (`2.2.0`) обновляет поставленные ранее `1.0`–`2.1.0` без потери данных.
 
-Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`. Каталоги `analysis/`, `tools/gradle-*`, `tools/jadx*`, `probe_out/`, `final_probe_out/`, `FIU app SRC/`, `*.log` — в `.gitignore`, в истории их нет.
+Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`, `v2.2.0`) + ветка редизайна `redesign/glass`. Каталоги `analysis/`, `tools/gradle-*`, `tools/jadx*`, `probe_out/`, `final_probe_out/`, `FIU app SRC/`, `*.log` — в `.gitignore`, в истории их нет.
 
 ### Инструменты анализа (в `tools/`, `analysis/`)
 
@@ -404,7 +406,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0003-stability-notifications-sleep-grade-calc.md`, `docs/future-work.md` и `docs/HANDOFF.md`. По спеке `0003` закрыты все тикеты `01–07` в `main` (148 unit-тестов зелёные, debug APK собран; релизный тег/бамп версии ещё не сделаны). Тикет `06` спеки `0002` (живой источник экзаменов Final) запаркован до открытия экзаменационной сессии. Не повторяй реверс Sonline/Final — API восстановлены.
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/future-work.md` и `docs/HANDOFF.md`. Текущий релиз — `v2.2.0` (`versionCode 14`, 151 JVM unit-тест, GitHub Actions CI зелёный; спека `0003` полностью выполнена). Открытых багов в `future-work.md` нет; до открытия экзаменационной сессии Final запаркованы объединение `FinalApi`, живой источник экзаменов (тикет `06` спеки `0002`) и упрощённый радар экзаменов. Не повторяй реверс Sonline/Final — API восстановлены.
 
 ### Порядок работы
 
@@ -460,3 +462,4 @@ python tools\final_probe.py --student <login>
 * **Компактная карточка (v2.0.5):** все малые размеры (`1×2`, `1×3`, `1×4` и короткие широкие плитки) рисуются одной `CompactCard`: `точка · время начала · отсчёт` и название в 1–3 строки (13→17sp), без времени конца и без имени клиента; на высоте ≥ 100dp заголовок центрируется. Раньше `1×2` укладывал всё в одну строку и резал название до «Ст…», а `1×3`/`1×4` дорисовывали день/место и список «Далее» — пользователь это забраковал.
 * **Архитектурные решения и рефакторинг (2026-12-09):** остаёмся на XML Views + `ViewModel` без Compose в приложении ([ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md)) и без Room ([ADR-0002](adr/0002-json-and-prefs-without-room.md)). Подготовительный рефакторинг по спеке [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) завершён (тикеты 01–05): удалён режим `TWO_DAYS` (`День` показывает «Сегодня» + «Завтра»), `TimetableWidget` разбит на тематические файлы, `FinalApi` убран из UI, `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`, обе вкладки вынесены в `ScheduleScreen`/`ScheduleViewModel` и `SettingsScreen`/`SettingsViewModel` с JVM-тестами, а `MainActivity` сведена к тонкой оболочке.
 * **Релиз v2.1.0 (2026-12-10):** выполнены тикеты `01–05` спеки [0002-exams-grades-income.md](specs/0002-exams-grades-income.md) — нижняя 4-вкладочная навигация, вкладка «Оценки» с уведомлениями и хранением доступа Final в `SecurePrefs`, вкладка «Доход» с периодами `2 нед`/`Месяц` (Факт/Прогноз по `discount_price`, кэш `income_history.json`) и раздел «Экзамены» (`exams.json`, скрытие регулярных занятий в день экзамена, ручной ввод и JSON-импорт, метка `Экзамен` в приложении и виджете). Тикет `06` (живой источник экзаменов Final) запаркован до сессии.
+* **Релиз v2.2.0 (2026-12-19):** выполнены все тикеты `01–07` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) + пост-ревью фиксы — GitHub Actions CI, закрытие всего пакета багов `future-work` 2.1–2.7, `BackgroundSyncCoordinator`, 3 новых вида уведомлений (дифф Записей Sonline на 7 дней, напоминание о выходе на работу за 20 мин с перерывом ≥ 1 ч и защитой от запоздалых/дублирующих алармов, плавающий вечерний превью/сон с потолком `22:00`) и калькулятор целевых баллов по курсу на официальной шкале FIU с локальной Развесовкой (включая `Locale.ROOT` и авто-снятие пометки `treatAsUngraded` при появлении реального балла из СИС).
