@@ -2,7 +2,7 @@
 
 Документ для новой сессии ИИ-агента. Здесь всё, что уже сделано, где лежит, что проверено и что осталось. Секретов (паролей/токенов) здесь нет.
 
-Дата среза: 2026-12-19. Версия APK: **2.1.0** (`versionCode 13`, по спеке `0003` закрыты тикеты `01–06`: GitHub Actions CI, пакет фиксов стабильности, `BackgroundSyncCoordinator`, уведомления об изменениях рабочих Записей, напоминания «пора выходить на работу» и плавающее вечернее превью/расписание сна; следующий — тикет `07`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`.
+Дата среза: 2026-12-19. Версия APK: **2.1.0** (`versionCode 13`, по спеке `0003` закрыты **все тикеты `01–07`**: GitHub Actions CI, пакет фиксов стабильности, `BackgroundSyncCoordinator`, уведомления об изменениях рабочих Записей, напоминания «пора выходить на работу», плавающее вечернее превью/расписание сна и калькулятор целевых баллов по курсу FIU; релизный коммит/тег ещё не выпускались). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`.
 
 ---
 
@@ -74,7 +74,7 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **137 unit-тестов** (`ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 3; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleNotificationPlannerTest`: 15; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 6; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 6; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `WorkBookingChangeTrackerTest`: 4; `WorkBookingDiffDetectorTest`: 6; `AndroidEveningPreviewNotifierTest`: 3; `AndroidWorkBookingNotifierTest`: 3; `AndroidWorkDepartureNotifierTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 3; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 9; `SettingsViewModelTest`: 13; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 4; `BackgroundSyncCoordinatorTest`: 6; `RefreshSchedulerTest`: 3).
+* `testDebugUnitTest` — успешно: **148 unit-тестов** (`CourseGradeCalculatorTest`: 7; `ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 3; `FiuGradeScaleTest`: 3; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleNotificationPlannerTest`: 15; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 6; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 6; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `WorkBookingChangeTrackerTest`: 4; `WorkBookingDiffDetectorTest`: 6; `AndroidEveningPreviewNotifierTest`: 3; `AndroidWorkBookingNotifierTest`: 3; `AndroidWorkDepartureNotifierTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 4; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 9; `SettingsViewModelTest`: 13; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 4; `BackgroundSyncCoordinatorTest`: 6; `RefreshSchedulerTest`: 3).
 * APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.1.0`, `versionCode 13`).
 
 ---
@@ -84,7 +84,7 @@
 ```
 MainActivity (оболочка: insets, шапка статуса, 4 вкладки BottomNavigationView, SAF)
   ├─ Вкладка «Расписание» (`ui/schedule/ScheduleScreen.kt` + `ScheduleViewModel.kt`, ViewBinding): День (Сегодня + Завтра) / Неделя, фильтр Все / Учёба / Работа, Экзамены, баннер настройки, одноразовые ошибки обновления
-  ├─ Вкладка «Оценки» (`ui/grades/GradesScreen.kt` + `GradesViewModel.kt`): сводка GANO/семестра, карточки курсов, уведомления об изменениях (`GradeDiffDetector` + `AndroidGradeNotifier`)
+  ├─ Вкладка «Оценки» (`ui/grades/GradesScreen.kt` + `GradesViewModel.kt` + `CourseCalculatorDialog.kt`): сводка GANO/семестра, карточки курсов, калькулятор целевых баллов FIU (`FiuGradeScale`, `CourseGradeCalculator`, `CourseWeightsStore`), уведомления об изменениях (`GradeDiffDetector` + `AndroidGradeNotifier`)
   ├─ Вкладка «Доход» (`ui/income/IncomeScreen.kt` + `IncomeViewModel.kt`): периоды `2 нед` / `Месяц`, Фактический доход и Прогноз дохода по доле мастера (`IncomeRepository` / `IncomeCalculator`)
   └─ Вкладка «Настройки» (`ui/settings/SettingsScreen.kt` + `SettingsViewModel.kt`, ViewBinding):
        ├─ Виджет и обновление: режим, интервал (15/30/60/120 м), тумблер имён клиентов
@@ -330,7 +330,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 Триаж всех найденных багов и точек роста — [future-work.md](future-work.md). Важное для планирования:
 
 * **Раздел 1 (🔴)** — закрыт (плюс шов `mergeWeek` из 3.1 и фильтр `recentPast` из 2.9): рабочие записи сохраняются из кэша при сбое сети и после полуночи; работает будильник полночи `AlarmManager.setAndAllowWhileIdle` и локальный `publish()` в `TimeChangeReceiver` до сети; `canceled`-исключения отменяют регулярные пары по `date` + `start` (или весь день при пустом `start`); отменённые записи не занимают `Hero`; `JSONObject.text` и `TimeUtils.normalizeHhmm` защищают от `"null"` и `"9:00"`. На телефоне стоит прогнать чек-лист из раздела 5 [future-work.md](future-work.md).
-* **Раздел 2 (🟡)** — закрыт в тикете `02` спеки `0003`; также выполнены тикеты `03–06` (`BackgroundSyncCoordinator`, уведомления об изменениях рабочих Записей, выход на работу и плавающее вечернее превью/сон). Следующий и последний в очереди — тикет `07` (калькулятор баллов по курсу FIU) спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md).
+* **Раздел 2 (🟡)** — полностью закрыт: выполнены все тикеты `01–07` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) (CI, фиксы стабильности, `BackgroundSyncCoordinator`, уведомления об изменениях рабочих Записей, выход на работу, плавающее вечернее превью/сон и калькулятор баллов по курсу FIU). Осталось прогнать ручную проверку на телефоне и при желании выпустить релизный тег/версию.
 * **Раздел 3 (⚪)** — рефакторинги, которые сознательно **не** делаем («объединить модуль синка» и т.п.). Если следующая сессия захочет начать с архитектуры — там ответ с обоснованием.
 
 ### Отложено: `bus-tracker`
@@ -404,7 +404,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0003-stability-notifications-sleep-grade-calc.md`, `docs/future-work.md` и `docs/HANDOFF.md`. По спеке `0003` закрыты тикеты `01–06`; оставшийся тикет `07` (калькулятор баллов по курсу FIU) лежит в `.scratch/stability-notifications-sleep-grade-calc/issues/`. Тикет `06` спеки `0002` (живой источник экзаменов Final) запаркован до открытия экзаменационной сессии. Не повторяй реверс Sonline/Final — API восстановлены.
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0003-stability-notifications-sleep-grade-calc.md`, `docs/future-work.md` и `docs/HANDOFF.md`. По спеке `0003` закрыты все тикеты `01–07` в `main` (148 unit-тестов зелёные, debug APK собран; релизный тег/бамп версии ещё не сделаны). Тикет `06` спеки `0002` (живой источник экзаменов Final) запаркован до открытия экзаменационной сессии. Не повторяй реверс Sonline/Final — API восстановлены.
 
 ### Порядок работы
 
