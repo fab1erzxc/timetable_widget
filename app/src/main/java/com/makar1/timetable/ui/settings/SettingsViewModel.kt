@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ExamEntry
 import com.makar1.timetable.data.ExamRepository
 import com.makar1.timetable.data.ExamStore
@@ -52,6 +53,7 @@ interface RefreshSchedulerClient {
     fun scheduleInterval(minutes: Long)
     fun scheduleMidnight()
     fun scheduleWorkDeparture() {}
+    fun scheduleEveningPreview() {}
 }
 
 data class ExamDraft(
@@ -82,6 +84,11 @@ data class SettingsUiState(
     val notifyWorkBookingChanges: Boolean = true,
     val notifyWorkDeparture: Boolean = true,
     val workDepartureLeadMinutes: Int = WorkDepartureSettings.DEFAULT_LEAD_MINUTES,
+    val notifyEveningPreview: Boolean = true,
+    val eveningSleepMinutes: Int = EveningPreviewSettings.DEFAULT_SLEEP_MINUTES,
+    val eveningMorningPrepMinutes: Int = EveningPreviewSettings.DEFAULT_MORNING_PREP_MINUTES,
+    val eveningWindDownMinutes: Int = EveningPreviewSettings.DEFAULT_WIND_DOWN_MINUTES,
+    val eveningCutoffMinutes: Int = EveningPreviewSettings.DEFAULT_CUTOFF_MINUTES,
     val canScheduleExactAlarms: Boolean = true,
     val masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     val isLoggedIn: Boolean = false,
@@ -201,6 +208,75 @@ class SettingsViewModel(
         _uiState.update { it.copy(workDepartureLeadMinutes = parsed) }
         refreshScheduler.scheduleWorkDeparture()
         _events.trySend(SettingsUiEvent.ShowToast("Напоминание за $parsed мин до записи"))
+    }
+
+    fun setNotifyEveningPreview(checked: Boolean) {
+        if (settings.notifyEveningPreview != checked) {
+            settings.notifyEveningPreview = checked
+            _uiState.update {
+                it.copy(
+                    notifyEveningPreview = checked,
+                    canScheduleExactAlarms = canScheduleExactAlarms()
+                )
+            }
+            refreshScheduler.scheduleEveningPreview()
+            if (checked) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
+        }
+    }
+
+    fun updateEveningPreviewSettings(
+        sleepHoursRaw: String,
+        morningPrepMinutesRaw: String,
+        windDownHoursRaw: String,
+        cutoffRaw: String
+    ) {
+        val sleepMinutes = EveningPreviewSettings.parseHoursToMinutes(
+            raw = sleepHoursRaw,
+            minMinutes = EveningPreviewSettings.MIN_SLEEP_MINUTES,
+            maxMinutes = EveningPreviewSettings.MAX_SLEEP_MINUTES
+        )
+        if (sleepMinutes == null) {
+            _events.trySend(SettingsUiEvent.ShowToast("Сон: укажите от 4 до 12 часов"))
+            return
+        }
+        val morningPrepMinutes = morningPrepMinutesRaw.trim().toIntOrNull()?.takeIf {
+            it in EveningPreviewSettings.MIN_MORNING_PREP_MINUTES..EveningPreviewSettings.MAX_MORNING_PREP_MINUTES
+        }
+        if (morningPrepMinutes == null) {
+            _events.trySend(SettingsUiEvent.ShowToast("Утренние сборы: укажите от 0 до 240 минут"))
+            return
+        }
+        val windDownMinutes = EveningPreviewSettings.parseHoursToMinutes(
+            raw = windDownHoursRaw,
+            minMinutes = EveningPreviewSettings.MIN_WIND_DOWN_MINUTES,
+            maxMinutes = EveningPreviewSettings.MAX_WIND_DOWN_MINUTES
+        )
+        if (windDownMinutes == null) {
+            _events.trySend(SettingsUiEvent.ShowToast("Запас до отбоя: укажите от 0 до 4 часов"))
+            return
+        }
+        val cutoffMinutes = EveningPreviewSettings.parseCutoff(cutoffRaw)
+        if (cutoffMinutes == null) {
+            _events.trySend(SettingsUiEvent.ShowToast("Потолок вечера: формат ЧЧ:ММ (18:00–23:59)"))
+            return
+        }
+
+        settings.eveningSleepMinutes = sleepMinutes
+        settings.eveningMorningPrepMinutes = morningPrepMinutes
+        settings.eveningWindDownMinutes = windDownMinutes
+        settings.eveningCutoffMinutes = cutoffMinutes
+        _uiState.update {
+            it.copy(
+                eveningSleepMinutes = sleepMinutes,
+                eveningMorningPrepMinutes = morningPrepMinutes,
+                eveningWindDownMinutes = windDownMinutes,
+                eveningCutoffMinutes = cutoffMinutes
+            )
+        }
+        refreshScheduler.scheduleEveningPreview()
+        _events.trySend(SettingsUiEvent.ShowToast("Настройки вечернего уведомления сохранены"))
     }
 
     fun startEditingAccount() {
@@ -529,6 +605,11 @@ class SettingsViewModel(
                 notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
                 notifyWorkDeparture = settings.notifyWorkDeparture,
                 workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
+                notifyEveningPreview = settings.notifyEveningPreview,
+                eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
+                eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
+                eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
+                eveningCutoffMinutes = EveningPreviewSettings.clampCutoffMinutes(settings.eveningCutoffMinutes),
                 canScheduleExactAlarms = nowExact,
                 masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
                 editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
@@ -540,6 +621,7 @@ class SettingsViewModel(
         }
         if (prevExact != nowExact) {
             refreshScheduler.scheduleWorkDeparture()
+            refreshScheduler.scheduleEveningPreview()
         }
         val state = _uiState.value
         if (state.isLoggedIn && state.places.isEmpty()) {
@@ -595,6 +677,11 @@ class SettingsViewModel(
             notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
             notifyWorkDeparture = settings.notifyWorkDeparture,
             workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
+            notifyEveningPreview = settings.notifyEveningPreview,
+            eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
+            eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
+            eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
+            eveningCutoffMinutes = EveningPreviewSettings.clampCutoffMinutes(settings.eveningCutoffMinutes),
             canScheduleExactAlarms = canScheduleExactAlarms(),
             masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
             isLoggedIn = loggedIn,
@@ -649,6 +736,7 @@ class SettingsViewModel(
                     override fun scheduleInterval(minutes: Long) = RefreshScheduler.schedule(app, minutes)
                     override fun scheduleMidnight() = RefreshScheduler.rescheduleAllAlarms(app)
                     override fun scheduleWorkDeparture() = RefreshScheduler.scheduleWorkDeparture(app)
+                    override fun scheduleEveningPreview() = RefreshScheduler.scheduleEveningPreview(app)
                 }
                 return SettingsViewModel(
                     scheduleRepo = ScheduleRepository(app),

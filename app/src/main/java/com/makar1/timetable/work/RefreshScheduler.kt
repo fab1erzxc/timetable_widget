@@ -28,13 +28,16 @@ object RefreshScheduler {
     private const val IMMEDIATE_WORK = "timetable-refresh-now"
     private const val MIDNIGHT_REQUEST_CODE = 1001
     private const val WORK_DEPARTURE_REQUEST_CODE = 1002
+    private const val EVENING_PREVIEW_REQUEST_CODE = 1003
     internal const val ACTION_MIDNIGHT = "com.makar1.timetable.action.MIDNIGHT_REFRESH"
     internal const val ACTION_WORK_DEPARTURE = "com.makar1.timetable.action.WORK_DEPARTURE_REMINDER"
+    internal const val ACTION_EVENING_PREVIEW = "com.makar1.timetable.action.EVENING_PREVIEW"
     internal const val EXTRA_EVENT_ID = "extra_event_id"
     internal const val EXTRA_TITLE = "extra_title"
     internal const val EXTRA_CLIENT = "extra_client"
     internal const val EXTRA_START = "extra_start"
     internal const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
+    internal const val EXTRA_TARGET_DATE = "extra_target_date"
 
     fun schedule(context: Context, minutes: Long = AppPrefs(context).intervalMinutes) {
         val interval = minutes.coerceIn(15L, 360L)
@@ -73,6 +76,7 @@ object RefreshScheduler {
     fun rescheduleAllAlarms(context: Context, snapshot: WidgetSnapshot? = null) {
         scheduleMidnight(context)
         scheduleWorkDeparture(context, snapshot)
+        scheduleEveningPreview(context, snapshot)
     }
 
     /**
@@ -147,6 +151,54 @@ object RefreshScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         scheduleWakeAlarm(alarmManager, next.triggerAtMillis, pi)
+    }
+
+    /**
+     * Arms (or cancels) today's floating evening preview / bedtime alarm using
+     * [ScheduleNotificationPlanner]. Stays silent when disabled or tomorrow has no active events.
+     */
+    fun scheduleEveningPreview(context: Context, snapshot: WidgetSnapshot? = null) {
+        val app = context.applicationContext
+        val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
+        val prefs = AppPrefs(app)
+        val settings = prefs.eveningPreviewSettings()
+
+        val baseIntent = Intent(app, EveningPreviewReceiver::class.java).setAction(ACTION_EVENING_PREVIEW)
+        if (!settings.enabled) {
+            cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
+        if (effectiveSnapshot == null) {
+            cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val tzId = effectiveSnapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
+        val zone = TimeUtils.zone(tzId)
+        val preview = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = effectiveSnapshot,
+            settings = settings,
+            now = ZonedDateTime.now(zone),
+            lastNotifiedDate = prefs.lastEveningPreviewNotifiedDate
+        )
+        if (preview == null) {
+            cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val alarmIntent = Intent(app, EveningPreviewReceiver::class.java)
+            .setAction(ACTION_EVENING_PREVIEW)
+            .putExtra(EXTRA_TARGET_DATE, preview.targetDate.toString())
+
+        val pi = PendingIntent.getBroadcast(
+            app,
+            EVENING_PREVIEW_REQUEST_CODE,
+            alarmIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleWakeAlarm(alarmManager, preview.triggerAtMillis, pi)
     }
 
     private fun scheduleWakeAlarm(alarmManager: AlarmManager, triggerAtMillis: Long, pi: PendingIntent) {

@@ -1,8 +1,12 @@
 package com.makar1.timetable.data
 
 import java.time.Duration
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import kotlin.math.roundToInt
 
 data class WorkDepartureSettings(
     val enabled: Boolean = true,
@@ -33,6 +37,101 @@ data class WorkDepartureReminder(
     val triggerAtMillis: Long get() = triggerAt.toInstant().toEpochMilli()
 }
 
+data class EveningPreviewSettings(
+    val enabled: Boolean = true,
+    val sleepMinutes: Int = DEFAULT_SLEEP_MINUTES,
+    val morningPrepMinutes: Int = DEFAULT_MORNING_PREP_MINUTES,
+    val windDownMinutes: Int = DEFAULT_WIND_DOWN_MINUTES,
+    val cutoffMinutesOfDay: Int = DEFAULT_CUTOFF_MINUTES
+) {
+    val effectiveSleepMinutes: Int
+        get() = clampSleepMinutes(sleepMinutes)
+
+    val effectiveMorningPrepMinutes: Int
+        get() = clampMorningPrepMinutes(morningPrepMinutes)
+
+    val effectiveWindDownMinutes: Int
+        get() = clampWindDownMinutes(windDownMinutes)
+
+    val effectiveCutoffMinutes: Int
+        get() = clampCutoffMinutes(cutoffMinutesOfDay)
+
+    val cutoffTime: LocalTime
+        get() = LocalTime.of(effectiveCutoffMinutes / 60, effectiveCutoffMinutes % 60)
+
+    companion object {
+        const val DEFAULT_SLEEP_MINUTES = 8 * 60
+        const val MIN_SLEEP_MINUTES = 4 * 60
+        const val MAX_SLEEP_MINUTES = 12 * 60
+
+        const val DEFAULT_MORNING_PREP_MINUTES = 60
+        const val MIN_MORNING_PREP_MINUTES = 0
+        const val MAX_MORNING_PREP_MINUTES = 4 * 60
+
+        const val DEFAULT_WIND_DOWN_MINUTES = 2 * 60
+        const val MIN_WIND_DOWN_MINUTES = 0
+        const val MAX_WIND_DOWN_MINUTES = 4 * 60
+
+        const val DEFAULT_CUTOFF_MINUTES = 22 * 60
+        const val MIN_CUTOFF_MINUTES = 18 * 60
+        const val MAX_CUTOFF_MINUTES = 23 * 60 + 59
+
+        fun clampSleepMinutes(value: Int): Int =
+            value.coerceIn(MIN_SLEEP_MINUTES, MAX_SLEEP_MINUTES)
+
+        fun clampMorningPrepMinutes(value: Int): Int =
+            value.coerceIn(MIN_MORNING_PREP_MINUTES, MAX_MORNING_PREP_MINUTES)
+
+        fun clampWindDownMinutes(value: Int): Int =
+            value.coerceIn(MIN_WIND_DOWN_MINUTES, MAX_WIND_DOWN_MINUTES)
+
+        fun clampCutoffMinutes(value: Int): Int =
+            value.coerceIn(MIN_CUTOFF_MINUTES, MAX_CUTOFF_MINUTES)
+
+        fun formatCutoff(minutesOfDay: Int): String {
+            val clamped = clampCutoffMinutes(minutesOfDay)
+            return "%02d:%02d".format(clamped / 60, clamped % 60)
+        }
+
+        fun parseCutoff(raw: String): Int? {
+            val trimmed = raw.trim()
+            val parts = trimmed.split(':')
+            if (parts.size != 2) return null
+            val hour = parts[0].toIntOrNull() ?: return null
+            val minute = parts[1].toIntOrNull() ?: return null
+            if (hour !in 0..23 || minute !in 0..59) return null
+            val total = hour * 60 + minute
+            return total.takeIf { it in MIN_CUTOFF_MINUTES..MAX_CUTOFF_MINUTES }
+        }
+
+        fun formatHours(minutes: Int): String {
+            val hours = minutes / 60.0
+            val formatted = "%.2f".format(java.util.Locale.US, hours)
+            return formatted.trimEnd('0').trimEnd('.')
+        }
+
+        fun parseHoursToMinutes(raw: String, minMinutes: Int, maxMinutes: Int): Int? {
+            val normalized = raw.trim().replace(',', '.')
+            val hours = normalized.toDoubleOrNull() ?: return null
+            if (!hours.isFinite()) return null
+            val minutes = (hours * 60.0).roundToInt()
+            return minutes.takeIf { it in minMinutes..maxMinutes }
+        }
+    }
+}
+
+data class EveningSleepPreview(
+    val targetDate: LocalDate,
+    val triggerAt: ZonedDateTime,
+    val firstEvent: ScheduleEvent,
+    val events: List<ScheduleEvent>,
+    val bedtime: LocalTime?
+) {
+    val eventCount: Int get() = events.size
+    val includeSleepAdvice: Boolean get() = bedtime != null
+    val triggerAtMillis: Long get() = triggerAt.toInstant().toEpochMilli()
+}
+
 /**
  * Pure domain planner that computes upcoming local notification triggers from a [WidgetSnapshot].
  */
@@ -44,6 +143,98 @@ object ScheduleNotificationPlanner {
         now: ZonedDateTime
     ): WorkDepartureReminder? =
         planWorkDepartures(snapshot, settings, now).firstOrNull()
+
+    private const val EVENING_EARLY_FIRE_TOLERANCE_MINUTES = 2L
+
+    /**
+     * Computes today's floating evening preview trigger for tomorrow's non-canceled events.
+     * Returns `null` when disabled, when tomorrow has no non-canceled events, when today's
+     * preview for tomorrow was already delivered ([lastNotifiedDate]), or when the trigger
+     * time has already passed relative to [now].
+     */
+    fun planEveningSleepPreview(
+        snapshot: WidgetSnapshot,
+        settings: EveningPreviewSettings,
+        now: ZonedDateTime,
+        lastNotifiedDate: String? = null
+    ): EveningSleepPreview? {
+        if (!settings.enabled) return null
+        val targetDate = now.toLocalDate().plusDays(1)
+        if (lastNotifiedDate == targetDate.toString()) return null
+        val preview = buildEveningSleepPreviewForDate(snapshot, settings, targetDate, now.zone)
+            ?: return null
+        return preview.takeIf { it.triggerAt.isAfter(now) }
+    }
+
+    /**
+     * Validates and builds the evening preview when the scheduled alarm fires at [now].
+     * Rejects stale alarms delayed past midnight into [expectedTargetDate], duplicate deliveries
+     * for [lastNotifiedDate], and alarms that woke up too early because schedule/settings moved
+     * the trigger later.
+     */
+    fun resolveDueEveningSleepPreview(
+        snapshot: WidgetSnapshot,
+        settings: EveningPreviewSettings,
+        expectedTargetDate: LocalDate?,
+        now: ZonedDateTime,
+        lastNotifiedDate: String? = null
+    ): EveningSleepPreview? {
+        if (!settings.enabled) return null
+        val tomorrow = now.toLocalDate().plusDays(1)
+        if (expectedTargetDate != null && expectedTargetDate != tomorrow) return null
+        if (lastNotifiedDate == tomorrow.toString()) return null
+        val preview = buildEveningSleepPreviewForDate(snapshot, settings, tomorrow, now.zone)
+            ?: return null
+        val earliestAllowed = preview.triggerAt.minusMinutes(EVENING_EARLY_FIRE_TOLERANCE_MINUTES)
+        return preview.takeIf { !now.isBefore(earliestAllowed) }
+    }
+
+    /**
+     * Builds the evening preview for [targetDate] against the latest [snapshot], without checking
+     * whether `triggerAt` is still in the future. Used by the alarm receiver when the alarm fires
+     * to verify tomorrow still has active events and to render up-to-date schedule/bedtime info.
+     */
+    fun buildEveningSleepPreviewForDate(
+        snapshot: WidgetSnapshot,
+        settings: EveningPreviewSettings,
+        targetDate: LocalDate,
+        zone: ZoneId
+    ): EveningSleepPreview? {
+        if (!settings.enabled) return null
+        val activeEvents = resolveEventsForDate(snapshot, targetDate)
+            .filter { !it.isCanceled && it.startDateTime() != null }
+            .sortedWith(
+                compareBy<ScheduleEvent> { it.startDateTime() }
+                    .thenBy { it.endDateTime() ?: it.startDateTime() }
+                    .thenBy { it.id }
+            )
+        if (activeEvents.isEmpty()) return null
+
+        val firstEvent = activeEvents.first()
+        val firstStart = firstEvent.startDateTime()!!
+        val bedtimeDateTime = firstStart
+            .minusMinutes(settings.effectiveMorningPrepMinutes.toLong())
+            .minusMinutes(settings.effectiveSleepMinutes.toLong())
+        val floatingTrigger = bedtimeDateTime
+            .minusMinutes(settings.effectiveWindDownMinutes.toLong())
+            .atZone(zone)
+        val cutoffDateTime = targetDate
+            .minusDays(1)
+            .atTime(settings.cutoffTime)
+            .atZone(zone)
+
+        val includeSleepAdvice = !floatingTrigger.isAfter(cutoffDateTime)
+        val triggerAt = if (includeSleepAdvice) floatingTrigger else cutoffDateTime
+        val bedtime = if (includeSleepAdvice) bedtimeDateTime.toLocalTime() else null
+
+        return EveningSleepPreview(
+            targetDate = targetDate,
+            triggerAt = triggerAt,
+            firstEvent = firstEvent,
+            events = activeEvents,
+            bedtime = bedtime
+        )
+    }
 
     /**
      * Verifies that the scheduled work booking is still present, non-canceled, and unchanged
@@ -132,6 +323,16 @@ object ScheduleNotificationPlanner {
         val studyEnd = study.endDateTime()?.takeIf { !it.isBefore(studyStart) } ?: studyStart
         studyStart.isBefore(nextWorkStart) &&
             (studyEnd.isAfter(prevWorkEnd) || (!studyStart.isBefore(prevWorkEnd) && studyEnd == studyStart))
+    }
+
+    private fun resolveEventsForDate(snapshot: WidgetSnapshot, targetDate: LocalDate): List<ScheduleEvent> {
+        val targetDateStr = targetDate.toString()
+        if (snapshot.week.isNotEmpty()) {
+            return snapshot.week.firstOrNull { it.date == targetDateStr }?.events.orEmpty()
+        }
+        val fromTomorrow = snapshot.tomorrow.filter { it.startDateTime()?.toLocalDate() == targetDate }
+        if (fromTomorrow.isNotEmpty()) return fromTomorrow
+        return snapshot.events.filter { it.startDateTime()?.toLocalDate() == targetDate }
     }
 
     private fun resolveDays(snapshot: WidgetSnapshot): List<List<ScheduleEvent>> {

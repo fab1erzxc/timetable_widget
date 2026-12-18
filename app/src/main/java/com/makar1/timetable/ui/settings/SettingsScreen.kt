@@ -8,6 +8,7 @@ import androidx.fragment.app.FragmentManager
 import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.makar1.timetable.R
+import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ExamEntry
 import com.makar1.timetable.data.SonlinePlace
 import com.makar1.timetable.databinding.DialogAddExamBinding
@@ -33,6 +34,8 @@ class SettingsScreen(
     private val onNotifyWorkBookingsChanged: (Boolean) -> Unit,
     private val onNotifyWorkDepartureChanged: (Boolean) -> Unit,
     private val onWorkDepartureLeadSaved: (String) -> Unit,
+    private val onNotifyEveningPreviewChanged: (Boolean) -> Unit,
+    private val onEveningPreviewSaved: (sleepHours: String, morningPrepMinutes: String, windDownHours: String, cutoff: String) -> Unit,
     private val onEnableExactAlarmsClicked: () -> Unit,
     private val onWidgetHelpClicked: () -> Unit,
     private val onPlaceSelected: (SonlinePlace) -> Unit,
@@ -62,6 +65,10 @@ class SettingsScreen(
     private var lastSyncedFinalStudent: String? = null
     private var lastSyncedMasterShare: Int = -1
     private var lastSyncedWorkDepartureLead: Int = -1
+    private var lastSyncedEveningSleep: Int = -1
+    private var lastSyncedEveningMorningPrep: Int = -1
+    private var lastSyncedEveningWindDown: Int = -1
+    private var lastSyncedEveningCutoff: Int = -1
 
     init {
         binding.widgetModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -90,6 +97,19 @@ class SettingsScreen(
 
         binding.workDepartureLeadSaveButton.setOnClickListener {
             onWorkDepartureLeadSaved(binding.workDepartureLeadInput.text?.toString().orEmpty())
+        }
+
+        binding.notifyEveningPreviewSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotifyEveningPreviewChanged(checked)
+        }
+
+        binding.eveningPreviewSaveButton.setOnClickListener {
+            onEveningPreviewSaved(
+                binding.eveningSleepHoursInput.text?.toString().orEmpty(),
+                binding.eveningMorningPrepInput.text?.toString().orEmpty(),
+                binding.eveningWindDownInput.text?.toString().orEmpty(),
+                binding.eveningCutoffInput.text?.toString().orEmpty()
+            )
         }
 
         binding.enableExactAlarmsButton.setOnClickListener { onEnableExactAlarmsClicked() }
@@ -197,14 +217,50 @@ class SettingsScreen(
 
         binding.workDepartureOptionsGroup.visibility =
             if (state.notifyWorkDeparture) View.VISIBLE else View.GONE
+
+        if (binding.notifyEveningPreviewSwitch.isChecked != state.notifyEveningPreview) {
+            binding.notifyEveningPreviewSwitch.isChecked = state.notifyEveningPreview
+        }
+        binding.eveningPreviewOptionsGroup.visibility =
+            if (state.notifyEveningPreview) View.VISIBLE else View.GONE
+
         binding.exactAlarmPromptGroup.visibility =
-            if (state.notifyWorkDeparture && !state.canScheduleExactAlarms) View.VISIBLE else View.GONE
+            if ((state.notifyWorkDeparture || state.notifyEveningPreview) && !state.canScheduleExactAlarms) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         if (lastSyncedWorkDepartureLead != state.workDepartureLeadMinutes &&
             !binding.workDepartureLeadInput.hasFocus()
         ) {
             binding.workDepartureLeadInput.setText(state.workDepartureLeadMinutes.toString())
             lastSyncedWorkDepartureLead = state.workDepartureLeadMinutes
+        }
+
+        if (lastSyncedEveningSleep != state.eveningSleepMinutes &&
+            !binding.eveningSleepHoursInput.hasFocus()
+        ) {
+            binding.eveningSleepHoursInput.setText(EveningPreviewSettings.formatHours(state.eveningSleepMinutes))
+            lastSyncedEveningSleep = state.eveningSleepMinutes
+        }
+        if (lastSyncedEveningMorningPrep != state.eveningMorningPrepMinutes &&
+            !binding.eveningMorningPrepInput.hasFocus()
+        ) {
+            binding.eveningMorningPrepInput.setText(state.eveningMorningPrepMinutes.toString())
+            lastSyncedEveningMorningPrep = state.eveningMorningPrepMinutes
+        }
+        if (lastSyncedEveningWindDown != state.eveningWindDownMinutes &&
+            !binding.eveningWindDownInput.hasFocus()
+        ) {
+            binding.eveningWindDownInput.setText(EveningPreviewSettings.formatHours(state.eveningWindDownMinutes))
+            lastSyncedEveningWindDown = state.eveningWindDownMinutes
+        }
+        if (lastSyncedEveningCutoff != state.eveningCutoffMinutes &&
+            !binding.eveningCutoffInput.hasFocus()
+        ) {
+            binding.eveningCutoffInput.setText(EveningPreviewSettings.formatCutoff(state.eveningCutoffMinutes))
+            lastSyncedEveningCutoff = state.eveningCutoffMinutes
         }
     }
 

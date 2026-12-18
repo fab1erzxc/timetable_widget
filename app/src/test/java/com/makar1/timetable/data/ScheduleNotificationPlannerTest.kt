@@ -5,6 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -227,5 +228,236 @@ class ScheduleNotificationPlannerTest {
         )
         assertEquals(active, ScheduleNotificationPlanner.findActiveBooking(legacySnapshot, "w1", "${today}T14:00"))
         assertNull(ScheduleNotificationPlanner.findActiveBooking(legacySnapshot, "w2", "${today}T16:00"))
+    }
+
+    @Test
+    fun `plans floating evening preview with bedtime for early tomorrow start 08-30`() {
+        val tomorrow = today.plusDays(1)
+        val snapshot = snapshotOf(
+            mapOf(
+                1L to listOf(
+                    study("s1", date = tomorrow, startHm = "08:30", endHm = "10:00", title = "CS101"),
+                    work("w1", date = tomorrow, startHm = "15:00", endHm = "16:00")
+                )
+            )
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+
+        val preview = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshot,
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+
+        assertEquals(tomorrow, preview?.targetDate)
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 21, 30, 0, 0, zone), preview?.triggerAt)
+        assertEquals(LocalTime.of(23, 30), preview?.bedtime)
+        assertEquals(true, preview?.includeSleepAdvice)
+        assertEquals(2, preview?.eventCount)
+        assertEquals("s1", preview?.firstEvent?.id)
+    }
+
+    @Test
+    fun `stays silent when tomorrow has no events`() {
+        val dayAfterTomorrow = today.plusDays(2)
+        val snapshot = snapshotOf(
+            mapOf(
+                0L to listOf(work("w-today", date = today, startHm = "10:00", endHm = "11:00")),
+                2L to listOf(study("s-later", date = dayAfterTomorrow, startHm = "08:30", endHm = "10:00"))
+            )
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+
+        val preview = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshot,
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+
+        assertNull(preview)
+    }
+
+    @Test
+    fun `caps late tomorrow start 14-00 at 22-00 cutoff without bedtime advice`() {
+        val tomorrow = today.plusDays(1)
+        val snapshot = snapshotOf(
+            mapOf(
+                1L to listOf(work("w1", date = tomorrow, startHm = "14:00", endHm = "15:00"))
+            )
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+
+        val preview = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshot,
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+
+        assertEquals(tomorrow, preview?.targetDate)
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 22, 0, 0, 0, zone), preview?.triggerAt)
+        assertNull(preview?.bedtime)
+        assertEquals(false, preview?.includeSleepAdvice)
+        assertEquals(1, preview?.eventCount)
+    }
+
+    @Test
+    fun `includes bedtime when floating trigger lands exactly on cutoff and drops it one minute past`() {
+        val tomorrow = today.plusDays(1)
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+
+        // 09:00 - 1h prep - 8h sleep = 00:00 bedtime; - 2h windDown = 22:00 == cutoff -> include bedtime!
+        val exactCutoff = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshotOf(mapOf(1L to listOf(study("s-exact", date = tomorrow, startHm = "09:00", endHm = "10:30")))),
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 22, 0, 0, 0, zone), exactCutoff?.triggerAt)
+        assertEquals(LocalTime.of(0, 0), exactCutoff?.bedtime)
+        assertEquals(true, exactCutoff?.includeSleepAdvice)
+
+        // 09:01 -> floating trigger 22:01 > 22:00 -> capped at 22:00 without bedtime advice.
+        val pastCutoff = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshotOf(mapOf(1L to listOf(study("s-late", date = tomorrow, startHm = "09:01", endHm = "10:30")))),
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 22, 0, 0, 0, zone), pastCutoff?.triggerAt)
+        assertNull(pastCutoff?.bedtime)
+        assertEquals(false, pastCutoff?.includeSleepAdvice)
+    }
+
+    @Test
+    fun `ignores canceled bookings when computing tomorrow evening preview`() {
+        val tomorrow = today.plusDays(1)
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+
+        // Only canceled bookings tomorrow -> silence.
+        val allCanceled = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshotOf(
+                mapOf(
+                    1L to listOf(
+                        work("w-c1", date = tomorrow, startHm = "08:00", endHm = "09:00", statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT),
+                        work("w-c2", date = tomorrow, startHm = "10:00", endHm = "11:00", statusCode = ScheduleEvent.STATUS_CANCELED_SALON)
+                    )
+                )
+            ),
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+        assertNull(allCanceled)
+
+        // Early canceled booking does not pull bedtime earlier; active 14:00 booking triggers cutoff-only preview.
+        val canceledEarly = ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshotOf(
+                mapOf(
+                    1L to listOf(
+                        work("w-c1", date = tomorrow, startHm = "08:00", endHm = "09:00", statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT),
+                        work("w-ok", date = tomorrow, startHm = "14:00", endHm = "15:00")
+                    )
+                )
+            ),
+            settings = EveningPreviewSettings(),
+            now = now
+        )
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 22, 0, 0, 0, zone), canceledEarly?.triggerAt)
+        assertNull(canceledEarly?.bedtime)
+        assertEquals(1, canceledEarly?.eventCount)
+        assertEquals("w-ok", canceledEarly?.firstEvent?.id)
+    }
+
+    @Test
+    fun `applies custom evening sleep settings and skips past or disabled triggers`() {
+        val tomorrow = today.plusDays(1)
+        val snapshot = snapshotOf(
+            mapOf(1L to listOf(study("s1", date = tomorrow, startHm = "09:30", endHm = "11:00")))
+        )
+        val customSettings = EveningPreviewSettings(
+            enabled = true,
+            sleepMinutes = 7 * 60 + 30,      // 7.5 h
+            morningPrepMinutes = 45,          // 45 min
+            windDownMinutes = 90,             // 1.5 h
+            cutoffMinutesOfDay = 23 * 60      // 23:00
+        )
+        // 09:30 - 45m = 08:45; - 7h30m = 01:15 bedtime; - 1h30m = 23:45 > 23:00 cutoff -> 23:00 without bedtime.
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+        val lateWithCustom = ScheduleNotificationPlanner.planEveningSleepPreview(snapshot, customSettings, now)
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 23, 0, 0, 0, zone), lateWithCustom?.triggerAt)
+        assertNull(lateWithCustom?.bedtime)
+
+        // With 8:00 start: 08:00 - 45m = 07:15; - 7h30m = 23:45 bedtime; - 1h30m = 22:15 <= 23:00 -> 22:15 with bedtime 23:45.
+        val earlySnapshot = snapshotOf(
+            mapOf(1L to listOf(study("s2", date = tomorrow, startHm = "08:00", endHm = "09:30")))
+        )
+        val earlyWithCustom = ScheduleNotificationPlanner.planEveningSleepPreview(earlySnapshot, customSettings, now)
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 22, 15, 0, 0, zone), earlyWithCustom?.triggerAt)
+        assertEquals(LocalTime.of(23, 45), earlyWithCustom?.bedtime)
+
+        // Disabled returns null.
+        assertNull(
+            ScheduleNotificationPlanner.planEveningSleepPreview(
+                earlySnapshot,
+                customSettings.copy(enabled = false),
+                now
+            )
+        )
+
+        // Trigger already in the past returns null.
+        val afterTrigger = ZonedDateTime.of(2026, 12, 18, 22, 16, 0, 0, zone)
+        assertNull(ScheduleNotificationPlanner.planEveningSleepPreview(earlySnapshot, customSettings, afterTrigger))
+    }
+
+    @Test
+    fun `resolveDueEveningSleepPreview rejects past-midnight, too-early, and already-notified alarms`() {
+        val tomorrow = today.plusDays(1)
+        val snapshot = snapshotOf(
+            mapOf(1L to listOf(study("s1", date = tomorrow, startHm = "08:30", endHm = "10:00")))
+        )
+        val settings = EveningPreviewSettings()
+
+        // Due right at 21:30 -> allowed.
+        val dueNow = ZonedDateTime.of(2026, 12, 18, 21, 30, 0, 0, zone)
+        assertEquals(
+            tomorrow,
+            ScheduleNotificationPlanner.resolveDueEveningSleepPreview(snapshot, settings, tomorrow, dueNow)?.targetDate
+        )
+
+        // Already notified for tomorrow -> suppressed (no duplicate), and planner won't re-arm.
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueEveningSleepPreview(
+                snapshot, settings, tomorrow, dueNow, lastNotifiedDate = tomorrow.toString()
+            )
+        )
+        assertNull(
+            ScheduleNotificationPlanner.planEveningSleepPreview(
+                snapshot, settings, ZonedDateTime.of(2026, 12, 18, 21, 29, 0, 0, zone), lastNotifiedDate = tomorrow.toString()
+            )
+        )
+
+        // Stale alarm delayed past midnight into tomorrow morning -> rejected.
+        val nextMorning = ZonedDateTime.of(2026, 12, 19, 0, 5, 0, 0, zone)
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueEveningSleepPreview(snapshot, settings, tomorrow, nextMorning)
+        )
+
+        // Alarm waking up too early (e.g. schedule pushed trigger from 21:00 to 21:30) -> rejected.
+        val tooEarly = ZonedDateTime.of(2026, 12, 18, 21, 0, 0, 0, zone)
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueEveningSleepPreview(snapshot, settings, tomorrow, tooEarly)
+        )
+    }
+
+    @Test
+    fun `formatHours preserves quarter-hour values without rounding drift`() {
+        assertEquals("8", EveningPreviewSettings.formatHours(480))
+        assertEquals("7.5", EveningPreviewSettings.formatHours(450))
+        assertEquals("7.25", EveningPreviewSettings.formatHours(435))
+        assertEquals(
+            435,
+            EveningPreviewSettings.parseHoursToMinutes(
+                EveningPreviewSettings.formatHours(435),
+                EveningPreviewSettings.MIN_SLEEP_MINUTES,
+                EveningPreviewSettings.MAX_SLEEP_MINUTES
+            )
+        )
     }
 }

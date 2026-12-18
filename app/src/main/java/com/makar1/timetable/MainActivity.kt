@@ -160,6 +160,8 @@ class MainActivity : AppCompatActivity() {
             onNotifyWorkBookingsChanged = settingsViewModel::setNotifyWorkBookingChanges,
             onNotifyWorkDepartureChanged = settingsViewModel::setNotifyWorkDeparture,
             onWorkDepartureLeadSaved = settingsViewModel::updateWorkDepartureLeadMinutes,
+            onNotifyEveningPreviewChanged = settingsViewModel::setNotifyEveningPreview,
+            onEveningPreviewSaved = settingsViewModel::updateEveningPreviewSettings,
             onEnableExactAlarmsClicked = ::openExactAlarmSettings,
             onWidgetHelpClicked = settingsViewModel::onWidgetHelpClicked,
             onPlaceSelected = settingsViewModel::selectPlace,

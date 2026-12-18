@@ -102,6 +102,11 @@ class SettingsViewModelTest {
         override var notifyWorkBookingChanges: Boolean = true,
         override var notifyWorkDeparture: Boolean = true,
         override var workDepartureLeadMinutes: Int = 20,
+        override var notifyEveningPreview: Boolean = true,
+        override var eveningSleepMinutes: Int = 480,
+        override var eveningMorningPrepMinutes: Int = 60,
+        override var eveningWindDownMinutes: Int = 120,
+        override var eveningCutoffMinutes: Int = 22 * 60,
         override var finalStudent: String = "",
         override var semesterStart: String = "",
         override var semesterEnd: String = "",
@@ -114,6 +119,7 @@ class SettingsViewModelTest {
         val scheduledIntervals = mutableListOf<Long>()
         var midnightCalls = 0
         var workDepartureCalls = 0
+        var eveningPreviewCalls = 0
         override fun scheduleInterval(minutes: Long) {
             scheduledIntervals += minutes
         }
@@ -122,6 +128,9 @@ class SettingsViewModelTest {
         }
         override fun scheduleWorkDeparture() {
             workDepartureCalls++
+        }
+        override fun scheduleEveningPreview() {
+            eveningPreviewCalls++
         }
     }
 
@@ -740,6 +749,62 @@ class SettingsViewModelTest {
         vm.onResume()
         assertTrue(vm.uiState.value.canScheduleExactAlarms)
         assertEquals(4, scheduler.workDepartureCalls)
+        assertEquals(1, scheduler.eveningPreviewCalls)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `evening preview toggle and parameters validate, persist, and reschedule alarm`() = runBlocking {
+        val prefs = FakeSettingsPreferences()
+        val scheduler = FakeScheduler()
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyEveningPreview)
+        assertEquals(480, vm.uiState.value.eveningSleepMinutes)
+        assertEquals(60, vm.uiState.value.eveningMorningPrepMinutes)
+        assertEquals(120, vm.uiState.value.eveningWindDownMinutes)
+        assertEquals(22 * 60, vm.uiState.value.eveningCutoffMinutes)
+
+        // Invalid inputs rejected without saving or rescheduling.
+        vm.updateEveningPreviewSettings("2", "60", "2", "22:00")
+        vm.updateEveningPreviewSettings("8", "300", "2", "22:00")
+        vm.updateEveningPreviewSettings("8", "60", "5", "22:00")
+        vm.updateEveningPreviewSettings("8", "60", "2", "17:30")
+        assertEquals(480, prefs.eveningSleepMinutes)
+        assertEquals(0, scheduler.eveningPreviewCalls)
+
+        // Valid custom values saved (supporting comma decimals) and reschedule alarm.
+        vm.updateEveningPreviewSettings("7,5", "45", "1.5", "22:30")
+        assertEquals(450, prefs.eveningSleepMinutes)
+        assertEquals(45, prefs.eveningMorningPrepMinutes)
+        assertEquals(90, prefs.eveningWindDownMinutes)
+        assertEquals(22 * 60 + 30, prefs.eveningCutoffMinutes)
+        assertEquals(450, vm.uiState.value.eveningSleepMinutes)
+        assertEquals(1, scheduler.eveningPreviewCalls)
+
+        // Toggle off cancels/reschedules without permission prompt; toggle on prompts.
+        vm.setNotifyEveningPreview(false)
+        assertFalse(prefs.notifyEveningPreview)
+        assertEquals(2, scheduler.eveningPreviewCalls)
+        assertFalse(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        vm.setNotifyEveningPreview(true)
+        assertTrue(prefs.notifyEveningPreview)
+        assertEquals(3, scheduler.eveningPreviewCalls)
+        assertTrue(events.contains(SettingsUiEvent.RequestNotificationPermission))
 
         collector.cancel()
     }

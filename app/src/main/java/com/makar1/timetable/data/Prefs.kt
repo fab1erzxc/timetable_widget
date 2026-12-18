@@ -26,6 +26,11 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var notifyWorkBookingChanges: Boolean
     var notifyWorkDeparture: Boolean
     var workDepartureLeadMinutes: Int
+    var notifyEveningPreview: Boolean
+    var eveningSleepMinutes: Int
+    var eveningMorningPrepMinutes: Int
+    var eveningWindDownMinutes: Int
+    var eveningCutoffMinutes: Int
     var finalStudent: String
     var semesterStart: String
     var semesterEnd: String
@@ -104,6 +109,54 @@ class AppPrefs(context: Context) : SettingsPreferences {
             WorkDepartureSettings.clampLeadMinutes(value)
         ).apply()
 
+    override var notifyEveningPreview: Boolean
+        get() = p.getBoolean("notify_evening_preview", true)
+        set(value) = p.edit().putBoolean("notify_evening_preview", value).apply()
+
+    override var eveningSleepMinutes: Int
+        get() = EveningPreviewSettings.clampSleepMinutes(
+            p.getInt("evening_sleep_minutes", EveningPreviewSettings.DEFAULT_SLEEP_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "evening_sleep_minutes",
+            EveningPreviewSettings.clampSleepMinutes(value)
+        ).apply()
+
+    override var eveningMorningPrepMinutes: Int
+        get() = EveningPreviewSettings.clampMorningPrepMinutes(
+            p.getInt("evening_morning_prep_minutes", EveningPreviewSettings.DEFAULT_MORNING_PREP_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "evening_morning_prep_minutes",
+            EveningPreviewSettings.clampMorningPrepMinutes(value)
+        ).apply()
+
+    override var eveningWindDownMinutes: Int
+        get() = EveningPreviewSettings.clampWindDownMinutes(
+            p.getInt("evening_wind_down_minutes", EveningPreviewSettings.DEFAULT_WIND_DOWN_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "evening_wind_down_minutes",
+            EveningPreviewSettings.clampWindDownMinutes(value)
+        ).apply()
+
+    override var eveningCutoffMinutes: Int
+        get() = EveningPreviewSettings.clampCutoffMinutes(
+            p.getInt("evening_cutoff_minutes", EveningPreviewSettings.DEFAULT_CUTOFF_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "evening_cutoff_minutes",
+            EveningPreviewSettings.clampCutoffMinutes(value)
+        ).apply()
+
+    fun eveningPreviewSettings(): EveningPreviewSettings = EveningPreviewSettings(
+        enabled = notifyEveningPreview,
+        sleepMinutes = eveningSleepMinutes,
+        morningPrepMinutes = eveningMorningPrepMinutes,
+        windDownMinutes = eveningWindDownMinutes,
+        cutoffMinutesOfDay = eveningCutoffMinutes
+    )
+
     override var finalStudent: String
         get() = p.getString("final_student", "") ?: ""
         set(value) = p.edit().putString("final_student", value).apply()
@@ -131,6 +184,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
     var workBookingsBaselineJson: String
         get() = p.getString("work_bookings_baseline_json", "") ?: ""
         set(value) = p.edit().putString("work_bookings_baseline_json", value).apply()
+
+    var lastEveningPreviewNotifiedDate: String
+        get() = p.getString("last_evening_preview_notified_date", "") ?: ""
+        set(value) = p.edit().putString("last_evening_preview_notified_date", value).apply()
 
     var notificationPermissionPrompted: Boolean
         get() = p.getBoolean("notification_permission_prompted", false)
