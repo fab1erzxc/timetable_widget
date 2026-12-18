@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -13,7 +14,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.ScheduleNotificationPlanner
+import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
+import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.data.WorkDepartureSettings
 import com.makar1.timetable.util.TimeUtils
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
@@ -22,7 +27,14 @@ object RefreshScheduler {
     private const val PERIODIC_WORK = "timetable-refresh"
     private const val IMMEDIATE_WORK = "timetable-refresh-now"
     private const val MIDNIGHT_REQUEST_CODE = 1001
+    private const val WORK_DEPARTURE_REQUEST_CODE = 1002
     internal const val ACTION_MIDNIGHT = "com.makar1.timetable.action.MIDNIGHT_REFRESH"
+    internal const val ACTION_WORK_DEPARTURE = "com.makar1.timetable.action.WORK_DEPARTURE_REMINDER"
+    internal const val EXTRA_EVENT_ID = "extra_event_id"
+    internal const val EXTRA_TITLE = "extra_title"
+    internal const val EXTRA_CLIENT = "extra_client"
+    internal const val EXTRA_START = "extra_start"
+    internal const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
 
     fun schedule(context: Context, minutes: Long = AppPrefs(context).intervalMinutes) {
         val interval = minutes.coerceIn(15L, 360L)
@@ -51,6 +63,18 @@ object RefreshScheduler {
         )
     }
 
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarmManager = context.applicationContext.getSystemService(AlarmManager::class.java)
+            ?: return false
+        return alarmManager.canScheduleExactAlarms()
+    }
+
+    fun rescheduleAllAlarms(context: Context, snapshot: WidgetSnapshot? = null) {
+        scheduleMidnight(context)
+        scheduleWorkDeparture(context, snapshot)
+    }
+
     /**
      * Schedules a permission-free inexact alarm that fires in Doze just after 00:00 in the
      * study schedule's time zone so the widget rolls over to the new day even offline.
@@ -68,6 +92,90 @@ object RefreshScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+    }
+
+    /**
+     * Arms (or cancels) the next upcoming work departure reminder alarm using
+     * [ScheduleNotificationPlanner]. Uses exact alarms when permitted on Android 12+,
+     * falling back gracefully to [AlarmManager.setAndAllowWhileIdle].
+     */
+    fun scheduleWorkDeparture(context: Context, snapshot: WidgetSnapshot? = null) {
+        val app = context.applicationContext
+        val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
+        val prefs = AppPrefs(app)
+        val settings = WorkDepartureSettings(
+            enabled = prefs.notifyWorkDeparture,
+            leadMinutes = prefs.workDepartureLeadMinutes
+        )
+
+        val baseIntent = Intent(app, WorkDepartureReceiver::class.java).setAction(ACTION_WORK_DEPARTURE)
+        if (!settings.enabled) {
+            cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
+        if (effectiveSnapshot == null) {
+            cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val tzId = effectiveSnapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
+        val zone = TimeUtils.zone(tzId)
+        val next = ScheduleNotificationPlanner.nextWorkDeparture(
+            snapshot = effectiveSnapshot,
+            settings = settings,
+            now = ZonedDateTime.now(zone)
+        )
+        if (next == null) {
+            cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val alarmIntent = Intent(app, WorkDepartureReceiver::class.java)
+            .setAction(ACTION_WORK_DEPARTURE)
+            .putExtra(EXTRA_EVENT_ID, next.eventId)
+            .putExtra(EXTRA_TITLE, next.title)
+            .putExtra(EXTRA_CLIENT, next.client)
+            .putExtra(EXTRA_START, next.eventStart.toString())
+            .putExtra(EXTRA_LEAD_MINUTES, next.leadMinutes)
+
+        val pi = PendingIntent.getBroadcast(
+            app,
+            WORK_DEPARTURE_REQUEST_CODE,
+            alarmIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleWakeAlarm(alarmManager, next.triggerAtMillis, pi)
+    }
+
+    private fun scheduleWakeAlarm(alarmManager: AlarmManager, triggerAtMillis: Long, pi: PendingIntent) {
+        val useExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        if (useExact) {
+            try {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+                return
+            } catch (_: SecurityException) {
+                // Permission revoked concurrently; fall back to inexact Doze-safe alarm.
+            }
+        }
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pi)
+    }
+
+    private fun cancelAlarm(
+        alarmManager: AlarmManager,
+        context: Context,
+        requestCode: Int,
+        intent: Intent
+    ) {
+        val existing = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        alarmManager.cancel(existing)
+        existing.cancel()
     }
 
     internal fun nextMidnightMillis(now: ZonedDateTime): Long =

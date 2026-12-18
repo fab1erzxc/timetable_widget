@@ -1,5 +1,6 @@
 package com.makar1.timetable.work
 
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -13,9 +14,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 class TimeChangeReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
-        val isMidnight = action == RefreshScheduler.ACTION_MIDNIGHT
+        val isLocalAlarmTrigger = action == RefreshScheduler.ACTION_MIDNIGHT ||
+            action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         val isSystemTrigger = action in SYSTEM_ACTIONS
-        if (!isMidnight && !isSystemTrigger) return
+        if (!isLocalAlarmTrigger && !isSystemTrigger) return
 
         val coordinator = BackgroundSyncCoordinator.from(context.applicationContext)
         val pendingResult = goAsync()

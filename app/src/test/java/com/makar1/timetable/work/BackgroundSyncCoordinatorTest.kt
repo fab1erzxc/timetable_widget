@@ -167,4 +167,29 @@ class BackgroundSyncCoordinatorTest {
         coordinator.handleTimeChange(isSystemTrigger = true)
         assertEquals(listOf("loadLocal", "alarms", "periodic", "publish", "refreshNow"), log)
     }
+
+    @Test
+    fun `onManualSnapshotRefreshed runs post-refresh hook and reschedules alarms safely`() = runBlocking {
+        val log = mutableListOf<String>()
+        val snapshot = WidgetSnapshot(date = "2026-12-19", sonlineOk = true)
+        var alarmSnapshot: WidgetSnapshot? = null
+
+        val coordinator = BackgroundSyncCoordinator(
+            refreshSchedule = { error("not called") },
+            publishWidget = {},
+            onSnapshotRefreshed = {
+                log += "hook"
+                throw RuntimeException("non-fatal")
+            },
+            rescheduleAlarms = {
+                alarmSnapshot = it
+                log += "alarms"
+            }
+        )
+
+        coordinator.onManualSnapshotRefreshed(snapshot)
+
+        assertEquals(snapshot, alarmSnapshot)
+        assertEquals(listOf("hook", "alarms"), log)
+    }
 }

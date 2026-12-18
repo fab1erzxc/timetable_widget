@@ -31,6 +31,9 @@ class SettingsScreen(
     private val onIntervalSelected: (Long) -> Unit,
     private val onShowClientsChanged: (Boolean) -> Unit,
     private val onNotifyWorkBookingsChanged: (Boolean) -> Unit,
+    private val onNotifyWorkDepartureChanged: (Boolean) -> Unit,
+    private val onWorkDepartureLeadSaved: (String) -> Unit,
+    private val onEnableExactAlarmsClicked: () -> Unit,
     private val onWidgetHelpClicked: () -> Unit,
     private val onPlaceSelected: (SonlinePlace) -> Unit,
     private val onLoginClicked: (login: String, password: String) -> Unit,
@@ -58,6 +61,7 @@ class SettingsScreen(
     private var lastSyncedAccountLogin: String? = null
     private var lastSyncedFinalStudent: String? = null
     private var lastSyncedMasterShare: Int = -1
+    private var lastSyncedWorkDepartureLead: Int = -1
 
     init {
         binding.widgetModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -79,6 +83,16 @@ class SettingsScreen(
         binding.notifyWorkBookingsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!rendering) onNotifyWorkBookingsChanged(checked)
         }
+
+        binding.notifyWorkDepartureSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotifyWorkDepartureChanged(checked)
+        }
+
+        binding.workDepartureLeadSaveButton.setOnClickListener {
+            onWorkDepartureLeadSaved(binding.workDepartureLeadInput.text?.toString().orEmpty())
+        }
+
+        binding.enableExactAlarmsButton.setOnClickListener { onEnableExactAlarmsClicked() }
 
         binding.widgetHelpButton.setOnClickListener { onWidgetHelpClicked() }
 
@@ -175,6 +189,22 @@ class SettingsScreen(
 
         if (binding.notifyWorkBookingsSwitch.isChecked != state.notifyWorkBookingChanges) {
             binding.notifyWorkBookingsSwitch.isChecked = state.notifyWorkBookingChanges
+        }
+
+        if (binding.notifyWorkDepartureSwitch.isChecked != state.notifyWorkDeparture) {
+            binding.notifyWorkDepartureSwitch.isChecked = state.notifyWorkDeparture
+        }
+
+        binding.workDepartureOptionsGroup.visibility =
+            if (state.notifyWorkDeparture) View.VISIBLE else View.GONE
+        binding.exactAlarmPromptGroup.visibility =
+            if (state.notifyWorkDeparture && !state.canScheduleExactAlarms) View.VISIBLE else View.GONE
+
+        if (lastSyncedWorkDepartureLead != state.workDepartureLeadMinutes &&
+            !binding.workDepartureLeadInput.hasFocus()
+        ) {
+            binding.workDepartureLeadInput.setText(state.workDepartureLeadMinutes.toString())
+            lastSyncedWorkDepartureLead = state.workDepartureLeadMinutes
         }
     }
 

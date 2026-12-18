@@ -21,6 +21,7 @@ import com.makar1.timetable.data.StudySchedule
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.StudySource
 import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.data.WorkDepartureSettings
 import com.makar1.timetable.ui.schedule.WidgetPublisher
 import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.widget.WidgetMode
@@ -50,6 +51,7 @@ import java.time.temporal.TemporalAdjusters
 interface RefreshSchedulerClient {
     fun scheduleInterval(minutes: Long)
     fun scheduleMidnight()
+    fun scheduleWorkDeparture() {}
 }
 
 data class ExamDraft(
@@ -78,6 +80,9 @@ data class SettingsUiState(
     val intervalMinutes: Long = 30L,
     val showClientsInWidget: Boolean = true,
     val notifyWorkBookingChanges: Boolean = true,
+    val notifyWorkDeparture: Boolean = true,
+    val workDepartureLeadMinutes: Int = WorkDepartureSettings.DEFAULT_LEAD_MINUTES,
+    val canScheduleExactAlarms: Boolean = true,
     val masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     val isLoggedIn: Boolean = false,
     val accountName: String = "",
@@ -109,6 +114,7 @@ class SettingsViewModel(
     private val finalCredentials: FinalCredentialsStore = InMemoryFinalCredentialsStore(),
     private val examStore: ExamStore = ExamRepository(InMemoryExamFileStorage()),
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
+    private val canScheduleExactAlarms: () -> Boolean = { true },
     private val todayProvider: () -> LocalDate = { LocalDate.now() },
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
@@ -165,6 +171,36 @@ class SettingsViewModel(
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
         }
+    }
+
+    fun setNotifyWorkDeparture(checked: Boolean) {
+        if (settings.notifyWorkDeparture != checked) {
+            settings.notifyWorkDeparture = checked
+            _uiState.update {
+                it.copy(
+                    notifyWorkDeparture = checked,
+                    canScheduleExactAlarms = canScheduleExactAlarms()
+                )
+            }
+            refreshScheduler.scheduleWorkDeparture()
+            if (checked) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
+        }
+    }
+
+    fun updateWorkDepartureLeadMinutes(raw: String) {
+        val parsed = raw.trim().toIntOrNull()
+        val min = WorkDepartureSettings.MIN_LEAD_MINUTES
+        val max = WorkDepartureSettings.MAX_LEAD_MINUTES
+        if (parsed == null || parsed !in min..max) {
+            _events.trySend(SettingsUiEvent.ShowToast("Укажите от $min до $max минут"))
+            return
+        }
+        settings.workDepartureLeadMinutes = parsed
+        _uiState.update { it.copy(workDepartureLeadMinutes = parsed) }
+        refreshScheduler.scheduleWorkDeparture()
+        _events.trySend(SettingsUiEvent.ShowToast("Напоминание за $parsed мин до записи"))
     }
 
     fun startEditingAccount() {
@@ -448,6 +484,7 @@ class SettingsViewModel(
 
     fun deleteExam(id: String) {
         val updated = examStore.delete(id)
+        refreshScheduler.scheduleMidnight()
         _uiState.update { it.copy(exams = updated) }
         _events.trySend(SettingsUiEvent.ExamsChanged)
         _events.trySend(SettingsUiEvent.ShowToast("Экзамен удалён"))
@@ -481,6 +518,8 @@ class SettingsViewModel(
     }
 
     fun onResume() {
+        val prevExact = _uiState.value.canScheduleExactAlarms
+        val nowExact = canScheduleExactAlarms()
         _uiState.update { current ->
             val updated = applyAccountState(current)
             updated.copy(
@@ -488,6 +527,9 @@ class SettingsViewModel(
                 intervalMinutes = settings.intervalMinutes,
                 showClientsInWidget = settings.showClientsInWidget,
                 notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
+                notifyWorkDeparture = settings.notifyWorkDeparture,
+                workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
+                canScheduleExactAlarms = nowExact,
                 masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
                 editingAccount = if (updated.isLoggedIn) current.editingAccount else false,
                 finalStudent = finalCredentials.finalStudent,
@@ -495,6 +537,9 @@ class SettingsViewModel(
                 studyInfo = buildStudyInfo(),
                 exams = examStore.load()
             )
+        }
+        if (prevExact != nowExact) {
+            refreshScheduler.scheduleWorkDeparture()
         }
         val state = _uiState.value
         if (state.isLoggedIn && state.places.isEmpty()) {
@@ -548,6 +593,9 @@ class SettingsViewModel(
             intervalMinutes = settings.intervalMinutes,
             showClientsInWidget = settings.showClientsInWidget,
             notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
+            notifyWorkDeparture = settings.notifyWorkDeparture,
+            workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
+            canScheduleExactAlarms = canScheduleExactAlarms(),
             masterSharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent),
             isLoggedIn = loggedIn,
             accountName = if (loggedIn) settings.userName.ifBlank { settings.userLogin } else "",
@@ -599,7 +647,8 @@ class SettingsViewModel(
                 val studyRepo = StudyScheduleRepository(app).apply { ensureSeeded() }
                 val scheduler = object : RefreshSchedulerClient {
                     override fun scheduleInterval(minutes: Long) = RefreshScheduler.schedule(app, minutes)
-                    override fun scheduleMidnight() = RefreshScheduler.scheduleMidnight(app)
+                    override fun scheduleMidnight() = RefreshScheduler.rescheduleAllAlarms(app)
+                    override fun scheduleWorkDeparture() = RefreshScheduler.scheduleWorkDeparture(app)
                 }
                 return SettingsViewModel(
                     scheduleRepo = ScheduleRepository(app),
@@ -608,7 +657,8 @@ class SettingsViewModel(
                     refreshScheduler = scheduler,
                     finalCredentials = PrefsFinalCredentialsStore(app),
                     examStore = ExamRepository(app),
-                    widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) }
+                    widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
+                    canScheduleExactAlarms = { RefreshScheduler.canScheduleExactAlarms(app) }
                 ) as T
             }
         }

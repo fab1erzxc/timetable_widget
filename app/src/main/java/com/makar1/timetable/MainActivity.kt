@@ -158,6 +158,9 @@ class MainActivity : AppCompatActivity() {
             onIntervalSelected = settingsViewModel::selectInterval,
             onShowClientsChanged = settingsViewModel::setShowClientsInWidget,
             onNotifyWorkBookingsChanged = settingsViewModel::setNotifyWorkBookingChanges,
+            onNotifyWorkDepartureChanged = settingsViewModel::setNotifyWorkDeparture,
+            onWorkDepartureLeadSaved = settingsViewModel::updateWorkDepartureLeadMinutes,
+            onEnableExactAlarmsClicked = ::openExactAlarmSettings,
             onWidgetHelpClicked = settingsViewModel::onWidgetHelpClicked,
             onPlaceSelected = settingsViewModel::selectPlace,
             onLoginClicked = settingsViewModel::login,
@@ -335,8 +338,9 @@ class MainActivity : AppCompatActivity() {
             SettingsUiEvent.ScheduleNeedsRefresh -> {
                 scheduleViewModel.refresh()
                 incomeViewModel.onAccountOrPlaceChanged()
-                if (settingsViewModel.uiState.value.isLoggedIn &&
-                    settingsViewModel.uiState.value.notifyWorkBookingChanges
+                val settingsState = settingsViewModel.uiState.value
+                if (settingsState.isLoggedIn &&
+                    (settingsState.notifyWorkBookingChanges || settingsState.notifyWorkDeparture)
                 ) {
                     maybeRequestNotificationPermission()
                 }
@@ -454,10 +458,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            toast("Откройте «Будильники и напоминания» в системных настройках приложения")
+        }
+    }
+
     private fun canPromptNotifications(): Boolean {
         val settingsState = settingsViewModel.uiState.value
         val hasNotifiableSource = gradesViewModel.uiState.value.hasCredentials ||
-            (settingsState.isLoggedIn && settingsState.notifyWorkBookingChanges)
+            (settingsState.isLoggedIn && (settingsState.notifyWorkBookingChanges || settingsState.notifyWorkDeparture))
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             hasNotifiableSource &&
             !AndroidGradeNotifier.hasPermission(this)

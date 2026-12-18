@@ -11,10 +11,10 @@ import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
-import com.makar1.timetable.data.WorkBookingChangeTracker
 import com.makar1.timetable.projectSchedule
 import com.makar1.timetable.widget.WidgetMode
 import com.makar1.timetable.widget.WidgetUpdater
+import com.makar1.timetable.work.BackgroundSyncCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -173,12 +173,14 @@ class ScheduleViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val app = context.applicationContext
                 StudyScheduleRepository(app).ensureSeeded()
-                val bookingTracker = WorkBookingChangeTracker.from(app)
+                val coordinator = BackgroundSyncCoordinator.from(app)
                 return ScheduleViewModel(
                     scheduleRepo = ScheduleRepository(app),
                     settings = AppPrefs(app),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
-                    onSnapshotRefreshed = { snapshot -> bookingTracker.processSnapshot(snapshot) }
+                    onSnapshotRefreshed = { snapshot ->
+                        coordinator.onManualSnapshotRefreshed(snapshot)
+                    }
                 ) as T
             }
         }

@@ -100,6 +100,8 @@ class SettingsViewModelTest {
         override var intervalMinutes: Long = 30L,
         override var showClientsInWidget: Boolean = true,
         override var notifyWorkBookingChanges: Boolean = true,
+        override var notifyWorkDeparture: Boolean = true,
+        override var workDepartureLeadMinutes: Int = 20,
         override var finalStudent: String = "",
         override var semesterStart: String = "",
         override var semesterEnd: String = "",
@@ -111,11 +113,15 @@ class SettingsViewModelTest {
     private class FakeScheduler : RefreshSchedulerClient {
         val scheduledIntervals = mutableListOf<Long>()
         var midnightCalls = 0
+        var workDepartureCalls = 0
         override fun scheduleInterval(minutes: Long) {
             scheduledIntervals += minutes
         }
         override fun scheduleMidnight() {
             midnightCalls++
+        }
+        override fun scheduleWorkDeparture() {
+            workDepartureCalls++
         }
     }
 
@@ -677,6 +683,63 @@ class SettingsViewModelTest {
         assertTrue(prefs.notifyWorkBookingChanges)
         assertTrue(vm.uiState.value.notifyWorkBookingChanges)
         assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `work departure toggle, lead minutes validation, and exact alarm refresh re-arm alarms`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notifyWorkDeparture = true, workDepartureLeadMinutes = 20)
+        val scheduler = FakeScheduler()
+        var exactGranted = false
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            canScheduleExactAlarms = { exactGranted },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyWorkDeparture)
+        assertEquals(20, vm.uiState.value.workDepartureLeadMinutes)
+        assertFalse(vm.uiState.value.canScheduleExactAlarms)
+
+        // Invalid lead minutes rejected without re-arming.
+        vm.updateWorkDepartureLeadMinutes("3")
+        vm.updateWorkDepartureLeadMinutes("120")
+        vm.updateWorkDepartureLeadMinutes("abc")
+        assertEquals(20, prefs.workDepartureLeadMinutes)
+        assertEquals(0, scheduler.workDepartureCalls)
+
+        // Valid lead minutes saved and re-arms alarm.
+        vm.updateWorkDepartureLeadMinutes("25")
+        assertEquals(25, prefs.workDepartureLeadMinutes)
+        assertEquals(25, vm.uiState.value.workDepartureLeadMinutes)
+        assertEquals(1, scheduler.workDepartureCalls)
+
+        // Turning off re-arms (cancels) without permission prompt; turning on re-arms and prompts.
+        vm.setNotifyWorkDeparture(false)
+        assertFalse(prefs.notifyWorkDeparture)
+        assertEquals(2, scheduler.workDepartureCalls)
+        assertFalse(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        vm.setNotifyWorkDeparture(true)
+        assertTrue(prefs.notifyWorkDeparture)
+        assertEquals(3, scheduler.workDepartureCalls)
+        assertTrue(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        // Granting exact alarm permission and resuming updates state and re-arms alarm.
+        exactGranted = true
+        vm.onResume()
+        assertTrue(vm.uiState.value.canScheduleExactAlarms)
+        assertEquals(4, scheduler.workDepartureCalls)
 
         collector.cancel()
     }

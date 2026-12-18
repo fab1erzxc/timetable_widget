@@ -53,6 +53,15 @@ class BackgroundSyncCoordinator(
     }
 
     /**
+     * Runs post-refresh side effects (booking diff notifications + alarm re-arming)
+     * after a manual schedule refresh in the UI.
+     */
+    suspend fun onManualSnapshotRefreshed(snapshot: WidgetSnapshot) {
+        runStepSafely { onSnapshotRefreshed(snapshot) }
+        runStepSafely { rescheduleAlarms(snapshot) }
+    }
+
+    /**
      * Handles midnight rollovers and system time/date/timezone/boot broadcasts.
      * Re-arms alarms and publishes the local widget offline before enqueuing network work.
      */
@@ -87,7 +96,7 @@ class BackgroundSyncCoordinator(
                 loadLocalSnapshot = { runCatching { scheduleRepo.snapshotForToday() }.getOrNull() },
                 publishWidget = { WidgetUpdater.publish(app) },
                 syncGradesSilently = { GradesRepository(app).syncSilently() },
-                rescheduleAlarms = { RefreshScheduler.scheduleMidnight(app) },
+                rescheduleAlarms = { snapshot -> RefreshScheduler.rescheduleAllAlarms(app, snapshot) },
                 schedulePeriodicRefresh = { RefreshScheduler.schedule(app) },
                 enqueueImmediateRefresh = { RefreshScheduler.refreshNow(app) },
                 onSnapshotRefreshed = { snapshot -> bookingTracker.processSnapshot(snapshot) }

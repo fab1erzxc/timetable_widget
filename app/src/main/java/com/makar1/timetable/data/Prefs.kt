@@ -24,6 +24,8 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var intervalMinutes: Long
     var showClientsInWidget: Boolean
     var notifyWorkBookingChanges: Boolean
+    var notifyWorkDeparture: Boolean
+    var workDepartureLeadMinutes: Int
     var finalStudent: String
     var semesterStart: String
     var semesterEnd: String
@@ -88,6 +90,19 @@ class AppPrefs(context: Context) : SettingsPreferences {
     override var notifyWorkBookingChanges: Boolean
         get() = p.getBoolean("notify_work_booking_changes", true)
         set(value) = p.edit().putBoolean("notify_work_booking_changes", value).apply()
+
+    override var notifyWorkDeparture: Boolean
+        get() = p.getBoolean("notify_work_departure", true)
+        set(value) = p.edit().putBoolean("notify_work_departure", value).apply()
+
+    override var workDepartureLeadMinutes: Int
+        get() = WorkDepartureSettings.clampLeadMinutes(
+            p.getInt("work_departure_lead_minutes", WorkDepartureSettings.DEFAULT_LEAD_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "work_departure_lead_minutes",
+            WorkDepartureSettings.clampLeadMinutes(value)
+        ).apply()
 
     override var finalStudent: String
         get() = p.getString("final_student", "") ?: ""
