@@ -330,7 +330,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 Триаж всех найденных багов и точек роста — [future-work.md](future-work.md). Важное для планирования:
 
 * **Раздел 1 (🔴)** — закрыт (плюс шов `mergeWeek` из 3.1 и фильтр `recentPast` из 2.9): рабочие записи сохраняются из кэша при сбое сети и после полуночи; работает будильник полночи `AlarmManager.setAndAllowWhileIdle` и локальный `publish()` в `TimeChangeReceiver` до сети; `canceled`-исключения отменяют регулярные пары по `date` + `start` (или весь день при пустом `start`); отменённые записи не занимают `Hero`; `JSONObject.text` и `TimeUtils.normalizeHhmm` защищают от `"null"` и `"9:00"`. На телефоне стоит прогнать чек-лист из раздела 5 [future-work.md](future-work.md).
-* **Раздел 2 (🟡)** — закрыт в тикете `02` спеки `0003`; также выполнен тикет `03` (`BackgroundSyncCoordinator` + дедупликация `WidgetUpdater`). Следующая очередь — тикеты `04–07` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md).
+* **Раздел 2 (🟡)** — закрыт в тикете `02` спеки `0003`; также выполнены тикеты `03–06` (`BackgroundSyncCoordinator`, уведомления об изменениях рабочих Записей, выход на работу и плавающее вечернее превью/сон). Следующий и последний в очереди — тикет `07` (калькулятор баллов по курсу FIU) спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md).
 * **Раздел 3 (⚪)** — рефакторинги, которые сознательно **не** делаем («объединить модуль синка» и т.п.). Если следующая сессия захочет начать с архитектуры — там ответ с обоснованием.
 
 ### Отложено: `bus-tracker`
@@ -404,7 +404,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0003-stability-notifications-sleep-grade-calc.md`, `docs/future-work.md` и `docs/HANDOFF.md`. База `v2.1.0` + CI (тикет `01`) в `main`; активная очередь тикетов `02`–`07` лежит в `.scratch/stability-notifications-sleep-grade-calc/issues/`. Тикет `06` спеки `0002` (живой источник экзаменов Final) запаркован до открытия экзаменационной сессии. Не повторяй реверс Sonline/Final — API восстановлены.
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/specs/0003-stability-notifications-sleep-grade-calc.md`, `docs/future-work.md` и `docs/HANDOFF.md`. По спеке `0003` закрыты тикеты `01–06`; оставшийся тикет `07` (калькулятор баллов по курсу FIU) лежит в `.scratch/stability-notifications-sleep-grade-calc/issues/`. Тикет `06` спеки `0002` (живой источник экзаменов Final) запаркован до открытия экзаменационной сессии. Не повторяй реверс Sonline/Final — API восстановлены.
 
 ### Порядок работы
 
