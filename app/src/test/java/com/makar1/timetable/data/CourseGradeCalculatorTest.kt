@@ -268,4 +268,45 @@ class CourseGradeCalculatorTest {
         assertEquals("89.9", CourseGradeCalculator.formatScore(89.96))
         assertEquals("90", CourseGradeCalculator.formatScore(90.0))
     }
+
+    @Test
+    fun `buildInputs clears persisted treatAsUngraded once SIS posts a non-zero score and handles Turkish locale`() {
+        val saved = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("MIDTERM", 30, treatAsUngraded = false),
+                ComponentWeightConfig("ACTIVITY", 20, treatAsUngraded = true),
+                ComponentWeightConfig("FINAL", 50, treatAsUngraded = false)
+            )
+        )
+        val previousLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("tr", "TR"))
+            val gradedCourse = CourseGrades(
+                id = 99L,
+                code = "MATH225",
+                title = "Diff Eq",
+                items = listOf(
+                    GradeItem("MIDTERM", "80"),
+                    GradeItem("ACTIVITY", "90"),
+                    GradeItem("FINAL", null)
+                )
+            )
+            val inputs = CourseGradeCalculator.buildInputs(gradedCourse, saved)
+            assertEquals(listOf(30, 20, 50), inputs.map { it.weightPercent })
+            // Real non-zero score automatically stops being treated as ungraded placeholder.
+            assertEquals(listOf(false, false, false), inputs.map { it.treatAsUngraded })
+
+            // Turkish locale does not break FINAL detection when applying presets.
+            val twoItemUpper = CourseGrades(
+                id = 100L,
+                code = "CS101",
+                title = "Intro",
+                items = listOf(GradeItem("FINAL", null), GradeItem("MIDTERM", "70"))
+            )
+            val presetInputs = CourseGradeCalculator.buildInputs(twoItemUpper)
+            assertEquals(listOf(60, 40), presetInputs.map { it.weightPercent })
+        } finally {
+            java.util.Locale.setDefault(previousLocale)
+        }
+    }
 }

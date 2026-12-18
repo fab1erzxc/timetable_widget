@@ -296,8 +296,7 @@ class GradesViewModelTest {
                 )
             )
         )
-        // Unmark Activity as ungraded once graded and refresh
-        restartedVm.setCalculatorUngraded(componentIndex = 1, treatAsUngraded = false)
+        // Refresh without manually unchecking Activity: real non-zero SIS grade auto-clears ungraded flag
         restartedVm.refresh()
 
         val completedCalc = restartedVm.uiState.value.calculator!!

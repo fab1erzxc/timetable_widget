@@ -103,11 +103,14 @@ object CourseGradeCalculator {
                 .mapValues { it.value.toMutableList() }
             return items.map { item ->
                 val matched = savedByName[normalizeName(item.name)]?.removeFirstOrNull()
+                val parsedScore = parseScore(item.score)
+                val keepUngraded = (matched?.treatAsUngraded ?: false) &&
+                    (parsedScore == null || parsedScore == 0.0)
                 GradeComponentInput(
                     name = item.name,
                     rawScore = item.score,
                     weightPercent = matched?.weightPercent?.coerceAtLeast(0) ?: 0,
-                    treatAsUngraded = matched?.treatAsUngraded ?: false
+                    treatAsUngraded = keepUngraded
                 )
             }
         }
@@ -283,5 +286,5 @@ object CourseGradeCalculator {
             normalized.contains("makeup")
     }
 
-    private fun normalizeName(name: String): String = name.trim().lowercase()
+    private fun normalizeName(name: String): String = name.trim().lowercase(Locale.ROOT)
 }

@@ -193,6 +193,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getString("last_evening_preview_notified_date", "") ?: ""
         set(value) = p.edit().putString("last_evening_preview_notified_date", value).apply()
 
+    var lastWorkDepartureNotifiedKey: String
+        get() = p.getString("last_work_departure_notified_key", "") ?: ""
+        set(value) = p.edit().putString("last_work_departure_notified_key", value).apply()
+
     var notificationPermissionPrompted: Boolean
         get() = p.getBoolean("notification_permission_prompted", false)
         set(value) = p.edit().putBoolean("notification_permission_prompted", value).apply()
@@ -220,6 +224,7 @@ class AppPrefs(context: Context) : SettingsPreferences {
             .remove("places_json")
             .remove("maps_json")
             .remove("work_bookings_baseline_json")
+            .remove("last_work_departure_notified_key")
             .apply()
     }
 }

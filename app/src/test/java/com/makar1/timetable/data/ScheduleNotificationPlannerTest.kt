@@ -460,4 +460,60 @@ class ScheduleNotificationPlannerTest {
             )
         )
     }
+
+    @Test
+    fun `overlapping shorter work booking does not shrink previous end time for break detection`() {
+        val snapshot = snapshotOf(
+            mapOf(
+                0L to listOf(
+                    work("w1", date = today, startHm = "14:00", endHm = "17:00"),
+                    work("w2", date = today, startHm = "14:30", endHm = "15:00"),
+                    work("w3", date = today, startHm = "17:30", endHm = "18:30")
+                )
+            )
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+        val reminders = ScheduleNotificationPlanner.planWorkDepartures(snapshot, WorkDepartureSettings(), now)
+
+        // w3 starts 30 min after w1 ends (17:00), so no second departure reminder should fire.
+        assertEquals(listOf("w1"), reminders.map { it.eventId })
+    }
+
+    @Test
+    fun `resolveDueWorkDeparture rejects past-start and already-notified alarms and nextWorkDeparture skips notified key`() {
+        val snapshot = snapshotOf(
+            mapOf(
+                0L to listOf(
+                    work("w1", date = today, startHm = "14:00", endHm = "15:00"),
+                    work("w2", date = today, startHm = "17:00", endHm = "18:00")
+                )
+            )
+        )
+        val settings = WorkDepartureSettings(enabled = true, leadMinutes = 20)
+        val dueNow = ZonedDateTime.of(2026, 12, 18, 13, 40, 0, 0, zone)
+        val expectedStart = "2026-12-18T14:00"
+        val key = ScheduleNotificationPlanner.workDepartureKey("w1", expectedStart)
+
+        // Before start and not yet notified -> allowed (even when expectedStart has :00 seconds).
+        assertEquals(
+            "w1",
+            ScheduleNotificationPlanner.resolveDueWorkDeparture(snapshot, "w1", "2026-12-18T14:00:00", dueNow)?.id
+        )
+
+        // Already notified -> rejected, and nextWorkDeparture advances to w2 instead of re-arming w1.
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueWorkDeparture(snapshot, "w1", expectedStart, dueNow, lastNotifiedKey = key)
+        )
+        val slightlyEarly = ZonedDateTime.of(2026, 12, 18, 13, 39, 30, 0, zone)
+        assertEquals(
+            "w2",
+            ScheduleNotificationPlanner.nextWorkDeparture(snapshot, settings, slightlyEarly, lastNotifiedKey = key)?.eventId
+        )
+
+        // Delayed past booking start (Doze) -> rejected.
+        val afterStart = ZonedDateTime.of(2026, 12, 18, 14, 5, 0, 0, zone)
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueWorkDeparture(snapshot, "w1", expectedStart, afterStart)
+        )
+    }
 }

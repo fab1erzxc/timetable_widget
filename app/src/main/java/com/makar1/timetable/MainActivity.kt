@@ -489,6 +489,7 @@ class MainActivity : AppCompatActivity() {
     private fun canPromptNotifications(): Boolean {
         val settingsState = settingsViewModel.uiState.value
         val hasNotifiableSource = gradesViewModel.uiState.value.hasCredentials ||
+            settingsState.notifyEveningPreview ||
             (settingsState.isLoggedIn && (settingsState.notifyWorkBookingChanges || settingsState.notifyWorkDeparture))
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             hasNotifiableSource &&

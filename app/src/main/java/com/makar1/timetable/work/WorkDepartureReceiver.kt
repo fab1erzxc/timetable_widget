@@ -6,13 +6,16 @@ import android.content.Intent
 import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.ScheduleNotificationPlanner
 import com.makar1.timetable.data.ScheduleRepository
+import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WorkDepartureSettings
 import com.makar1.timetable.notifications.AndroidWorkDepartureNotifier
+import com.makar1.timetable.util.TimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.ZonedDateTime
 
 /**
  * Fires when the scheduled work departure alarm triggers: posts the reminder notification
@@ -40,12 +43,20 @@ class WorkDepartureReceiver : BroadcastReceiver() {
                     val prefs = AppPrefs(app)
                     val snapshot = runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
                     if (prefs.notifyWorkDeparture && snapshot != null) {
-                        val active = ScheduleNotificationPlanner.findActiveBooking(
+                        val tzId = snapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
+                        val now = ZonedDateTime.now(TimeUtils.zone(tzId))
+                        val active = ScheduleNotificationPlanner.resolveDueWorkDeparture(
                             snapshot = snapshot,
                             eventId = eventId,
-                            expectedStart = start
+                            expectedStart = start,
+                            now = now,
+                            lastNotifiedKey = prefs.lastWorkDepartureNotifiedKey
                         )
                         if (active != null) {
+                            val key = active.startDateTime()
+                                ?.let { ScheduleNotificationPlanner.workDepartureKey(active.id, it) }
+                                ?: ScheduleNotificationPlanner.workDepartureKey(active.id, active.start)
+                            prefs.lastWorkDepartureNotifiedKey = key
                             AndroidWorkDepartureNotifier(app).notify(
                                 title = active.title.ifBlank { title },
                                 client = active.client ?: client,

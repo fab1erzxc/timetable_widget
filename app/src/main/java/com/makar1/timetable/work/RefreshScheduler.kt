@@ -74,18 +74,21 @@ object RefreshScheduler {
     }
 
     fun rescheduleAllAlarms(context: Context, snapshot: WidgetSnapshot? = null) {
-        scheduleMidnight(context)
-        scheduleWorkDeparture(context, snapshot)
-        scheduleEveningPreview(context, snapshot)
+        val app = context.applicationContext
+        val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
+        scheduleMidnight(app, effectiveSnapshot?.timezone)
+        scheduleWorkDeparture(app, effectiveSnapshot)
+        scheduleEveningPreview(app, effectiveSnapshot)
     }
 
     /**
      * Schedules a permission-free inexact alarm that fires in Doze just after 00:00 in the
      * study schedule's time zone so the widget rolls over to the new day even offline.
      */
-    fun scheduleMidnight(context: Context) {
+    fun scheduleMidnight(context: Context, timezoneId: String? = null) {
         val app = context.applicationContext
-        val zone = TimeUtils.zone(StudyScheduleRepository(app).load().timezone)
+        val tzId = timezoneId?.takeIf { it.isNotBlank() } ?: StudyScheduleRepository(app).load().timezone
+        val zone = TimeUtils.zone(tzId)
         val triggerAt = nextMidnightMillis(ZonedDateTime.now(zone))
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
         val intent = Intent(app, TimeChangeReceiver::class.java).setAction(ACTION_MIDNIGHT)
@@ -129,7 +132,8 @@ object RefreshScheduler {
         val next = ScheduleNotificationPlanner.nextWorkDeparture(
             snapshot = effectiveSnapshot,
             settings = settings,
-            now = ZonedDateTime.now(zone)
+            now = ZonedDateTime.now(zone),
+            lastNotifiedKey = prefs.lastWorkDepartureNotifiedKey
         )
         if (next == null) {
             cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)

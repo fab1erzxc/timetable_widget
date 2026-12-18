@@ -140,9 +140,18 @@ object ScheduleNotificationPlanner {
     fun nextWorkDeparture(
         snapshot: WidgetSnapshot,
         settings: WorkDepartureSettings,
-        now: ZonedDateTime
+        now: ZonedDateTime,
+        lastNotifiedKey: String? = null
     ): WorkDepartureReminder? =
-        planWorkDepartures(snapshot, settings, now).firstOrNull()
+        planWorkDepartures(snapshot, settings, now)
+            .firstOrNull { workDepartureKey(it.eventId, it.eventStart) != lastNotifiedKey }
+
+    fun workDepartureKey(eventId: String, start: LocalDateTime): String = "$eventId|$start"
+
+    fun workDepartureKey(eventId: String, rawStart: String): String {
+        val parsed = runCatching { LocalDateTime.parse(rawStart.trim()) }.getOrNull()
+        return if (parsed != null) "$eventId|$parsed" else "$eventId|${rawStart.trim()}"
+    }
 
     private const val EVENING_EARLY_FIRE_TOLERANCE_MINUTES = 2L
 
@@ -246,6 +255,9 @@ object ScheduleNotificationPlanner {
         expectedStart: String
     ): ScheduleEvent? {
         if (eventId.isBlank()) return null
+        val parsedExpected = expectedStart.trim().takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDateTime.parse(it) }.getOrNull()
+        }
         return resolveDays(snapshot)
             .asSequence()
             .flatten()
@@ -253,8 +265,39 @@ object ScheduleNotificationPlanner {
                 !event.isStudy &&
                     !event.isCanceled &&
                     event.id == eventId &&
-                    (expectedStart.isBlank() || event.start == expectedStart)
+                    matchesStart(event, expectedStart, parsedExpected)
             }
+    }
+
+    /**
+     * Validates a firing work departure alarm at [now]: rejects bookings that were canceled,
+     * rescheduled, already started (e.g. after Doze delay), or already notified ([lastNotifiedKey]).
+     */
+    fun resolveDueWorkDeparture(
+        snapshot: WidgetSnapshot,
+        eventId: String,
+        expectedStart: String,
+        now: ZonedDateTime,
+        lastNotifiedKey: String? = null
+    ): ScheduleEvent? {
+        val active = findActiveBooking(snapshot, eventId, expectedStart) ?: return null
+        val eventStart = active.startDateTime() ?: return null
+        if (!eventStart.atZone(now.zone).isAfter(now)) return null
+        if (lastNotifiedKey == workDepartureKey(active.id, eventStart)) return null
+        return active
+    }
+
+    private fun matchesStart(
+        event: ScheduleEvent,
+        expectedStart: String,
+        parsedExpected: LocalDateTime?
+    ): Boolean {
+        if (expectedStart.isBlank()) return true
+        val actualParsed = event.startDateTime()
+        if (parsedExpected != null && actualParsed != null) {
+            return actualParsed == parsedExpected
+        }
+        return event.start == expectedStart
     }
 
     fun planWorkDepartures(
@@ -279,21 +322,21 @@ object ScheduleNotificationPlanner {
             if (activeWork.isEmpty()) continue
 
             val activeStudy = activeEvents.filter { it.isStudy }
-            var previousWork: ScheduleEvent? = null
+            var maxPrevEnd: LocalDateTime? = null
 
             for (work in activeWork) {
                 val workStart = work.startDateTime()!!
-                val needsReminder = if (previousWork == null) {
+                val workEnd = work.endDateTime()?.takeIf { !it.isBefore(workStart) } ?: workStart
+                val prevEnd = maxPrevEnd
+                val needsReminder = if (prevEnd == null) {
                     true
                 } else {
-                    val prevStart = previousWork.startDateTime()!!
-                    val prevEnd = previousWork.endDateTime()?.takeIf { !it.isBefore(prevStart) } ?: prevStart
                     val gapMinutes = Duration.between(prevEnd, workStart).toMinutes()
                     gapMinutes >= WorkDepartureSettings.MIN_BREAK_MINUTES ||
                         hasStudyBetween(activeStudy, prevEnd, workStart)
                 }
 
-                previousWork = work
+                maxPrevEnd = if (prevEnd == null || workEnd.isAfter(prevEnd)) workEnd else prevEnd
 
                 if (needsReminder) {
                     val triggerAt = workStart.minusMinutes(leadMinutes.toLong()).atZone(now.zone)
