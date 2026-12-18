@@ -2,7 +2,7 @@
 
 Документ для новой сессии ИИ-агента. Здесь всё, что уже сделано, где лежит, что проверено и что осталось. Секретов (паролей/токенов) здесь нет.
 
-Дата среза: 2026-12-18. Версия APK: **2.1.0** (`versionCode 13`, плюс закрыт Этап 1 спеки `0003`: GitHub Actions CI и пакет фиксов стабильности). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`.
+Дата среза: 2026-12-18. Версия APK: **2.1.0** (`versionCode 13`, по спеке `0003` закрыты тикеты `01–04`: GitHub Actions CI, пакет фиксов стабильности, `BackgroundSyncCoordinator` и уведомления об изменениях рабочих Записей Sonline; следующий — тикет `05`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`) + ветка редизайна `redesign/glass`.
 
 ---
 
@@ -74,7 +74,7 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **89 unit-тестов** (`ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 2; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 4; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 5; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 3; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 8; `SettingsViewModelTest`: 10; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 3; `RefreshSchedulerTest`: 3).
+* `testDebugUnitTest` — успешно: **114 unit-тестов** (`ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 3; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 6; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 6; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `WorkBookingChangeTrackerTest`: 4; `WorkBookingDiffDetectorTest`: 6; `AndroidWorkBookingNotifierTest`: 3; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 3; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 9; `SettingsViewModelTest`: 11; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 4; `BackgroundSyncCoordinatorTest`: 5; `RefreshSchedulerTest`: 3).
 * APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.1.0`, `versionCode 13`).
 
 ---
@@ -107,8 +107,10 @@ TimetableWidget (Glance, SizeMode.Exact)
   ├─ WidgetPalette + WidgetComponents: палитра Day/Night, SlotList, EventSlotRow, planSlots
   └─ WidgetBudget: высоты блоков, ёмкость строк, заполнение остатка
 
+BackgroundSyncCoordinator (единый координатор фонового цикла: refresh → WorkBookingChangeTracker → publishWidget → rescheduleAlarms → syncGradesSilently)
 RefreshWorker / RefreshScheduler (WorkManager + AlarmManager.setAndAllowWhileIdle на 00:00)
 TimeChangeReceiver (полночь/дата/время/пояс/загрузка → сначала локальный publish(), затем сеть)
+WorkBookingDiffDetector / WorkBookingChangeTracker / AndroidWorkBookingNotifier (дифф предстоящих Записей на 7 дней, база в AppPrefs, канал `work_booking_updates`)
 ```
 
 ### Ключевые файлы
