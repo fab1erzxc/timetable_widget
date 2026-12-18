@@ -1,6 +1,5 @@
 package com.makar1.timetable.data
 
-import com.makar1.timetable.util.EventFormat
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -136,9 +135,9 @@ object IncomeCalculator {
 
         val items = events.asSequence()
             .filter { !it.isStudy }
-            .filter { !EventFormat.isCanceled(it) }
+            .filter { !it.isCanceled }
             .mapNotNull { event ->
-                val startDt = EventFormat.parse(event.start) ?: return@mapNotNull null
+                val startDt = event.startDateTime() ?: return@mapNotNull null
                 val eventDate = startDt.toLocalDate()
                 if (eventDate.isBefore(period.from) || eventDate.isAfter(period.to)) {
                     return@mapNotNull null
@@ -148,7 +147,7 @@ object IncomeCalculator {
                     .multiply(shareFactor)
                     .divide(HUNDRED, 0, RoundingMode.HALF_UP)
                     .toLong()
-                val endDt = EventFormat.parse(event.end) ?: startDt
+                val endDt = event.endDateTime() ?: startDt
                 val isForecast = endDt.isAfter(now)
                 if (isForecast) {
                     forecastCents += masterCents

@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import com.makar1.timetable.data.GradesRepository
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.widget.WidgetUpdater
+import kotlinx.coroutines.CancellationException
 
 class RefreshWorker(
     appContext: Context,
@@ -18,6 +19,8 @@ class RefreshWorker(
             WidgetUpdater.publish(applicationContext)
             GradesRepository(applicationContext).syncSilently()
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // Still refresh the widget so it can render the cached/study-only state.
             runCatching { WidgetUpdater.publish(applicationContext) }

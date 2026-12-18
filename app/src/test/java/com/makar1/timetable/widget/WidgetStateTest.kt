@@ -2,6 +2,8 @@ package com.makar1.timetable.widget
 
 import com.makar1.timetable.data.WidgetSnapshot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetStateTest {
@@ -32,5 +34,45 @@ class WidgetStateTest {
         assertEquals(WidgetMode.WEEK, WidgetMode.from("WEEK"))
         assertEquals(WidgetMode.TODAY, WidgetMode.from("unknown"))
         assertEquals(WidgetMode.TODAY, WidgetMode.from(""))
+    }
+
+    @Test
+    fun `syncIsStale checks lastSuccessfulSync and falls back to updatedAt for legacy cache`() {
+        val threeHoursMs = 3L * 60 * 60 * 1000L
+        val oneHourMs = 1L * 60 * 60 * 1000L
+        val now = 10_000_000_000L
+
+        val staleAfterOfflineRebuild = WidgetSnapshot(
+            updatedAt = now - 60_000L,
+            lastSuccessfulSync = now - threeHoursMs
+        )
+        assertTrue(syncIsStale(staleAfterOfflineRebuild, now))
+
+        val freshSync = WidgetSnapshot(
+            updatedAt = now - 60_000L,
+            lastSuccessfulSync = now - oneHourMs
+        )
+        assertFalse(syncIsStale(freshSync, now))
+
+        val legacyStaleCache = WidgetSnapshot(
+            updatedAt = now - threeHoursMs,
+            lastSuccessfulSync = 0L,
+            sonlineOk = true
+        )
+        assertTrue(syncIsStale(legacyStaleCache, now))
+
+        val legacyFreshCache = WidgetSnapshot(
+            updatedAt = now - oneHourMs,
+            lastSuccessfulSync = 0L,
+            sonlineOk = true
+        )
+        assertFalse(syncIsStale(legacyFreshCache, now))
+
+        val neverSynced = WidgetSnapshot(
+            updatedAt = now - threeHoursMs,
+            lastSuccessfulSync = 0L,
+            sonlineOk = false
+        )
+        assertFalse(syncIsStale(neverSynced, now))
     }
 }

@@ -10,17 +10,12 @@ import java.time.ZoneId
 
 interface SnapshotStore {
     var snapshotJson: String
-    var lastMessage: String
 }
 
 private class PrefsSnapshotStore(private val prefs: AppPrefs) : SnapshotStore {
     override var snapshotJson: String
         get() = prefs.snapshotJson
         set(value) { prefs.snapshotJson = value }
-
-    override var lastMessage: String
-        get() = prefs.lastMessage
-        set(value) { prefs.lastMessage = value }
 }
 
 /**
@@ -32,6 +27,7 @@ class ScheduleRepository(
     private val workSource: WorkSource,
     private val snapshotStore: SnapshotStore,
     private val examSource: ExamSource = EmptyExamSource,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val todayProvider: (ZoneId) -> LocalDate = { zone -> LocalDate.now(zone) }
 ) {
 
@@ -40,7 +36,7 @@ class ScheduleRepository(
         workSource: WorkSource,
         snapshotStore: SnapshotStore,
         todayProvider: (ZoneId) -> LocalDate
-    ) : this(studySource, workSource, snapshotStore, EmptyExamSource, todayProvider)
+    ) : this(studySource, workSource, snapshotStore, EmptyExamSource, todayProvider = todayProvider)
 
     constructor(context: Context) : this(
         studySource = StudyScheduleRepository(context.applicationContext),
@@ -83,6 +79,7 @@ class ScheduleRepository(
             tomorrow = week[1].events,
             week = week,
             updatedAt = cached.updatedAt,
+            lastSuccessfulSync = cached.lastSuccessfulSync,
             sonlineOk = cached.sonlineOk,
             message = cached.message,
             timezone = schedule.timezone
@@ -164,18 +161,21 @@ class ScheduleRepository(
             sonlineOk = sonlineOk
         )
 
+        val nowMillis = clockMillis()
+        val lastSuccessfulSync = if (sonlineOk) nowMillis else previous.effectiveLastSync
+
         val snapshot = WidgetSnapshot(
             date = today.toString(),
             events = week.firstOrNull()?.events.orEmpty(),
             tomorrow = week.getOrNull(1)?.events.orEmpty(),
             week = week,
-            updatedAt = System.currentTimeMillis(),
+            updatedAt = nowMillis,
+            lastSuccessfulSync = lastSuccessfulSync,
             sonlineOk = sonlineOk,
             message = message,
             timezone = schedule.timezone
         )
         snapshotStore.snapshotJson = json.encodeToString(WidgetSnapshot.serializer(), snapshot)
-        snapshotStore.lastMessage = message.orEmpty()
         snapshot
     }
 
@@ -278,7 +278,6 @@ private fun toExamEvent(exam: ExamEntry): ScheduleEvent {
         start = "${exam.date}T$start",
         end = "${exam.date}T$end",
         location = exam.room.trim().ifBlank { null },
-        color = ScheduleEvent.COLOR_STUDY,
         isExam = true
     )
 }
@@ -300,8 +299,7 @@ private fun toStudyEvent(
         subtitle = teacher.ifBlank { null },
         start = "${dateKey}T$start",
         end = "${dateKey}T$end",
-        location = room.ifBlank { null },
-        color = ScheduleEvent.COLOR_STUDY
+        location = room.ifBlank { null }
     )
 }
 

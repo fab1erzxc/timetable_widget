@@ -55,8 +55,17 @@ class FinalApi : FinalGradesClient {
             "https://www.final.edu.tr/finalapp/hizmetler/cookie.php"
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
-        private val SLOT_FORMAT: DateTimeFormatter =
+        private val SLOT_FORMAT_SPACE: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        private val SLOT_FORMAT_ISO: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+
+        internal fun parseSlotTime(value: String): LocalDateTime? {
+            val trimmed = value.trim()
+            if (trimmed.isEmpty()) return null
+            return runCatching { LocalDateTime.parse(trimmed, SLOT_FORMAT_SPACE) }.getOrNull()
+                ?: runCatching { LocalDateTime.parse(trimmed, SLOT_FORMAT_ISO) }.getOrNull()
+        }
     }
 
     /** OkHttp does not keep cookies by default; the SIS session needs them. */
@@ -231,9 +240,6 @@ class FinalApi : FinalGradesClient {
         }
         return result
     }
-
-    private fun parseSlotTime(value: String): LocalDateTime? =
-        runCatching { LocalDateTime.parse(value.trim(), SLOT_FORMAT) }.getOrNull()
 
     private fun parseCourses(array: JSONArray): Map<String, String> {
         val result = LinkedHashMap<String, String>()

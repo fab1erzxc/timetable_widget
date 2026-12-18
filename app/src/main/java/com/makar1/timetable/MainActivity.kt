@@ -380,9 +380,10 @@ class MainActivity : AppCompatActivity() {
         )
         binding.topSyncDot.backgroundTintList = ColorStateList.valueOf(syncColor)
 
+        val lastSync = snapshot.effectiveLastSync
         binding.topSyncText.text = when {
-            snapshot.sonlineOk && snapshot.updatedAt > 0L ->
-                "Sonline · обновлено ${EventFormat.formatTime(snapshot.updatedAt)}"
+            snapshot.sonlineOk && lastSync > 0L ->
+                "Sonline · обновлено ${EventFormat.formatTime(lastSync)}"
             !snapshot.message.isNullOrBlank() -> snapshot.message
             else -> getString(R.string.not_connected)
         }

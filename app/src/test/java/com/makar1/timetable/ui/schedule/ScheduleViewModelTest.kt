@@ -77,7 +77,6 @@ class ScheduleViewModelTest {
         override var snapshotJson: String = initialSnapshot?.let {
             json.encodeToString(WidgetSnapshot.serializer(), it)
         }.orEmpty()
-        override var lastMessage: String = ""
     }
 
     private class FakePreferences(

@@ -577,17 +577,24 @@ private fun WeekTimelineBar(
     }
 }
 
+private const val STALE_SYNC_THRESHOLD_MS = 2 * 60 * 60 * 1000L
+
 /** The status line under the date is shown only when something is actually wrong. */
 private fun needsStatusLine(snapshot: WidgetSnapshot): Boolean =
     !snapshot.sonlineOk || syncIsStale(snapshot)
 
-private fun syncIsStale(snapshot: WidgetSnapshot): Boolean =
-    snapshot.updatedAt > 0L && (System.currentTimeMillis() - snapshot.updatedAt) > 2 * 60 * 60 * 1000L
+internal fun syncIsStale(
+    snapshot: WidgetSnapshot,
+    nowMillis: Long = System.currentTimeMillis()
+): Boolean {
+    val lastSync = snapshot.effectiveLastSync
+    return lastSync > 0L && (nowMillis - lastSync) > STALE_SYNC_THRESHOLD_MS
+}
 
 private fun syncWarningText(snapshot: WidgetSnapshot): String {
     if (snapshot.sonlineOk) {
         val time = runCatching {
-            Instant.ofEpochMilli(snapshot.updatedAt)
+            Instant.ofEpochMilli(snapshot.effectiveLastSync)
                 .atZone(ZoneId.systemDefault())
                 .format(DateTimeFormatter.ofPattern("HH:mm"))
         }.getOrDefault("—")

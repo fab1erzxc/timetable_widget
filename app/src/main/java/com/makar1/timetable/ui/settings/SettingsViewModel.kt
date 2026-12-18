@@ -17,6 +17,7 @@ import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.SonlinePlace
+import com.makar1.timetable.data.StudySchedule
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.StudySource
 import com.makar1.timetable.data.WidgetSnapshot
@@ -166,7 +167,6 @@ class SettingsViewModel(
     fun selectPlace(place: SonlinePlace) {
         if (place.id == scheduleRepo.currentPlaceId()) return
         scheduleRepo.selectPlace(place.id, place.title)
-        settings.lastMessage = ""
         _uiState.update { it.copy(selectedPlaceId = place.id) }
         _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
     }
@@ -375,7 +375,7 @@ class SettingsViewModel(
         runCatching {
             val parsed = studySource.save(jsonText)
             refreshScheduler.scheduleMidnight()
-            _uiState.update { it.copy(studyInfo = buildStudyInfo()) }
+            syncMetadataAfterLocalStudyChange(parsed)
             _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
             _events.trySend(SettingsUiEvent.ShowToast("Импортировано занятий: ${parsed.lessons.size}"))
         }.onFailure {
@@ -387,10 +387,25 @@ class SettingsViewModel(
 
     fun resetStudyToSample() {
         studySource.resetToSample()
+        val loaded = studySource.load()
         refreshScheduler.scheduleMidnight()
-        _uiState.update { it.copy(studyInfo = buildStudyInfo()) }
+        syncMetadataAfterLocalStudyChange(loaded)
         _events.trySend(SettingsUiEvent.ScheduleNeedsRefresh)
         _events.trySend(SettingsUiEvent.ShowToast("Расписание учёбы сброшено к примеру"))
+    }
+
+    private fun syncMetadataAfterLocalStudyChange(schedule: StudySchedule) {
+        settings.finalLastSync = 0L
+        settings.semesterStart = schedule.semesterStart
+        settings.semesterEnd = schedule.semesterEnd
+        _uiState.update {
+            it.copy(
+                semesterStart = schedule.semesterStart,
+                semesterEnd = schedule.semesterEnd,
+                finalStatus = buildFinalStatus(),
+                studyInfo = buildStudyInfo()
+            )
+        }
     }
 
     fun addExam(draft: ExamDraft): Boolean = runCatching {
@@ -440,7 +455,7 @@ class SettingsViewModel(
 
     fun syncSnapshotStatus(snapshot: WidgetSnapshot) {
         val detail = when {
-            snapshot.sonlineOk -> "Данные Sonline актуальны (${EventFormat.formatTime(snapshot.updatedAt)})"
+            snapshot.sonlineOk -> "Данные Sonline актуальны (${EventFormat.formatTime(snapshot.effectiveLastSync)})"
             !snapshot.message.isNullOrBlank() -> snapshot.message
             else -> ""
         }

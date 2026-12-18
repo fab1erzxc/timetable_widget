@@ -1,6 +1,7 @@
 package com.makar1.timetable.data
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDateTime
 
 /** A single item displayed in the widget: a study lesson or a Sonline appointment. */
 @Serializable
@@ -16,17 +17,26 @@ data class ScheduleEvent(
     val statusCode: Int? = null,
     val statusText: String? = null,
     val price: String? = null,
-    val color: Long? = null,
     val isExam: Boolean = false
 ) {
     val isStudy: Boolean get() = kind == KIND_STUDY
+
+    val isCanceled: Boolean
+        get() = statusCode == STATUS_CANCELED_CLIENT || statusCode == STATUS_CANCELED_SALON
+
+    fun startDateTime(): LocalDateTime? = parseDateTime(start)
+
+    fun endDateTime(): LocalDateTime? = parseDateTime(end)
 
     companion object {
         const val KIND_STUDY = "STUDY"
         const val KIND_WORK = "WORK"
 
-        const val COLOR_STUDY = 0xFF2563EBL
-        const val COLOR_WORK = 0xFFD97706L
+        const val STATUS_CANCELED_CLIENT = 25
+        const val STATUS_CANCELED_SALON = 30
+
+        fun parseDateTime(value: String): LocalDateTime? =
+            runCatching { LocalDateTime.parse(value) }.getOrNull()
     }
 }
 
@@ -44,11 +54,20 @@ data class WidgetSnapshot(
     val tomorrow: List<ScheduleEvent> = emptyList(),
     val week: List<DayEvents> = emptyList(),
     val updatedAt: Long = 0L,
+    val lastSuccessfulSync: Long = 0L,
     val sonlineOk: Boolean = false,
     val message: String? = null,
     /** Time zone of the study schedule, resolved when the snapshot is built. */
     val timezone: String = ""
-)
+) {
+    /** Timestamp of the last successful Sonline sync; falls back to [updatedAt] for legacy ok caches. */
+    val effectiveLastSync: Long
+        get() = when {
+            lastSuccessfulSync > 0L -> lastSuccessfulSync
+            sonlineOk -> updatedAt
+            else -> 0L
+        }
+}
 
 // ---------------------------------------------------------------------------
 // Study schedule (local JSON, semester based)

@@ -92,7 +92,6 @@ class SettingsViewModelTest {
 
     private class InMemorySnapshotStore : SnapshotStore {
         override var snapshotJson: String = ""
-        override var lastMessage: String = ""
     }
 
     private class FakeSettingsPreferences(
@@ -103,7 +102,6 @@ class SettingsViewModelTest {
         override var finalStudent: String = "",
         override var semesterStart: String = "",
         override var semesterEnd: String = "",
-        override var lastMessage: String = "",
         override var userName: String = "",
         override var userLogin: String = "",
         override var masterSharePercent: Int = 40
@@ -267,7 +265,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `selectPlace switches salon and clears lastMessage while logout clears session`() = runBlocking {
+    fun `selectPlace switches salon while logout clears session`() = runBlocking {
         val today = LocalDate.of(2026, 12, 10)
         val place1 = SonlinePlace(10L, "Салон 1")
         val place2 = SonlinePlace(20L, "Салон 2")
@@ -275,7 +273,7 @@ class SettingsViewModelTest {
             storedPlaces = listOf(place1, place2)
             placeId = 10L
         }
-        val prefs = FakeSettingsPreferences(lastMessage = "старая ошибка", userName = "Иван")
+        val prefs = FakeSettingsPreferences(userName = "Иван")
         val study = FakeStudySource()
         val scope = testScope()
         val vm = SettingsViewModel(
@@ -292,13 +290,11 @@ class SettingsViewModelTest {
         val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
 
         vm.selectPlace(place1)
-        assertEquals("старая ошибка", prefs.lastMessage)
         assertEquals(0, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
 
         vm.selectPlace(place2)
         assertEquals(20L, work.placeId)
         assertEquals(20L, vm.uiState.value.selectedPlaceId)
-        assertEquals("", prefs.lastMessage)
         assertEquals(1, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
 
         vm.logout()
@@ -392,7 +388,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `study JSON import, export and reset update studyInfo and schedule refresh`() = runBlocking {
+    fun `study JSON import, export and reset clear finalLastSync, sync semester dates, and schedule refresh`() = runBlocking {
         val today = LocalDate.of(2026, 12, 10)
         val study = FakeStudySource().apply {
             saveHandler = { text ->
@@ -404,12 +400,17 @@ class SettingsViewModelTest {
                 )
             }
         }
+        val prefs = FakeSettingsPreferences(
+            finalLastSync = 1_700_000_000_000L,
+            semesterStart = "2025-09-14",
+            semesterEnd = "2026-01-31"
+        )
         val scheduler = FakeScheduler()
         val scope = testScope()
         val vm = SettingsViewModel(
             scheduleRepo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today },
             studySource = study,
-            settings = FakeSettingsPreferences(),
+            settings = prefs,
             refreshScheduler = scheduler,
             todayProvider = { today },
             coroutineScope = scope,
@@ -421,18 +422,35 @@ class SettingsViewModelTest {
 
         vm.importStudyJson("bad")
         assertTrue(events.contains(SettingsUiEvent.ShowToast("Ошибка импорта: битый JSON")))
+        assertEquals(1_700_000_000_000L, prefs.finalLastSync)
 
         vm.importStudyJson("""{"lessons":[]}""")
         assertEquals(1, scheduler.midnightCalls)
+        assertEquals(0L, prefs.finalLastSync)
+        assertEquals("2026-09-01", prefs.semesterStart)
+        assertEquals("2026-12-30", prefs.semesterEnd)
+        assertEquals("2026-09-01", vm.uiState.value.semesterStart)
+        assertEquals("2026-12-30", vm.uiState.value.semesterEnd)
+        assertEquals("Расписание ещё не загружалось (показывается пример)", vm.uiState.value.finalStatus)
         assertEquals("2026-09-01 → 2026-12-30 · занятий: 1 · пример", vm.uiState.value.studyInfo)
         assertTrue(events.contains(SettingsUiEvent.ShowToast("Импортировано занятий: 1")))
         assertEquals(1, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
 
         assertEquals("""{"lessons":[]}""", vm.exportStudyJson())
 
+        prefs.finalLastSync = 1_700_000_500_000L
+        prefs.semesterStart = "2026-09-01"
+        prefs.semesterEnd = "2026-12-30"
+        study.schedule = StudySchedule(semesterStart = "", semesterEnd = "")
         vm.resetStudyToSample()
         assertEquals(1, study.resetCalls)
         assertEquals(2, scheduler.midnightCalls)
+        assertEquals(0L, prefs.finalLastSync)
+        assertEquals("", prefs.semesterStart)
+        assertEquals("", prefs.semesterEnd)
+        assertEquals("", vm.uiState.value.semesterStart)
+        assertEquals("", vm.uiState.value.semesterEnd)
+        assertEquals("Расписание ещё не загружалось (показывается пример)", vm.uiState.value.finalStatus)
         assertEquals(2, events.count { it == SettingsUiEvent.ScheduleNeedsRefresh })
         assertTrue(events.contains(SettingsUiEvent.ShowToast("Расписание учёбы сброшено к примеру")))
 

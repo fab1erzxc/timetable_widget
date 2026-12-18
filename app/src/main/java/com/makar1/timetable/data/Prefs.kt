@@ -26,7 +26,6 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var finalStudent: String
     var semesterStart: String
     var semesterEnd: String
-    var lastMessage: String
     val userName: String
     val userLogin: String
 }
@@ -100,10 +99,6 @@ class AppPrefs(context: Context) : SettingsPreferences {
     override var finalLastSync: Long
         get() = p.getLong("final_last_sync", 0L)
         set(value) = p.edit().putLong("final_last_sync", value).apply()
-
-    override var lastMessage: String
-        get() = p.getString("last_message", "") ?: ""
-        set(value) = p.edit().putString("last_message", value).apply()
 
     var gradesCacheJson: String
         get() = p.getString("grades_cache_json", "") ?: ""

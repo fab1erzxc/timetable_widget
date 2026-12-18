@@ -28,8 +28,7 @@ object EventFormat {
         "июля", "августа", "сентября", "октября", "ноября", "декабря"
     )
 
-    fun parse(value: String): LocalDateTime? =
-        runCatching { LocalDateTime.parse(value) }.getOrNull()
+    fun parse(value: String): LocalDateTime? = ScheduleEvent.parseDateTime(value)
 
     fun hhmm(value: String): String {
         val time = value.substringAfter('T', "")
@@ -38,8 +37,7 @@ object EventFormat {
 
     fun timeRange(event: ScheduleEvent): String = "${hhmm(event.start)} – ${hhmm(event.end)}"
 
-    fun isCanceled(event: ScheduleEvent): Boolean =
-        event.statusCode == 25 || event.statusCode == 30
+    fun isCanceled(event: ScheduleEvent): Boolean = event.isCanceled
 
     fun isUpcoming(event: ScheduleEvent, now: LocalDateTime): Boolean =
         parse(event.end)?.isAfter(now) == true

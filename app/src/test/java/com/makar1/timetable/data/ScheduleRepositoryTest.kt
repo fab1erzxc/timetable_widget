@@ -51,7 +51,6 @@ class ScheduleRepositoryTest {
 
     private class InMemorySnapshotStore : SnapshotStore {
         override var snapshotJson: String = ""
-        override var lastMessage: String = ""
     }
 
     private class FakeExamSource(var exams: List<ExamEntry> = emptyList()) : ExamSource {
@@ -94,7 +93,6 @@ class ScheduleRepositoryTest {
         assertEquals(7, snapshot.week.size)
         assertEquals(listOf("CS101", "Стрижка"), snapshot.events.map { it.title })
         assertTrue(store.snapshotJson.isNotBlank())
-        assertEquals("", store.lastMessage)
         assertEquals(snapshot.events, repo.snapshot().events)
     }
 
@@ -134,7 +132,6 @@ class ScheduleRepositoryTest {
 
         assertFalse(offlineSnapshot.sonlineOk)
         assertEquals("Sonline: нет сети", offlineSnapshot.message)
-        assertEquals("Sonline: нет сети", store.lastMessage)
         assertEquals(listOf("CS101", "Стрижка"), offlineSnapshot.events.map { it.title })
         assertEquals("Иван", offlineSnapshot.events[1].client)
     }
@@ -252,5 +249,65 @@ class ScheduleRepositoryTest {
         assertEquals(listOf("ELEE426 Embedded Systems", "Стрижка", "Consultation"), todaySnapshot.events.map { it.title })
         assertEquals(listOf("MATH201"), todaySnapshot.tomorrow.map { it.title })
         assertEquals(listOf("Final Project Defense"), todaySnapshot.week[2].events.map { it.title })
+    }
+
+    @Test
+    fun `refresh separates updatedAt and lastSuccessfulSync across success, failure, and snapshotForToday`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 9)
+        val study = FakeStudySource(StudySchedule())
+        val work = FakeWorkSource()
+        val store = InMemorySnapshotStore()
+        var nowMillis = 1_000_000L
+        val repo = ScheduleRepository(
+            studySource = study,
+            workSource = work,
+            snapshotStore = store,
+            todayProvider = { today },
+            clockMillis = { nowMillis }
+        )
+
+        val okSnapshot = repo.refresh()
+        assertTrue(okSnapshot.sonlineOk)
+        assertEquals(1_000_000L, okSnapshot.updatedAt)
+        assertEquals(1_000_000L, okSnapshot.lastSuccessfulSync)
+
+        nowMillis = 2_000_000L
+        work.fetchResult = WorkFetchResult.Failure("Sonline: нет сети")
+        val failedSnapshot = repo.refresh()
+        assertFalse(failedSnapshot.sonlineOk)
+        assertEquals(2_000_000L, failedSnapshot.updatedAt)
+        assertEquals(1_000_000L, failedSnapshot.lastSuccessfulSync)
+
+        val localSnapshot = repo.snapshotForToday()
+        assertEquals(2_000_000L, localSnapshot.updatedAt)
+        assertEquals(1_000_000L, localSnapshot.lastSuccessfulSync)
+    }
+
+    @Test
+    fun `ScheduleEvent centralizes cancellation rules, time parsing, and ignores legacy color field`() {
+        val canceledByClient = ScheduleEvent(
+            id = "w1",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка",
+            start = "2026-12-09T14:00",
+            end = "2026-12-09T15:00",
+            statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT
+        )
+        val canceledBySalon = canceledByClient.copy(statusCode = ScheduleEvent.STATUS_CANCELED_SALON)
+        val active = canceledByClient.copy(statusCode = 10)
+
+        assertTrue(canceledByClient.isCanceled)
+        assertTrue(canceledBySalon.isCanceled)
+        assertFalse(active.isCanceled)
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 9, 14, 0), active.startDateTime())
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 9, 15, 0), active.endDateTime())
+
+        val legacyJson = """{"date":"2026-12-09","updatedAt":5000,"sonlineOk":true,"events":[{"id":"w1","kind":"WORK","title":"Стрижка","start":"2026-12-09T14:00","end":"2026-12-09T15:00","color":14251782}]}"""
+        val store = InMemorySnapshotStore().apply { snapshotJson = legacyJson }
+        val repo = ScheduleRepository(FakeStudySource(StudySchedule()), FakeWorkSource(), store)
+        val decoded = repo.snapshot()
+        assertEquals(1, decoded.events.size)
+        assertEquals(0L, decoded.lastSuccessfulSync)
+        assertEquals(5000L, decoded.effectiveLastSync)
     }
 }

@@ -1,6 +1,7 @@
 package com.makar1.timetable.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -68,5 +69,17 @@ class FinalScheduleConverterTest {
 
         val blocks = FinalScheduleConverter.merge(slots)
         assertEquals(3, blocks.size)
+    }
+
+    @Test
+    fun `FinalApi parseSlotTime accepts both space and T separators and rejects malformed values`() {
+        val expected = LocalDateTime.of(2026, 12, 3, 9, 15, 0)
+        assertEquals(expected, FinalApi.parseSlotTime("2026-12-03 09:15:00"))
+        assertEquals(expected, FinalApi.parseSlotTime("2026-12-03T09:15:00"))
+        assertEquals(expected, FinalApi.parseSlotTime(" 2026-12-03T09:15:00 "))
+        assertNull(FinalApi.parseSlotTime("2026-12-0309:15:00"))
+        assertNull(FinalApi.parseSlotTime("2026-12-03T 09:15:00"))
+        assertNull(FinalApi.parseSlotTime("invalid"))
+        assertNull(FinalApi.parseSlotTime(""))
     }
 }

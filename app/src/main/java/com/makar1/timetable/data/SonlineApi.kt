@@ -428,11 +428,6 @@ internal fun buildSonlineEvent(
         subtitleParts += comment.take(50)
     }
 
-    val color = when (status) {
-        25, 30 -> 0xFF9CA3AFL
-        else -> ScheduleEvent.COLOR_WORK
-    }
-
     val displayTitle = if (serviceNames.isNotEmpty()) {
         serviceNames.joinToString(", ")
     } else {
@@ -450,7 +445,6 @@ internal fun buildSonlineEvent(
         location = employeeName?.takeIf { it != staffName },
         statusCode = status,
         statusText = statusText,
-        price = price,
-        color = color
+        price = price
     )
 }

@@ -1,5 +1,9 @@
 package com.makar1.timetable.data
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,16 +49,18 @@ class SonlineWorkSourceTest {
         var nextLoginUser = SonlineUser(1L, "master", "Master", "tok-1", 42L, true)
         var nextPlaces = listOf(SonlinePlace(10L, "Main Salon", "Center"))
         var nextMaps = SonlineMaps(services = mapOf(1L to "Стрижка"), fetchedAt = System.currentTimeMillis())
+        var onLogin: (suspend () -> SonlineUser)? = null
+        var onPlaces: (suspend (String) -> List<SonlinePlace>)? = null
         var onTimeline: (String) -> Map<LocalDate, List<ScheduleEvent>> = { emptyMap() }
 
         override suspend fun login(login: String, password: String): SonlineUser {
             loginCalls++
-            return nextLoginUser
+            return onLogin?.invoke() ?: nextLoginUser
         }
 
         override suspend fun places(token: String): List<SonlinePlace> {
             placesCalls++
-            return nextPlaces
+            return onPlaces?.invoke(token) ?: nextPlaces
         }
 
         override suspend fun timelineRange(
@@ -189,5 +195,50 @@ class SonlineWorkSourceTest {
 
         source.fetchRange(today, today.plusDays(6))
         assertEquals("$", source.currencySymbol())
+    }
+
+    @Test
+    fun `concurrent withAuth calls serialize re-login via authMutex and reuse refreshed token`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 9)
+        val loginStarted = CompletableDeferred<Unit>()
+        val releaseLogin = CompletableDeferred<Unit>()
+        val client = FakeSonlineClient().apply {
+            onLogin = {
+                loginStarted.complete(Unit)
+                releaseLogin.await()
+                SonlineUser(1L, "master", "Master", "fresh-token", 42L, true)
+            }
+            onPlaces = { token ->
+                if (token == "expired-token") throw ApiException("bad-token", "expired", 401)
+                listOf(SonlinePlace(10L, "Main Salon"))
+            }
+            onTimeline = { token ->
+                if (token == "expired-token") throw ApiException("bad-token", "expired", 401)
+                emptyMap()
+            }
+        }
+        val session = InMemoryWorkSession().apply {
+            token = "expired-token"
+            login = "master"
+            password = "secret"
+            staffId = 42L
+            placeId = 10L
+        }
+        val source = SonlineWorkSource(client, session)
+
+        val placesDeferred = async(Dispatchers.Default) { source.loadPlaces() }
+        val timelineDeferred = async(Dispatchers.Default) { source.fetchRange(today, today.plusDays(6)) }
+
+        loginStarted.await()
+        delay(30)
+        releaseLogin.complete(Unit)
+
+        val places = placesDeferred.await()
+        val timeline = timelineDeferred.await()
+
+        assertEquals(1, places.size)
+        assertTrue(timeline is WorkFetchResult.Success)
+        assertEquals("fresh-token", session.token)
+        assertEquals(1, client.loginCalls)
     }
 }

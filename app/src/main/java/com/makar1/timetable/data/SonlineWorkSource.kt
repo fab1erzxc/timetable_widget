@@ -2,6 +2,8 @@ package com.makar1.timetable.data
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
@@ -244,9 +246,17 @@ class SonlineWorkSource(
             return block(token)
         } catch (e: ApiException) {
             if (e.code !in AUTH_ERRORS || session.login.isBlank()) throw e
-            val user = client.login(session.login, session.password)
-            saveUserSession(user)
-            return block(user.token)
+            val refreshedToken = authMutex.withLock {
+                val current = session.token
+                if (current.isNotBlank() && current != token) {
+                    current
+                } else {
+                    val user = client.login(session.login, session.password)
+                    saveUserSession(user)
+                    user.token
+                }
+            }
+            return block(refreshedToken)
         }
     }
 
@@ -259,6 +269,7 @@ class SonlineWorkSource(
     }
 
     companion object {
+        private val authMutex = Mutex()
         private const val MAPS_TTL_MS = 24L * 60 * 60 * 1000
         private val AUTH_ERRORS = setOf("bad-token", "access-denied", "user-not-found", "auth-required")
     }

@@ -26,21 +26,7 @@
 
 ## 2. 🟡 Когда будешь рядом с этим кодом
 
-Не горит, но каждая правка дешёвая (весь блок `2.1`–`2.7` запланирован в тикете `02` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md)). Порядок — по убыванию пользы.
-
-**2.1 `updatedAt` не означает «успешный синк» (было №3, уточнено).** `ScheduleRepository.refresh()` ставит `System.currentTimeMillis()` и при ошибке, поэтому `syncIsStale` на провалах не срабатывает, а использовать `updatedAt` как TTL кэша нельзя. Заодно: `snapshotForToday()` сохраняет старый `updatedAt`. Чинится добавлением отдельного поля `lastSuccessfulSync` в `WidgetSnapshot` для проверки «свежести» (с сохранением `updatedAt` для таймстемпа снимка).
-
-**2.2 `finalLastSync` и даты семестра не сбрасываются при импорте/сбросе (было №7).** `importStudy()` и обработчик сброса в [MainActivity.kt](../app/src/main/java/com/makar1/timetable/MainActivity.kt) меняют только JSON, а `finalLastSync`, `prefs.semesterStart/End` остаются от прошлой загрузки Final. Последствия: `renderStudyInfo()` продолжает писать «Final · дата», `updateSetupBanner()` считает Final подключённым, а `MaterialDatePicker` предзаполняется старыми датами Final. Сброс — `finalLastSync = 0`, даты — из импортированного JSON или пустые.
-
-**2.3 Гонка `withAuth` (было №6).** `loadPlaces()` в [SonlineWorkSource.kt](../app/src/main/java/com/makar1/timetable/data/SonlineWorkSource.kt) вызывает `withAuth` вне `refreshMutex`, а `withAuth` при перелогине пишет `session.token`. Вреда мало: логин один, худший случай — лишний `login` и болтанка токена. Чинится отдельным `authMutex` внутри `withAuth`.
-
-**2.4 Мёртвый код (подтверждено: ни одного чтения).** `AppPrefs.lastMessage` ([Prefs.kt](../app/src/main/java/com/makar1/timetable/data/Prefs.kt)) — пишется в `refresh()` и не читается никогда; реальный текст ошибки UI берёт из `snapshot.message`. `ScheduleEvent.color`, `COLOR_STUDY`, `COLOR_WORK` — заполняются и сериализуются в `snapshot_json`, но весь UI считает цвета по `isStudy`/`isCanceled`. Удаление безопасно: `color` имеет `= null` по умолчанию, а `ignoreUnknownKeys = true`, так что старый кэш декодируется.
-
-**2.5 `TimeUtils.kt` — публичные мёртвые методы (уточнено).** Помимо живых `zone`, `parseDate`, `weekNumber`, `normalizeHhmm` и внутренних `DATE`/`TIME`/`mondayOf`, остаются неиспользуемые `HUMAN_DATE`, `HUMAN_SHORT_DATE`, `humanDate`, `parseDateTime`, `iso`, `nowIn`, `epochToLocal`, `dayStart`. Мёртвые восемь можно удалять, `DATE`/`TIME`/`mondayOf` — сделать `internal`.
-
-**2.6 `refreshNow()` в `TimetableApp.onCreate` (было №4).** Каждый холодный старт процесса тянет сеть; на ColorOS тап по сегменту режима поднимает процесс и даёт лишний синк вдобавок к перерисовке. Не баг, а неоплаченная стоимость. Убрать вызов: периодический worker и `MainActivity.onResume` уже всё покрывают.
-
-**2.7 `FinalApi.SLOT_FORMAT` (было №14).** Android ждёт только пробел ([FinalApi.kt](../app/src/main/java/com/makar1/timetable/data/FinalApi.kt)), iOS принимает и `T`. На живых данных Android работает, значит API отдаёт пробел, но `docs/final-university.md` показывает пример с `T` — расхождение стоит проверить [пробником](../tools/final_probe.py) и принимать оба разделителя. При несовпадении слот молча теряется (`?: continue`).
+Сейчас открытых мелких дефектов нет.
 
 ---
 
@@ -62,7 +48,7 @@
 
 ### Текущая очередь и запаркованное на сессию
 
-* **Активная спека:** [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) (тикеты `.scratch/stability-notifications-sleep-grade-calc/issues/01..07`: `01` CI выполнен, `02` багфиксы, `03` координатор фонового синка, `04` дифф-уведомления Записей, `05` напоминание о выходе на работу, `06` плавающий вечерний превью + сон, `07` калькулятор целевых баллов по курсу по шкале FIU).
+* **Активная спека:** [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) (тикеты `.scratch/stability-notifications-sleep-grade-calc/issues/01..07`: `01` CI и `02` багфиксы выполнены; далее `03` координатор фонового синка, `04` дифф-уведомления Записей, `05` напоминание о выходе на работу, `06` плавающий вечерний превью + сон, `07` калькулятор целевых баллов по курсу по шкале FIU).
 * **Запарковано до открытия экзаменационной сессии Final:** объединение клиента СИС Final (`MockWebServer`) → живой источник экзаменов ([тикет 06](../.scratch/exams-grades-income/issues/06-final-live-exam-source-research-and-sync.md)) → упрощённый радар экзаменов (отсчёт дней + текущие баллы по курсу).
 
 ---
