@@ -326,7 +326,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 Триаж всех найденных багов и точек роста — [future-work.md](future-work.md). Важное для планирования:
 
 * **Раздел 1 (🔴)** — закрыт (плюс шов `mergeWeek` из 3.1 и фильтр `recentPast` из 2.9): рабочие записи сохраняются из кэша при сбое сети и после полуночи; работает будильник полночи `AlarmManager.setAndAllowWhileIdle` и локальный `publish()` в `TimeChangeReceiver` до сети; `canceled`-исключения отменяют регулярные пары по `date` + `start` (или весь день при пустом `start`); отменённые записи не занимают `Hero`; `JSONObject.text` и `TimeUtils.normalizeHhmm` защищают от `"null"` и `"9:00"`. На телефоне стоит прогнать чек-лист из раздела 5 [future-work.md](future-work.md).
-* **Раздел 2 (🟡)** — закрыт в тикете `02` спеки `0003` (`lastSuccessfulSync`, сброс `finalLastSync`/дат семестра, `authMutex`, удаление мёртвого кода, `FinalApi` `' '`/`'T'`, проброс `CancellationException` в `RefreshWorker`). Следующая очередь — тикеты `03–07` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md).
+* **Раздел 2 (🟡)** — закрыт в тикете `02` спеки `0003`; также выполнен тикет `03` (`BackgroundSyncCoordinator` + дедупликация `WidgetUpdater`). Следующая очередь — тикеты `04–07` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md).
 * **Раздел 3 (⚪)** — рефакторинги, которые сознательно **не** делаем («объединить модуль синка» и т.п.). Если следующая сессия захочет начать с архитектуры — там ответ с обоснованием.
 
 ### Отложено: `bus-tracker`

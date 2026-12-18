@@ -64,17 +64,31 @@ internal object WidgetUpdater {
 
     private const val TAG = "WidgetUpdater"
 
+    private data class Payload(
+        val snapshot: WidgetSnapshot?,
+        val encoded: String,
+        val mode: WidgetMode,
+        val showClients: Boolean
+    )
+
+    private fun loadPayload(context: Context): Payload {
+        val prefs = AppPrefs(context)
+        val snapshot = runCatching { ScheduleRepository(context).snapshotForToday() }.getOrNull()
+        return Payload(
+            snapshot = snapshot,
+            encoded = WidgetState.encode(snapshot),
+            mode = WidgetMode.from(prefs.widgetMode),
+            showClients = prefs.showClientsInWidget
+        )
+    }
+
     suspend fun publish(context: Context) {
         val app = context.applicationContext
-        val prefs = AppPrefs(app)
-        val snapshot = runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-        val encoded = WidgetState.encode(snapshot)
-        val mode = WidgetMode.from(prefs.widgetMode).name
-        val showClients = prefs.showClientsInWidget
+        val payload = loadPayload(app)
 
         val ids = widgetIds(app)
         if (ids.isEmpty()) Log.w(TAG, "no widget instances to publish to")
-        ids.forEach { id -> writeState(app, id, encoded, mode, showClients) }
+        ids.forEach { id -> writeState(app, id, payload) }
 
         val widget = TimetableWidget()
         ids.forEach { id ->
@@ -85,12 +99,9 @@ internal object WidgetUpdater {
 
     suspend fun seed(context: Context, id: GlanceId): Seeded {
         val app = context.applicationContext
-        val prefs = AppPrefs(app)
-        val snapshot = runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-        val mode = WidgetMode.from(prefs.widgetMode)
-        val showClients = prefs.showClientsInWidget
-        writeState(app, id, WidgetState.encode(snapshot), mode.name, showClients)
-        return Seeded(snapshot, mode, showClients)
+        val payload = loadPayload(app)
+        writeState(app, id, payload)
+        return Seeded(payload.snapshot, payload.mode, payload.showClients)
     }
 
     private fun widgetIds(context: Context): List<GlanceId> {
@@ -104,15 +115,13 @@ internal object WidgetUpdater {
     private suspend fun writeState(
         context: Context,
         id: GlanceId,
-        encoded: String,
-        mode: String,
-        showClients: Boolean
+        payload: Payload
     ) {
         runCatching {
             updateAppWidgetState(context, id) { prefs ->
-                if (encoded.isNotEmpty()) prefs[WidgetState.SNAPSHOT] = encoded
-                prefs[WidgetState.MODE] = mode
-                prefs[WidgetState.SHOW_CLIENTS] = showClients
+                if (payload.encoded.isNotEmpty()) prefs[WidgetState.SNAPSHOT] = payload.encoded
+                prefs[WidgetState.MODE] = payload.mode.name
+                prefs[WidgetState.SHOW_CLIENTS] = payload.showClients
                 prefs[WidgetState.REVISION] = System.currentTimeMillis().toString()
             }
         }.onFailure { Log.w(TAG, "state write failed", it) }

@@ -48,7 +48,7 @@
 
 ### Текущая очередь и запаркованное на сессию
 
-* **Активная спека:** [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) (тикеты `.scratch/stability-notifications-sleep-grade-calc/issues/01..07`: `01` CI и `02` багфиксы выполнены; далее `03` координатор фонового синка, `04` дифф-уведомления Записей, `05` напоминание о выходе на работу, `06` плавающий вечерний превью + сон, `07` калькулятор целевых баллов по курсу по шкале FIU).
+* **Активная спека:** [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) (тикеты `.scratch/stability-notifications-sleep-grade-calc/issues/01..07`: `01` CI, `02` багфиксы и `03` `BackgroundSyncCoordinator` выполнены; далее `04` дифф-уведомления Записей, `05` напоминание о выходе на работу, `06` плавающий вечерний превью + сон, `07` калькулятор целевых баллов по курсу по шкале FIU).
 * **Запарковано до открытия экзаменационной сессии Final:** объединение клиента СИС Final (`MockWebServer`) → живой источник экзаменов ([тикет 06](../.scratch/exams-grades-income/issues/06-final-live-exam-source-research-and-sync.md)) → упрощённый радар экзаменов (отсчёт дней + текущие баллы по курсу).
 
 ---

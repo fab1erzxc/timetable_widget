@@ -18,7 +18,6 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.ContentScale
 import androidx.glance.layout.fillMaxSize
 import com.makar1.timetable.R
-import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
 import java.time.LocalDateTime
@@ -37,9 +36,8 @@ class TimetableWidget : GlanceAppWidget(R.layout.widget_error) {
         provideContent {
             val state = LocalState.current as? Preferences
             val snapshot = freshestSnapshot(state.toWidgetSnapshot(), seeded.snapshot)
-            val prefs = AppPrefs(context)
-            val mode = WidgetMode.from(state?.get(WidgetState.MODE) ?: prefs.widgetMode)
-            val showClients = state?.get(WidgetState.SHOW_CLIENTS) ?: prefs.showClientsInWidget
+            val mode = state?.get(WidgetState.MODE)?.let(WidgetMode::from) ?: seeded.mode
+            val showClients = state?.get(WidgetState.SHOW_CLIENTS) ?: seeded.showClients
             TimetableContent(snapshot, mode, showClients)
         }
     }

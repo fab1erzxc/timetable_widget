@@ -3,7 +3,6 @@ package com.makar1.timetable.work
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.makar1.timetable.widget.WidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,20 +17,12 @@ class TimeChangeReceiver : BroadcastReceiver() {
         val isSystemTrigger = action in SYSTEM_ACTIONS
         if (!isMidnight && !isSystemTrigger) return
 
-        val appContext = context.applicationContext
+        val coordinator = BackgroundSyncCoordinator.from(context.applicationContext)
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 withTimeoutOrNull(8_000L) {
-                    runCatching { RefreshScheduler.scheduleMidnight(appContext) }
-                    if (isSystemTrigger) {
-                        runCatching { RefreshScheduler.schedule(appContext) }
-                    }
-                    // Local widget update goes first so midnight/timezone changes apply offline.
-                    runCatching { WidgetUpdater.publish(appContext) }
-                    if (isSystemTrigger) {
-                        runCatching { RefreshScheduler.refreshNow(appContext) }
-                    }
+                    coordinator.handleTimeChange(isSystemTrigger = isSystemTrigger)
                 }
             } finally {
                 pendingResult.finish()
