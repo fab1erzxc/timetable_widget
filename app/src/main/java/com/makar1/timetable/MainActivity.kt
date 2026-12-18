@@ -22,6 +22,7 @@ import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.databinding.ActivityMainBinding
 import com.makar1.timetable.notifications.AndroidGradeNotifier
+import com.makar1.timetable.ui.grades.CourseCalculatorCallbacks
 import com.makar1.timetable.ui.grades.GradesScreen
 import com.makar1.timetable.ui.grades.GradesUiState
 import com.makar1.timetable.ui.grades.GradesViewModel
@@ -139,7 +140,15 @@ class MainActivity : AppCompatActivity() {
             onDismissNotificationsClicked = {
                 appPrefs.notificationPromptDismissed = true
                 updateNotificationBanner()
-            }
+            },
+            onCourseClicked = gradesViewModel::openCourseCalculator,
+            calculatorCallbacks = CourseCalculatorCallbacks(
+                onDismissed = gradesViewModel::closeCourseCalculator,
+                onPresetSelected = gradesViewModel::applyCalculatorPreset,
+                onWeightChanged = gradesViewModel::updateCalculatorWeight,
+                onUngradedChanged = gradesViewModel::setCalculatorUngraded,
+                onCustomTargetChanged = gradesViewModel::updateCalculatorCustomTarget
+            )
         )
         incomeScreen = IncomeScreen(
             binding = binding.incomePage,
@@ -238,6 +247,13 @@ class MainActivity : AppCompatActivity() {
         incomeViewModel.reload()
         updateNotificationBanner()
         scheduleViewModel.reload(publishWidget = true)
+    }
+
+    override fun onDestroy() {
+        if (::gradesScreen.isInitialized) {
+            gradesScreen.dismissDialogs()
+        }
+        super.onDestroy()
     }
 
     private fun setupTabs(initialTab: MainTab) {

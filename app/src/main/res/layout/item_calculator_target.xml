@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingVertical="6dp">
+
+    <TextView
+        android:id="@+id/calcTargetLetter"
+        android:layout_width="40dp"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_badge_soft"
+        android:backgroundTint="@color/study_soft"
+        android:gravity="center"
+        android:paddingVertical="3dp"
+        android:textColor="@color/study"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/calcTargetThreshold"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/muted"
+        android:textSize="12sp" />
+
+    <TextView
+        android:id="@+id/calcTargetRequirement"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/text"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+</LinearLayout>

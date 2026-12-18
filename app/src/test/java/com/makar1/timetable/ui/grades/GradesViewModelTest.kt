@@ -1,6 +1,7 @@
 package com.makar1.timetable.ui.grades
 
 import com.makar1.timetable.data.ApiException
+import com.makar1.timetable.data.CourseCalculationResult
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.FinalGradesClient
 import com.makar1.timetable.data.FinalGradesParser
@@ -8,9 +9,12 @@ import com.makar1.timetable.data.FinalGradesSnapshot
 import com.makar1.timetable.data.GradeChange
 import com.makar1.timetable.data.GradeItem
 import com.makar1.timetable.data.GradeNotifier
+import com.makar1.timetable.data.InMemoryCourseWeightsStore
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
+import com.makar1.timetable.data.TargetStatus
+import com.makar1.timetable.data.WeightPreset
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -213,5 +217,93 @@ class GradesViewModelTest {
         vm.reload()
         assertNull(cache.load())
         assertNull(baseline.load())
+    }
+
+    @Test
+    fun `course calculator persists weights, handles ungraded placeholder zero, and recalculates on SIS sync`() = runBlocking {
+        var snapshot = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            courses = listOf(
+                CourseGrades(
+                    id = 201L,
+                    code = "PHYS122",
+                    title = "PHYSICS-II",
+                    items = listOf(
+                        GradeItem("Midterm", "80"),
+                        GradeItem("Activity", "0"),
+                        GradeItem("Final", null)
+                    )
+                )
+            )
+        )
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val weightsStore = InMemoryCourseWeightsStore()
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ -> snapshot },
+            credentialsStore = creds,
+            weightsStore = weightsStore,
+            clockMillis = { 1_700_000_000_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.refresh()
+        val course = vm.uiState.value.snapshot!!.courses.single()
+
+        // Open calculator, apply 30/20/50 preset, mark Activity 0 as ungraded, and set custom target 82
+        vm.openCourseCalculator(course)
+        vm.applyCalculatorPreset(WeightPreset.SPLIT_30_20_50)
+        vm.setCalculatorUngraded(componentIndex = 1, treatAsUngraded = true)
+        vm.updateCalculatorCustomTarget("82")
+
+        val openCalc = vm.uiState.value.calculator!!
+        assertEquals(listOf(30, 20, 50), openCalc.components.map { it.weightPercent })
+        assertTrue(openCalc.components[1].treatAsUngraded)
+        val inProgress = openCalc.result as CourseCalculationResult.InProgress
+        assertEquals(70, inProgress.remainingWeightPercent)
+        assertEquals(TargetStatus.ACHIEVABLE, inProgress.customTarget?.status)
+        // (82 - 24) / 0.7 = 82.857 -> 82.9
+        assertEquals(82.9, inProgress.customTarget!!.roundedRequiredAverage, 0.001)
+
+        // Close and reopen in a fresh ViewModel instance sharing weightsStore -> persisted
+        vm.closeCourseCalculator()
+        assertNull(vm.uiState.value.calculator)
+
+        val restartedVm = GradesViewModel(
+            gradesClient = { _, _ -> snapshot },
+            credentialsStore = creds,
+            weightsStore = weightsStore,
+            clockMillis = { 1_700_000_100_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        restartedVm.openCourseCalculator(course)
+        val restored = restartedVm.uiState.value.calculator!!
+        assertEquals(listOf(30, 20, 50), restored.components.map { it.weightPercent })
+        assertTrue(restored.components[1].treatAsUngraded)
+        assertEquals("82", restored.customTargetInput)
+
+        // Live SIS sync updates scores while keeping saved weights and ungraded flag
+        snapshot = snapshot.copy(
+            courses = listOf(
+                course.copy(
+                    items = listOf(
+                        GradeItem("Midterm", "80"),
+                        GradeItem("Activity", "90"),
+                        GradeItem("Final", "85")
+                    )
+                )
+            )
+        )
+        // Unmark Activity as ungraded once graded and refresh
+        restartedVm.setCalculatorUngraded(componentIndex = 1, treatAsUngraded = false)
+        restartedVm.refresh()
+
+        val completedCalc = restartedVm.uiState.value.calculator!!
+        val completed = completedCalc.result as CourseCalculationResult.Completed
+        // 80*0.3 + 90*0.2 + 85*0.5 = 24 + 18 + 42.5 = 84.5 -> B+
+        assertEquals(84.5, completed.finalScore, 0.001)
+        assertEquals("B+", completed.letterGrade.letter)
     }
 }

@@ -15,6 +15,17 @@
     <string name="grades_refreshing">Обновление…</string>
     <string name="grades_empty_courses">Курсы не найдены</string>
     <string name="grades_no_items">Оценки пока не выставлены</string>
+    <string name="grades_course_calc_hint">Калькулятор баллов →</string>
+    <string name="calc_title_kicker">Калькулятор FIU</string>
+    <string name="calc_presets_label">Быстрая развесовка</string>
+    <string name="calc_components_label">Компоненты и веса (%)</string>
+    <string name="calc_no_components">СИС пока не передал компоненты курса</string>
+    <string name="calc_ungraded_checkbox">Ещё не сдано</string>
+    <string name="calc_ungraded_sis_label">Нет балла в СИС</string>
+    <string name="calc_custom_target_hint">Своя цель (0–100)</string>
+    <string name="calc_status_secured">Обеспечено ✓</string>
+    <string name="calc_status_unreachable">Недостижимо (&gt; 100)</string>
+    <string name="calc_close">Закрыть</string>
     <string name="grades_error_payment_title">Требуется оплата обучения</string>
     <string name="grades_error_title">Не удалось загрузить оценки</string>
     <string name="grades_notification_channel_name">Оценки Final SIS</string>

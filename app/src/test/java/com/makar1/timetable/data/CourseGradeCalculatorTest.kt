@@ -1,0 +1,271 @@
+package com.makar1.timetable.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CourseGradeCalculatorTest {
+
+    @Test
+    fun `rejects active weight sum not equal to 100 and ignores zero-weight inactive components`() {
+        val under = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "77", weightPercent = 40),
+                GradeComponentInput("Final", null, weightPercent = 50)
+            )
+        )
+        assertEquals(CourseCalculationResult.InvalidWeights(totalWeightPercent = 90), under)
+
+        val over = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "77", weightPercent = 50),
+                GradeComponentInput("Final", null, weightPercent = 60)
+            )
+        )
+        assertEquals(CourseCalculationResult.InvalidWeights(totalWeightPercent = 110), over)
+
+        val negative = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "77", weightPercent = -10),
+                GradeComponentInput("Final", null, weightPercent = 100)
+            )
+        )
+        assertEquals(
+            CourseCalculationResult.InvalidWeights(totalWeightPercent = 100, hasNegativeWeight = true),
+            negative
+        )
+
+        // Zero-weight Bütünleme does not invalidate a 40/60 active split
+        val withZeroInactive = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "80", weightPercent = 40),
+                GradeComponentInput("Final", null, weightPercent = 60),
+                GradeComponentInput("Bütünleme", null, weightPercent = 0)
+            )
+        )
+        assertTrue(withZeroInactive is CourseCalculationResult.InProgress)
+        val inProgress = withZeroInactive as CourseCalculationResult.InProgress
+        assertEquals(listOf("Final"), inProgress.remainingComponentNames)
+        assertEquals(60, inProgress.remainingWeightPercent)
+    }
+
+    @Test
+    fun `calculates required Final score with ALREADY_SECURED, ACHIEVABLE, and UNREACHABLE classifications`() {
+        // Midterm 60 * 0.4 = 24.0 earned; Final = 60% remaining; maxPossible = 84.0 (B+)
+        val result = CourseGradeCalculator.calculate(
+            components = listOf(
+                GradeComponentInput("Midterm", "60", weightPercent = 40),
+                GradeComponentInput("Final", null, weightPercent = 60)
+            ),
+            customTargetScore = 72.0
+        ) as CourseCalculationResult.InProgress
+
+        assertEquals(24.0, result.earnedPoints, 0.001)
+        assertEquals(40, result.gradedWeightPercent)
+        assertEquals(60, result.remainingWeightPercent)
+        assertEquals(84.0, result.maxPossibleScore, 0.001)
+        assertEquals("B+", result.maxPossibleGrade.letter)
+
+        val byLetter = result.targets.associateBy { it.label }
+
+        // A (90): (90 - 24) / 0.6 = 110.0 -> UNREACHABLE
+        assertEquals(TargetStatus.UNREACHABLE, byLetter.getValue("A").status)
+        assertEquals(110.0, byLetter.getValue("A").requiredAverage, 0.001)
+
+        // A- (85): (85 - 24) / 0.6 = 101.666 -> UNREACHABLE
+        assertEquals(TargetStatus.UNREACHABLE, byLetter.getValue("A-").status)
+
+        // B+ (80): (80 - 24) / 0.6 = 93.333 -> ACHIEVABLE, rounded up to 93.4
+        assertEquals(TargetStatus.ACHIEVABLE, byLetter.getValue("B+").status)
+        assertEquals(93.4, byLetter.getValue("B+").roundedRequiredAverage, 0.001)
+
+        // B (75): (75 - 24) / 0.6 = 85.0 -> ACHIEVABLE, exact 85.0
+        assertEquals(TargetStatus.ACHIEVABLE, byLetter.getValue("B").status)
+        assertEquals(85.0, byLetter.getValue("B").roundedRequiredAverage, 0.001)
+
+        // C (60): (60 - 24) / 0.6 = 60.0 -> ACHIEVABLE
+        assertEquals(TargetStatus.ACHIEVABLE, byLetter.getValue("C").status)
+        assertEquals(60.0, byLetter.getValue("C").roundedRequiredAverage, 0.001)
+
+        // D (50): (50 - 24) / 0.6 = 43.333 -> ACHIEVABLE, rounded up to 43.4
+        assertEquals(TargetStatus.ACHIEVABLE, byLetter.getValue("D").status)
+        assertEquals(43.4, byLetter.getValue("D").roundedRequiredAverage, 0.001)
+
+        // Custom target 72 (B-): (72 - 24) / 0.6 = 80.0
+        val custom = result.customTarget
+        assertNotNull(custom)
+        assertEquals("B-", custom!!.label)
+        assertEquals(TargetStatus.ACHIEVABLE, custom.status)
+        assertEquals(80.0, custom.roundedRequiredAverage, 0.001)
+    }
+
+    @Test
+    fun `marks targets as ALREADY_SECURED when earned points already meet or exceed threshold`() {
+        // Midterm 90 * 0.4 + Quiz 90 * 0.2 = 54.0 earned -> D (50) is already secured!
+        val result = CourseGradeCalculator.calculate(
+            components = listOf(
+                GradeComponentInput("Midterm", "90", weightPercent = 40),
+                GradeComponentInput("Quiz", "90", weightPercent = 20),
+                GradeComponentInput("Final", null, weightPercent = 40)
+            )
+        ) as CourseCalculationResult.InProgress
+
+        val byLetter = result.targets.associateBy { it.label }
+        assertEquals(TargetStatus.ALREADY_SECURED, byLetter.getValue("D").status)
+        assertEquals(0.0, byLetter.getValue("D").roundedRequiredAverage, 0.001)
+
+        // A (90): (90 - 54) / 0.4 = 90.0 -> ACHIEVABLE
+        assertEquals(TargetStatus.ACHIEVABLE, byLetter.getValue("A").status)
+        assertEquals(90.0, byLetter.getValue("A").roundedRequiredAverage, 0.001)
+    }
+
+    @Test
+    fun `treatAsUngraded excludes SIS placeholder zero from earned points and adds its weight to remaining`() {
+        // Without flag: Midterm 80 (30%) = 24, Activity 0 (20%) = 0, Final null (50%) -> earned 24, remaining 50%, max 74
+        val withZeroCounted = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "80", weightPercent = 30),
+                GradeComponentInput("Activity", "0", weightPercent = 20, treatAsUngraded = false),
+                GradeComponentInput("Final", null, weightPercent = 50)
+            )
+        ) as CourseCalculationResult.InProgress
+
+        assertEquals(50, withZeroCounted.remainingWeightPercent)
+        assertEquals(74.0, withZeroCounted.maxPossibleScore, 0.001)
+        assertEquals(
+            TargetStatus.UNREACHABLE,
+            withZeroCounted.targets.first { it.label == "B" }.status
+        )
+
+        // With treatAsUngraded=true: Activity 0 is treated as remaining -> remaining 70%, max 94 (A)
+        val withZeroUngraded = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "80", weightPercent = 30),
+                GradeComponentInput("Activity", "0", weightPercent = 20, treatAsUngraded = true),
+                GradeComponentInput("Final", null, weightPercent = 50)
+            )
+        ) as CourseCalculationResult.InProgress
+
+        assertEquals(70, withZeroUngraded.remainingWeightPercent)
+        assertEquals(listOf("Activity", "Final"), withZeroUngraded.remainingComponentNames)
+        assertEquals(94.0, withZeroUngraded.maxPossibleScore, 0.001)
+        assertEquals("A", withZeroUngraded.maxPossibleGrade.letter)
+
+        // For A (90): (90 - 24) / 0.7 = 94.285 -> 94.3 average across Activity & Final
+        val targetA = withZeroUngraded.targets.first { it.label == "A" }
+        assertEquals(TargetStatus.ACHIEVABLE, targetA.status)
+        assertEquals(94.3, targetA.roundedRequiredAverage, 0.001)
+    }
+
+    @Test
+    fun `returns Completed with final score and FIU letter when 100 percent of active components are graded`() {
+        val result = CourseGradeCalculator.calculate(
+            listOf(
+                GradeComponentInput("Midterm", "80", weightPercent = 40),
+                GradeComponentInput("Final", "90", weightPercent = 60)
+            )
+        )
+
+        assertTrue(result is CourseCalculationResult.Completed)
+        val completed = result as CourseCalculationResult.Completed
+        assertEquals(86.0, completed.finalScore, 0.001)
+        assertEquals("A-", completed.letterGrade.letter)
+        assertEquals(3.70, completed.letterGrade.gpa, 0.001)
+    }
+
+    @Test
+    fun `buildInputs defaults two regular components to 40-60 and restores saved weights across SIS updates`() {
+        val course = CourseGrades(
+            id = 101L,
+            code = "AINE301",
+            title = "BASIC SEARCH METHODS",
+            items = listOf(
+                GradeItem("Midterm", "77"),
+                GradeItem("Final", null),
+                GradeItem("Bütünleme", null)
+            )
+        )
+
+        val defaultInputs = CourseGradeCalculator.buildInputs(course, savedWeights = null)
+        assertEquals(listOf(40, 60, 0), defaultInputs.map { it.weightPercent })
+
+        // Presets assign Final to last weight and keep Bütünleme at 0
+        val threeCompCourse = CourseGrades(
+            id = 102L,
+            code = "PHYS122",
+            title = "PHYSICS-II",
+            items = listOf(
+                GradeItem("Midterm", "70"),
+                GradeItem("Activity", "0"),
+                GradeItem("Final", null),
+                GradeItem("Bütünleme", null)
+            )
+        )
+        val rawThree = CourseGradeCalculator.buildInputs(threeCompCourse, savedWeights = null)
+        val preset302050 = CourseGradeCalculator.applyPreset(rawThree, WeightPreset.SPLIT_30_20_50)
+        assertEquals(listOf(30, 20, 50, 0), preset302050.map { it.weightPercent })
+
+        val preset303040 = CourseGradeCalculator.applyPreset(rawThree, WeightPreset.SPLIT_30_30_40)
+        assertEquals(listOf(30, 30, 40, 0), preset303040.map { it.weightPercent })
+
+        val preset5050 = CourseGradeCalculator.applyPreset(defaultInputs, WeightPreset.SPLIT_50_50)
+        assertEquals(listOf(50, 50, 0), preset5050.map { it.weightPercent })
+
+        // Restoring saved config preserves weights & treatAsUngraded even when SIS updates scores
+        val saved = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 30, treatAsUngraded = false),
+                ComponentWeightConfig("Activity", 20, treatAsUngraded = true),
+                ComponentWeightConfig("Final", 50, treatAsUngraded = false)
+            ),
+            customTargetScore = 82.0
+        )
+        val updatedCourse = threeCompCourse.copy(
+            items = listOf(
+                GradeItem("Midterm", "75"),
+                GradeItem("Activity", "0"),
+                GradeItem("Final", "88"),
+                GradeItem("Bütünleme", null)
+            )
+        )
+        val restored = CourseGradeCalculator.buildInputs(updatedCourse, saved)
+        assertEquals(listOf(30, 20, 50, 0), restored.map { it.weightPercent })
+        assertEquals(listOf(false, true, false, false), restored.map { it.treatAsUngraded })
+        assertEquals("75", restored[0].rawScore)
+        assertEquals("88", restored[2].rawScore)
+    }
+
+    @Test
+    fun `courseKey normalizes code, falls back to id, and JSON codec round-trips saved weights`() {
+        val withCode = CourseGrades(id = 10L, code = "  aine301 ", title = "AI")
+        val withoutCode = CourseGrades(id = 42L, code = "   ", title = "Elective")
+        assertEquals("AINE301", CourseWeightsStore.courseKey(withCode))
+        assertEquals("id:42", CourseWeightsStore.courseKey(withoutCode))
+
+        val store = InMemoryCourseWeightsStore()
+        assertNull(store.load("AINE301"))
+        val config = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 30, treatAsUngraded = false),
+                ComponentWeightConfig("Activity", 20, treatAsUngraded = true),
+                ComponentWeightConfig("Final", 50, treatAsUngraded = false)
+            ),
+            customTargetScore = 82.5
+        )
+        store.save("AINE301", config)
+        assertEquals(config, store.load("AINE301"))
+        assertFalse(store.load("AINE301")!!.components.isEmpty())
+
+        val encoded = CourseWeightsJsonCodec.encode(mapOf("AINE301" to config))
+        val decoded = CourseWeightsJsonCodec.decode(encoded)
+        assertEquals(config, decoded["AINE301"])
+        assertTrue(CourseWeightsJsonCodec.decode("not valid json").isEmpty())
+
+        // formatScore never rounds 89.96 up to "90" across the A/A- boundary
+        assertEquals("89.9", CourseGradeCalculator.formatScore(89.96))
+        assertEquals("90", CourseGradeCalculator.formatScore(90.0))
+    }
+}

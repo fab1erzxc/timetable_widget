@@ -20,14 +20,25 @@ class GradesScreen(
     private val onRefreshClicked: () -> Unit,
     private val onOpenSettings: () -> Unit,
     private val onEnableNotificationsClicked: () -> Unit,
-    private val onDismissNotificationsClicked: () -> Unit
+    private val onDismissNotificationsClicked: () -> Unit,
+    private val onCourseClicked: (CourseGrades) -> Unit,
+    calculatorCallbacks: CourseCalculatorCallbacks
 ) {
+
+    private val calculatorDialog = CourseCalculatorDialog(
+        context = binding.root.context,
+        callbacks = calculatorCallbacks
+    )
 
     init {
         binding.gradesRefreshButton.setOnClickListener { onRefreshClicked() }
         binding.gradesOpenSettingsButton.setOnClickListener { onOpenSettings() }
         binding.gradesEnableNotificationsButton.setOnClickListener { onEnableNotificationsClicked() }
         binding.gradesDismissNotificationsButton.setOnClickListener { onDismissNotificationsClicked() }
+    }
+
+    fun dismissDialogs() {
+        calculatorDialog.dismiss()
     }
 
     fun setVisible(visible: Boolean) {
@@ -46,6 +57,7 @@ class GradesScreen(
             binding.gradesErrorCard.visibility = View.GONE
             binding.gradesCoursesContainer.removeAllViews()
             binding.gradesEmptyCourses.visibility = View.GONE
+            calculatorDialog.dismiss()
             return
         }
 
@@ -55,6 +67,7 @@ class GradesScreen(
         renderSummary(state)
         renderError(state)
         renderCourses(state.snapshot, state.isLoading, state.errorMessage != null)
+        calculatorDialog.render(state.calculator)
     }
 
     private fun renderSummary(state: GradesUiState) {
@@ -123,6 +136,7 @@ class GradesScreen(
         inflater: LayoutInflater
     ) {
         val context = card.root.context
+        card.root.setOnClickListener { onCourseClicked(course) }
         card.courseCodeBadge.text = course.code.ifBlank { "Курс" }
         card.courseTitle.text = course.title.ifBlank { course.code }
 
