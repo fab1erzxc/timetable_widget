@@ -2,6 +2,11 @@ package com.makar1.timetable.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Credentials
@@ -15,13 +20,15 @@ import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class FinalStudent(
     val no: String,
     val name: String,
     val department: String,
-    val className: String
+    val className: String,
+    val faculty: String = ""
 )
 
 data class FinalSlot(
@@ -59,12 +66,54 @@ class FinalApi : FinalGradesClient {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
         private val SLOT_FORMAT_ISO: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+        private val slotJson = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
 
         internal fun parseSlotTime(value: String): LocalDateTime? {
             val trimmed = value.trim()
             if (trimmed.isEmpty()) return null
             return runCatching { LocalDateTime.parse(trimmed, SLOT_FORMAT_SPACE) }.getOrNull()
                 ?: runCatching { LocalDateTime.parse(trimmed, SLOT_FORMAT_ISO) }.getOrNull()
+        }
+
+        internal fun parseSlotsJson(rawJson: String): List<FinalSlot> {
+            val root = runCatching { slotJson.parseToJsonElement(rawJson) }.getOrNull()
+                ?: return emptyList()
+            val array = when (root) {
+                is JsonArray -> root
+                is JsonObject -> root["data"] as? JsonArray ?: return emptyList()
+                else -> return emptyList()
+            }
+            val result = ArrayList<FinalSlot>(array.size)
+            for (element in array) {
+                val item = element as? JsonObject ?: continue
+                val start = parseSlotTime(item.stringOrEmpty("start")) ?: continue
+                val end = parseSlotTime(item.stringOrEmpty("end")) ?: continue
+                result += FinalSlot(
+                    title = item.stringOrEmpty("title"),
+                    location = item.stringOrEmpty("loc"),
+                    notes = item.stringOrEmpty("notes"),
+                    start = start,
+                    end = end
+                )
+            }
+            return result
+        }
+
+        private fun JsonObject.stringOrEmpty(key: String): String {
+            val element = this[key] ?: return ""
+            if (element is JsonNull) return ""
+            val primitive = element as? JsonPrimitive ?: return ""
+            val value = primitive.content.trim()
+            return if (value.equals("null", ignoreCase = true)) "" else value
+        }
+
+        private fun JSONObject.optText(key: String): String {
+            if (isNull(key)) return ""
+            val value = optString(key, "").trim()
+            return if (value.equals("null", ignoreCase = true)) "" else value
         }
     }
 
@@ -125,30 +174,32 @@ class FinalApi : FinalGradesClient {
             }
         }
 
-        val scheduleJson = try {
-            get("/DersProgrami", student, password)
+        val scheduleRaw = try {
+            getRaw("/DersProgrami", student, password)
         } catch (e: ApiException) {
             throw ApiException(e.code, "$loginInfo; Расписание: ${e.message}", e.httpCode)
         }
+        val scheduleJson = JSONObject(scheduleRaw)
         if (!scheduleJson.optBoolean("success")) {
             throw ApiException(
                 "final-schedule",
-                "$loginInfo; Расписание: " + scheduleJson.optString("message", "недоступно"),
+                "$loginInfo; Расписание: " + scheduleJson.optText("message").ifBlank { "недоступно" },
                 400
             )
         }
 
-        val slots = parseSlots(scheduleJson.optJSONArray("data") ?: JSONArray())
+        val slots = parseSlotsJson(scheduleRaw)
         val courses = runCatching {
             parseCourses(get("/api/ogrenciders", student, password).optJSONArray("data") ?: JSONArray())
         }.getOrDefault(emptyMap())
 
         FinalSchedule(
             student = FinalStudent(
-                no = studentData.optString("OgrenciNo"),
-                name = studentData.optString("AdiSoyadi"),
-                department = studentData.optString("BolumAdi"),
-                className = studentData.optString("SinifAdi")
+                no = studentData.optText("OgrenciNo"),
+                name = studentData.optText("AdiSoyadi"),
+                department = studentData.optText("BolumAdi"),
+                className = studentData.optText("SinifAdi"),
+                faculty = studentData.optText("FakulteAdi")
             ),
             slots = slots,
             courses = courses
@@ -224,30 +275,13 @@ class FinalApi : FinalGradesClient {
         }
     }
 
-    private fun parseSlots(array: JSONArray): List<FinalSlot> {
-        val result = ArrayList<FinalSlot>(array.length())
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val start = parseSlotTime(item.optString("start")) ?: continue
-            val end = parseSlotTime(item.optString("end")) ?: continue
-            result += FinalSlot(
-                title = item.optString("title").trim(),
-                location = item.optString("loc").trim(),
-                notes = item.optString("notes").trim(),
-                start = start,
-                end = end
-            )
-        }
-        return result
-    }
-
     private fun parseCourses(array: JSONArray): Map<String, String> {
         val result = LinkedHashMap<String, String>()
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
-            val code = item.optString("DersKodu").trim()
+            val code = item.optText("DersKodu")
             if (code.isBlank()) continue
-            val name = item.optString("DersAdi").trim()
+            val name = item.optText("DersAdi")
             if (name.isNotBlank()) result[code] = name
         }
         return result
@@ -260,6 +294,39 @@ class FinalApi : FinalGradesClient {
  */
 object FinalScheduleConverter {
 
+    const val DEFAULT_MAIN_FACULTY = "MÜHENDİSLİK FAKÜLTESİ"
+
+    private val TR_LOCALE: Locale = Locale.forLanguageTag("tr")
+    private val FACULTY_UNIT_PATTERN =
+        """(?:FAK[ÜüUu]LTES[İiIı]|MESLEK\s+Y[ÜüUu]KSEKOKULU|Y[ÜüUu]KSEKOKULU|ENST[İiIı]T[ÜüUu]S[ÜüUu])"""
+    private val FACULTY_UNIT_REGEX = Regex(
+        """(?<=^|\s)$FACULTY_UNIT_PATTERN(?=$|\s)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FACULTY_PREFIX_REGEX = Regex(
+        """^(.+?\s+$FACULTY_UNIT_PATTERN)\s+(.+)$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FACULTY_TRAILING_UNIT_REGEX = Regex(
+        """(?<=^|\s)$FACULTY_UNIT_PATTERN\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FACULTY_CONJUNCTION_TAIL_REGEX = Regex(
+        """\s+VE(?:\s+.*)?$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FACULTY_SCIENCES_TAIL_REGEX = Regex(
+        """\s+B[İiIı]L[İiIı]MLER[İiIı]?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val DOT_BEFORE_WORD_REGEX = Regex("""\.(?=[\p{L}\d])""")
+    private val SHORT_ROOM_CODE_REGEX = Regex("""^[A-Za-z]{1,2}-?\d+[A-Za-z]?$""")
+    private val WORD_WITH_NUMBER_REGEX = Regex("""^([A-Za-z]{3,})(\d+)$""")
+    private val ROMAN_NUMERALS = setOf("II", "III", "IV")
+    private val ROOM_WORD_ALIASES = mapOf(
+        "physic" to "Physics"
+    )
+
     data class Block(
         val date: LocalDate,
         val start: LocalDateTime,
@@ -268,6 +335,113 @@ object FinalScheduleConverter {
         val location: String,
         val notes: String
     )
+
+    fun formatRoom(rawLocation: String, mainFaculty: String = DEFAULT_MAIN_FACULTY): String {
+        val cleaned = rawLocation.trim()
+        if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true)) return ""
+
+        val match = FACULTY_PREFIX_REGEX.matchEntire(cleaned)
+        if (match == null) {
+            return formatRoomName(cleaned)
+        }
+
+        val slotFaculty = match.groupValues[1].trim()
+        val formattedRoom = formatRoomName(match.groupValues[2].trim())
+        if (formattedRoom.isEmpty()) return ""
+
+        val effectiveMain = mainFaculty.trim().ifBlank { DEFAULT_MAIN_FACULTY }
+        if (normalizeFacultyKey(slotFaculty) == normalizeFacultyKey(effectiveMain)) {
+            return formattedRoom
+        }
+
+        val shortPrefix = shortenFacultyPrefix(slotFaculty)
+        return if (shortPrefix.isEmpty()) formattedRoom else "$shortPrefix · $formattedRoom"
+    }
+
+    private fun resolveMainFaculty(student: FinalStudent): String {
+        val faculty = student.faculty.trim()
+        if (faculty.isNotEmpty()) return faculty
+        val department = student.department.trim()
+        if (FACULTY_UNIT_REGEX.containsMatchIn(department)) return department
+        return DEFAULT_MAIN_FACULTY
+    }
+
+    private fun normalizeFacultyKey(faculty: String): String {
+        val lower = faculty.trim().replace(Regex("\\s+"), " ").lowercase(TR_LOCALE)
+        return buildString(lower.length) {
+            for (ch in lower) {
+                when (ch) {
+                    'ç' -> append('c')
+                    'ğ' -> append('g')
+                    'ı' -> append('i')
+                    'ö' -> append('o')
+                    'ş' -> append('s')
+                    'ü' -> append('u')
+                    '\u0307' -> Unit
+                    else -> append(ch)
+                }
+            }
+        }
+    }
+
+    private fun shortenFacultyPrefix(faculty: String): String {
+        val stripped = faculty
+            .trim()
+            .replace(FACULTY_TRAILING_UNIT_REGEX, "")
+            .replace(FACULTY_CONJUNCTION_TAIL_REGEX, "")
+            .replace(FACULTY_SCIENCES_TAIL_REGEX, "")
+            .trim()
+        if (stripped.isEmpty()) return ""
+        return stripped
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { word ->
+                word.lowercase(TR_LOCALE).replaceFirstChar { it.titlecase(TR_LOCALE) }
+            }
+    }
+
+    private fun formatRoomName(raw: String): String {
+        val normalized = raw
+            .replace('_', ' ')
+            .replace(DOT_BEFORE_WORD_REGEX, ". ")
+            .trim()
+        if (normalized.isEmpty()) return ""
+        return normalized
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .joinToString(" ") { formatRoomToken(it) }
+    }
+
+    private fun formatRoomToken(token: String): String {
+        if (SHORT_ROOM_CODE_REGEX.matches(token)) {
+            return token.uppercase(Locale.ROOT)
+        }
+        WORD_WITH_NUMBER_REGEX.matchEntire(token)?.let { match ->
+            val word = formatSimpleWord(match.groupValues[1])
+            val number = match.groupValues[2]
+            return "$word $number"
+        }
+        if (token.contains('-')) {
+            return token.split('-').joinToString("-") { part ->
+                if (part.isEmpty()) "" else formatRoomToken(part)
+            }
+        }
+        return formatSimpleWord(token)
+    }
+
+    private fun formatSimpleWord(token: String): String {
+        val canonicalLower = token.replace('İ', 'i').lowercase(Locale.ROOT)
+        ROOM_WORD_ALIASES[canonicalLower]?.let { return it }
+
+        val upper = token.uppercase(Locale.ROOT)
+        if (upper in ROMAN_NUMERALS) return upper
+
+        val letters = token.filter { it.isLetter() }
+        if (letters.isEmpty()) return token
+        if (letters.any { it.isLowerCase() } && letters.any { it.isUpperCase() }) return token
+
+        return canonicalLower.replaceFirstChar { it.titlecase(Locale.ROOT) }
+    }
 
     fun merge(slots: List<FinalSlot>): List<Block> {
         val groups = slots.groupBy { Triple(it.title, it.location, it.notes) }
@@ -314,11 +488,12 @@ object FinalScheduleConverter {
         semesterEnd: LocalDate
     ): StudySchedule {
         val blocks = merge(schedule.slots)
+        val mainFaculty = resolveMainFaculty(schedule.student)
         val lessons = blocks.map { block ->
             val code = block.title.substringBefore(" Section").trim().ifBlank { block.title.take(7) }
             val name = schedule.courses[code].orEmpty().trim()
             val title = if (name.isBlank()) code else "$code $name"
-            val room = block.location.substringAfterLast(' ').trim().ifBlank { block.location }
+            val room = formatRoom(block.location, mainFaculty)
             StudyLesson(
                 weekday = block.date.dayOfWeek.value,
                 start = block.start.toLocalTime().toString().take(5),
