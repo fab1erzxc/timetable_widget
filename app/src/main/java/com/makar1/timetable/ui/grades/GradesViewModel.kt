@@ -138,12 +138,14 @@ class GradesViewModel(
     private var refreshJob: Job? = null
     private var silentJob: Job? = null
     private var refreshToken = 0L
+    private var attendanceAutoRefreshAttempted = false
 
     fun reload() {
         val hasCreds = credentialsStore.hasCredentials()
         val login = credentialsStore.finalStudent
         if (!hasCreds) {
             refreshToken++
+            attendanceAutoRefreshAttempted = false
             refreshJob?.cancel()
             silentJob?.cancel()
             gradesRepository.clearLocalData()
@@ -155,6 +157,7 @@ class GradesViewModel(
         val studentChanged = current.studentLogin.isNotBlank() && current.studentLogin != login
         if (studentChanged) {
             refreshToken++
+            attendanceAutoRefreshAttempted = false
             refreshJob?.cancel()
             silentJob?.cancel()
             gradesRepository.clearLocalData()
@@ -173,6 +176,9 @@ class GradesViewModel(
                 else -> currentSnapshot
             }
             val currentAttendance = state.attendanceSnapshot
+            val hasNewerCachedAttendance = cachedAttendance != null && (
+                currentAttendance == null || cachedAttendance.updatedAt > currentAttendance.updatedAt
+            )
             val adoptedAttendance = when {
                 cachedAttendance == null -> currentAttendance
                 currentAttendance == null -> cachedAttendance
@@ -186,6 +192,7 @@ class GradesViewModel(
                 attendanceSnapshot = adoptedAttendance,
                 attendanceByCourse = buildAttendanceMap(adoptedAttendance),
                 attendanceUpdatedAt = adoptedAttendance?.updatedAt?.takeIf { it > 0L },
+                attendanceAuthRequired = if (hasNewerCachedAttendance) false else state.attendanceAuthRequired,
                 calculator = syncOpenCalculator(state.calculator, adoptedGrades)
             )
         }
@@ -195,6 +202,50 @@ class GradesViewModel(
         val state = _uiState.value
         if (state.hasCredentials && state.snapshot == null && !state.isLoading && state.errorMessage == null) {
             refresh()
+        } else if (
+            state.hasCredentials &&
+            state.snapshot != null &&
+            state.attendanceSnapshot == null &&
+            !state.attendanceAuthRequired &&
+            !state.isLoading &&
+            !attendanceAutoRefreshAttempted &&
+            attendanceRepository != null
+        ) {
+            attendanceAutoRefreshAttempted = true
+            refreshAttendanceSilently()
+        }
+    }
+
+    private fun refreshAttendanceSilently() {
+        if (!credentialsStore.hasCredentials() || _uiState.value.isLoading) return
+        val token = refreshToken
+        silentJob?.cancel()
+        silentJob = scope.launch {
+            val outcome = fetchAttendanceSafely()
+            if (token != refreshToken || !credentialsStore.hasCredentials()) return@launch
+            when (outcome) {
+                is AttendanceRefreshOutcome.Loaded -> {
+                    _uiState.update { state ->
+                        if (state.isLoading) {
+                            state
+                        } else {
+                            state.copy(
+                                attendanceSnapshot = outcome.snapshot,
+                                attendanceByCourse = buildAttendanceMap(outcome.snapshot),
+                                attendanceUpdatedAt = outcome.snapshot.updatedAt.takeIf { it > 0L },
+                                attendanceAuthRequired = false
+                            )
+                        }
+                    }
+                }
+                AttendanceRefreshOutcome.AuthRequired -> {
+                    _uiState.update { state ->
+                        if (state.isLoading) state else state.copy(attendanceAuthRequired = true)
+                    }
+                }
+                AttendanceRefreshOutcome.Failed,
+                AttendanceRefreshOutcome.Skipped -> Unit
+            }
         }
     }
 
@@ -293,7 +344,11 @@ class GradesViewModel(
                 return@launch
             }
 
-            val attendanceOutcome = fetchAttendanceSafely()
+            val attendanceOutcome = if (gradesError != null && !paymentError) {
+                AttendanceRefreshOutcome.Skipped
+            } else {
+                fetchAttendanceSafely()
+            }
             if (token != refreshToken) return@launch
 
             _uiState.update { state ->

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.Credentials
@@ -14,9 +15,8 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.IOException
+import java.text.Normalizer
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -46,15 +46,22 @@ data class FinalSchedule(
 )
 
 /**
- * Final University mobile API (the same one used by com.ufu.app):
+ * Final University SIS client:
  *
- *   GET /api/ogrenci/     Basic Auth -> student
- *   GET /DersProgrami     Basic Auth -> current week's slots
- *   GET /api/ogrenciders  Basic Auth -> course names
+ *   GET /api/ogrenci/       Basic Auth -> student & GPA (mobile JSON API)
+ *   GET /DersProgrami       Basic Auth -> current week's slots (mobile JSON API)
+ *   GET /api/ogrenciders    Basic Auth -> course names & grades (mobile JSON API)
+ *   GET /std18/Default.aspx Basic Auth -> My Courses attendance summary HTML (ADR-0003)
  *
- * The web SIS/ExtJS is not involved.
+ * Schedule and grades use the mobile JSON API; attendance reads the upper `My Courses`
+ * summary table from `/std18/Default.aspx` using the same Basic Auth session.
  */
-class FinalApi : FinalGradesClient, FinalAttendanceClient {
+class FinalApi internal constructor(
+    private val baseUrl: String,
+    private val cookieUrl: String?
+) : FinalGradesClient, FinalAttendanceClient {
+
+    constructor() : this(BASE, COOKIE_URL)
 
     companion object {
         private const val BASE = "https://sis.final.edu.tr"
@@ -89,12 +96,12 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
             val result = ArrayList<FinalSlot>(array.size)
             for (element in array) {
                 val item = element as? JsonObject ?: continue
-                val start = parseSlotTime(item.stringOrEmpty("start")) ?: continue
-                val end = parseSlotTime(item.stringOrEmpty("end")) ?: continue
+                val start = parseSlotTime(item.optText("start")) ?: continue
+                val end = parseSlotTime(item.optText("end")) ?: continue
                 result += FinalSlot(
-                    title = item.stringOrEmpty("title"),
-                    location = item.stringOrEmpty("loc"),
-                    notes = item.stringOrEmpty("notes"),
+                    title = item.optText("title"),
+                    location = item.optText("loc"),
+                    notes = item.optText("notes"),
                     start = start,
                     end = end
                 )
@@ -102,7 +109,12 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
             return result
         }
 
-        private fun JsonObject.stringOrEmpty(key: String): String {
+        private fun parseJsonObject(raw: String): JsonObject {
+            val element = slotJson.parseToJsonElement(raw)
+            return element as? JsonObject ?: throw IllegalArgumentException("Expected JSON object")
+        }
+
+        private fun JsonObject.optText(key: String): String {
             val element = this[key] ?: return ""
             if (element is JsonNull) return ""
             val primitive = element as? JsonPrimitive ?: return ""
@@ -110,17 +122,18 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
             return if (value.equals("null", ignoreCase = true)) "" else value
         }
 
-        private fun JSONObject.optText(key: String): String {
-            if (isNull(key)) return ""
-            val value = optString(key, "").trim()
-            return if (value.equals("null", ignoreCase = true)) "" else value
+        private fun JsonObject.optBoolean(key: String): Boolean {
+            val primitive = this[key] as? JsonPrimitive ?: return false
+            return primitive.booleanOrNull
+                ?: primitive.content.equals("true", ignoreCase = true)
         }
     }
 
     /** OkHttp does not keep cookies by default; the SIS session needs them. */
-    private class MemoryCookieJar : CookieJar {
+    internal class MemoryCookieJar : CookieJar {
         private val cookies = mutableMapOf<String, MutableList<Cookie>>()
 
+        @Synchronized
         override fun saveFromResponse(url: HttpUrl, cookieList: List<Cookie>) {
             val hostCookies = cookies.getOrPut(url.host) { mutableListOf() }
             for (cookie in cookieList) {
@@ -129,14 +142,23 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
             }
         }
 
+        @Synchronized
         override fun loadForRequest(url: HttpUrl): List<Cookie> =
-            cookies[url.host].orEmpty().filter { it.matches(url) }
+            cookies[url.host].orEmpty().filter { it.matches(url) }.toList()
 
+        @Synchronized
         fun namesFor(url: HttpUrl): List<String> =
-            cookies[url.host].orEmpty().filter { it.matches(url) }.map { it.name }.distinct()
+            cookies[url.host].orEmpty().filter { it.matches(url) }.map { it.name }.distinct().toList()
+
+        @Synchronized
+        fun clear() {
+            cookies.clear()
+        }
     }
 
     private val cookieJar = MemoryCookieJar()
+    private val studentSessionLock = Any()
+    private var lastStudent: String? = null
     private val client = OkHttpClient.Builder()
         .cookieJar(cookieJar)
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -144,7 +166,18 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
 
+    private fun ensureStudentSession(student: String) {
+        val normalized = student.trim()
+        synchronized(studentSessionLock) {
+            if (lastStudent != null && lastStudent != normalized) {
+                cookieJar.clear()
+            }
+            lastStudent = normalized
+        }
+    }
+
     suspend fun fetch(student: String, password: String): FinalSchedule = withContext(Dispatchers.IO) {
+        ensureStudentSession(student)
         primeCookie()
         val studentJson = try {
             get("/api/ogrenci/", student, password)
@@ -154,18 +187,18 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
         if (!studentJson.optBoolean("success")) {
             throw ApiException(
                 "final-login",
-                "Вход: " + studentJson.optString("message", "не удалось войти в СИС"),
+                "Вход: " + studentJson.optText("message").ifBlank { "не удалось войти в СИС" },
                 400
             )
         }
-        val studentData = studentJson.optJSONObject("data")
+        val studentData = studentJson["data"] as? JsonObject
             ?: throw ApiException("final-login", "Вход: пустой ответ СИС", 400)
 
         val loginInfo = buildString {
             append("Вход OK (")
-            append(studentData.optString("OgrenciNo"))
+            append(studentData.optText("OgrenciNo"))
             append(")")
-            val cookieNames = cookieJar.namesFor(BASE.toHttpUrl())
+            val cookieNames = cookieJar.namesFor(baseUrl.toHttpUrl())
             if (cookieNames.isNotEmpty()) {
                 append("; cookie: ")
                 append(cookieNames.joinToString(","))
@@ -179,7 +212,7 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
         } catch (e: ApiException) {
             throw ApiException(e.code, "$loginInfo; Расписание: ${e.message}", e.httpCode)
         }
-        val scheduleJson = JSONObject(scheduleRaw)
+        val scheduleJson = parseJsonObject(scheduleRaw)
         if (!scheduleJson.optBoolean("success")) {
             throw ApiException(
                 "final-schedule",
@@ -190,7 +223,9 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
 
         val slots = parseSlotsJson(scheduleRaw)
         val courses = runCatching {
-            parseCourses(get("/api/ogrenciders", student, password).optJSONArray("data") ?: JSONArray())
+            val array = get("/api/ogrenciders", student, password)["data"] as? JsonArray
+                ?: JsonArray(emptyList())
+            parseCourses(array)
         }.getOrDefault(emptyMap())
 
         FinalSchedule(
@@ -208,6 +243,7 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
 
     override suspend fun fetchGrades(student: String, password: String): FinalGradesSnapshot =
         withContext(Dispatchers.IO) {
+            ensureStudentSession(student)
             primeCookie()
             val studentRaw = try {
                 getRaw("/api/ogrenci/", student, password)
@@ -220,24 +256,29 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
 
     override suspend fun fetchAttendance(student: String, password: String): FinalAttendanceSnapshot =
         withContext(Dispatchers.IO) {
+            ensureStudentSession(student)
             primeCookie()
             val studentJson = try {
                 get("/api/ogrenci/", student, password)
             } catch (e: ApiException) {
+                if (e.code == FinalGradesParser.CODE_PAYMENT_REQUIRED) {
+                    throw e
+                }
                 if (e.httpCode == 401 || e.httpCode == 403) {
                     throw FinalAttendanceParser.authRequiredException("HTTP ${e.httpCode}", e.httpCode)
                 }
                 throw ApiException(e.code, "Вход: ${e.message}", e.httpCode)
             }
             if (!studentJson.optBoolean("success")) {
-                throw FinalAttendanceParser.authRequiredException(
-                    studentJson.optString("message", "не удалось войти в СИС"),
-                    401
-                )
+                val msg = studentJson.optText("message").ifBlank { "не удалось войти в СИС" }
+                if (FinalGradesParser.isPaymentMessage(msg)) {
+                    throw FinalGradesParser.paymentRequiredException(402)
+                }
+                throw ApiException("final-login", "Вход: $msg", 400)
             }
 
             val request = Request.Builder()
-                .url("$BASE/std18/Default.aspx")
+                .url("$baseUrl/std18/Default.aspx")
                 .header("Authorization", Credentials.basic(student, password))
                 .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
                 .header("User-Agent", USER_AGENT)
@@ -269,33 +310,35 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
      * It is best-effort: the API may work without it, but some sessions need it.
      */
     private fun primeCookie() {
+        val url = cookieUrl ?: return
         runCatching {
             val request = Request.Builder()
-                .url(COOKIE_URL)
+                .url(url)
                 .header("User-Agent", USER_AGENT)
                 .build()
             client.newCall(request).execute().use { response ->
                 val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) return@use
-                val value = JSONObject(text).optString("ASP_NET_SessionId")
+                val value = parseJsonObject(text).optText("ASP_NET_SessionId")
                 if (value.isBlank()) return@use
+                val targetUrl = baseUrl.toHttpUrl()
                 val cookie = Cookie.Builder()
                     .name("ASP.NET_SessionId")
                     .value(value)
-                    .domain("sis.final.edu.tr")
+                    .domain(targetUrl.host)
                     .path("/")
                     .build()
-                cookieJar.saveFromResponse(BASE.toHttpUrl(), listOf(cookie))
+                cookieJar.saveFromResponse(targetUrl, listOf(cookie))
             }
         }
     }
 
-    private fun get(path: String, student: String, password: String): JSONObject =
-        JSONObject(getRaw(path, student, password))
+    private fun get(path: String, student: String, password: String): JsonObject =
+        parseJsonObject(getRaw(path, student, password))
 
     private fun getRaw(path: String, student: String, password: String): String {
         val request = Request.Builder()
-            .url(BASE + path)
+            .url(baseUrl + path)
             .header("Authorization", Credentials.basic(student, password))
             .header("Accept", "application/json")
             .header("User-Agent", USER_AGENT)
@@ -303,11 +346,11 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
 
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrElse {
+            val json = runCatching { parseJsonObject(text) }.getOrElse {
                 throw IOException("HTTP ${response.code}: ${text.take(300)}")
             }
             if (!response.isSuccessful) {
-                val serverMessage = json.optString("message", "HTTP ${response.code}")
+                val serverMessage = json.optText("message").ifBlank { "HTTP ${response.code}" }
                 if (FinalGradesParser.isPaymentMessage(serverMessage)) {
                     throw FinalGradesParser.paymentRequiredException(response.code)
                 }
@@ -321,10 +364,10 @@ class FinalApi : FinalGradesClient, FinalAttendanceClient {
         }
     }
 
-    private fun parseCourses(array: JSONArray): Map<String, String> {
+    private fun parseCourses(array: JsonArray): Map<String, String> {
         val result = LinkedHashMap<String, String>()
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
+        for (element in array) {
+            val item = element as? JsonObject ?: continue
             val code = item.optText("DersKodu")
             if (code.isBlank()) continue
             val name = item.optText("DersAdi")
@@ -365,9 +408,11 @@ object FinalScheduleConverter {
         """\s+B[İiIı]L[İiIı]MLER[İiIı]?\s*$""",
         RegexOption.IGNORE_CASE
     )
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val COMBINING_MARKS_REGEX = Regex("""\p{Mn}+""")
     private val DOT_BEFORE_WORD_REGEX = Regex("""\.(?=[\p{L}\d])""")
     private val SHORT_ROOM_CODE_REGEX = Regex("""^[A-Za-z]{1,2}-?\d+[A-Za-z]?$""")
-    private val WORD_WITH_NUMBER_REGEX = Regex("""^([A-Za-z]{3,})(\d+)$""")
+    private val WORD_WITH_NUMBER_REGEX = Regex("""^(\p{L}{3,})(\d+)$""")
     private val ROMAN_NUMERALS = setOf("II", "III", "IV")
     private val ROOM_WORD_ALIASES = mapOf(
         "physic" to "Physics"
@@ -383,7 +428,7 @@ object FinalScheduleConverter {
     )
 
     fun formatRoom(rawLocation: String, mainFaculty: String = DEFAULT_MAIN_FACULTY): String {
-        val cleaned = rawLocation.trim()
+        val cleaned = Normalizer.normalize(rawLocation.trim(), Normalizer.Form.NFC)
         if (cleaned.isEmpty() || cleaned.equals("null", ignoreCase = true)) return ""
 
         val match = FACULTY_PREFIX_REGEX.matchEntire(cleaned)
@@ -413,21 +458,9 @@ object FinalScheduleConverter {
     }
 
     private fun normalizeFacultyKey(faculty: String): String {
-        val lower = faculty.trim().replace(Regex("\\s+"), " ").lowercase(TR_LOCALE)
-        return buildString(lower.length) {
-            for (ch in lower) {
-                when (ch) {
-                    'ç' -> append('c')
-                    'ğ' -> append('g')
-                    'ı' -> append('i')
-                    'ö' -> append('o')
-                    'ş' -> append('s')
-                    'ü' -> append('u')
-                    '\u0307' -> Unit
-                    else -> append(ch)
-                }
-            }
-        }
+        val lower = faculty.trim().replace(WHITESPACE_REGEX, " ").lowercase(TR_LOCALE)
+        val decomposed = Normalizer.normalize(lower, Normalizer.Form.NFD)
+        return COMBINING_MARKS_REGEX.replace(decomposed, "").replace('ı', 'i')
     }
 
     private fun shortenFacultyPrefix(faculty: String): String {
@@ -439,7 +472,7 @@ object FinalScheduleConverter {
             .trim()
         if (stripped.isEmpty()) return ""
         return stripped
-            .split(Regex("\\s+"))
+            .split(WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
             .joinToString(" ") { word ->
                 word.lowercase(TR_LOCALE).replaceFirstChar { it.titlecase(TR_LOCALE) }
@@ -453,7 +486,7 @@ object FinalScheduleConverter {
             .trim()
         if (normalized.isEmpty()) return ""
         return normalized
-            .split(Regex("\\s+"))
+            .split(WHITESPACE_REGEX)
             .filter { it.isNotBlank() }
             .joinToString(" ") { formatRoomToken(it) }
     }

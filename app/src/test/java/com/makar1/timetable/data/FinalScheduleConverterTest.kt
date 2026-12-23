@@ -269,4 +269,15 @@ class FinalScheduleConverterTest {
             departmentFallbackStudy.lessons.map { it.room }
         )
     }
+
+    @Test
+    fun `formatRoom splits Unicode letter words from digits and matches NFD-decomposed faculty names`() {
+        assertEquals("Amfi 1", FinalScheduleConverter.formatRoom("MÜHENDİSLİK FAKÜLTESİ AMFİ1"))
+        assertEquals("Atölye 3", FinalScheduleConverter.formatRoom("MÜHENDİSLİK FAKÜLTESİ ATÖLYE3"))
+
+        // NFD-decomposed main faculty prefix or mainFaculty arg must still match NFC and be stripped
+        val nfdFaculty = "MU\u0308HENDI\u0307SLI\u0307K FAKU\u0308LTESI\u0307"
+        assertEquals("CR125", FinalScheduleConverter.formatRoom("$nfdFaculty CR125"))
+        assertEquals("CR125", FinalScheduleConverter.formatRoom("MÜHENDİSLİK FAKÜLTESİ CR125", nfdFaculty))
+    }
 }

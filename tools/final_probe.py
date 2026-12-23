@@ -56,6 +56,7 @@ ATTENDANCE_TABLE_MARKERS: tuple[tuple[str, str], ...] = (
     ("records of course attendance", "Records of Course Attendance"),
     ("ders kodu", "Ders Kodu"),
     ("devamsızlık", "Devamsızlık"),
+    ("devamsizlik", "Devamsizlik"),
 )
 
 

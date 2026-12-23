@@ -206,4 +206,11 @@ class EventFormatTest {
         assertEquals("10:00 · Экзамен", EventFormat.compactTimeHeader(exam))
         assertEquals("Экз. · Embedded Systems", EventFormat.compactRowTitle(exam))
     }
+
+    @Test
+    fun `formatDateTime formats epoch millis as dd MM HH mm in target zone`() {
+        val zone = java.time.ZoneId.of("Europe/Bucharest")
+        val epoch = LocalDateTime.of(2026, 12, 23, 21, 15).atZone(zone).toInstant().toEpochMilli()
+        assertEquals("23.12 21:15", EventFormat.formatDateTime(epoch, zone))
+    }
 }

@@ -404,8 +404,19 @@ object EventFormat {
         }
     }
 
+    private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val DATE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM HH:mm")
+
     fun formatTime(epochMillis: Long): String =
-        DateTimeFormatter.ofPattern("HH:mm").format(
+        TIME_FORMATTER.format(
             java.time.Instant.ofEpochMilli(epochMillis).atZone(java.time.ZoneId.systemDefault())
+        )
+
+    fun formatDateTime(
+        epochMillis: Long,
+        zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault()
+    ): String =
+        DATE_TIME_FORMATTER.format(
+            java.time.Instant.ofEpochMilli(epochMillis).atZone(zoneId)
         )
 }
