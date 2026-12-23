@@ -119,13 +119,26 @@ python tools\final_probe.py --student <номер_или_логин>
   * `google.com/recaptcha` / `g-recaptcha`
   * `myCaptcha` / `captchaId-inputEl` / `btn_eDevletLogin`
 
+### Живой вердикт спайка (подтверждено 2026-12-23)
+
+* **Вердикт: `ACCESS_OK` по HTTP Basic Auth** — сразу после `GET /api/ogrenci/` (с cookie priming `ASP.NET_SessionId` и мобильным `User-Agent`) запрос `GET https://sis.final.edu.tr/std18/Default.aspx` возвращает **HTTP 200** с полной таблицей курсов **без веб-логина и без Google reCAPTCHA**.
+* Таким образом, по `ADR-0003` для тикета 04 основным транспортом выбирается **автоматический синк по HTTP Basic Auth** (интерактивный WebView не требуется; при этом сохраняются независимый кэш и детектор `AUTH_REQUIRED` на случай изменения политики портала).
+
 ### Контракт верхней таблицы `My Courses` (`ACCESS_OK`)
 
 * Положительный ответ (`ACCESS_OK`): HTTP `200`, отсутствие маркеров `AUTH_REQUIRED` и наличие минимум двух табличных маркеров `My Courses` / `Course Code` / `Absenteeism Percentage` (включая реальную опечатку портала `Absentiseeim Percentage`) / `Attendance Status` / `Records of Course Attendance` (или турецких `Ders Kodu` / `Devamsızlık`).
-* Для приложения парсится **только верхняя таблица** `My Courses` с колонками:
-  * `Course Code` (код курса для склейки с карточкой на вкладке «Оценки»);
-  * `Absenteeism Percentage` / `Absentiseeim Percentage` (доля пропусков в процентах — при пороге 30% пропусков / 70% посещения);
-  * `Attendance Status` (`Present` / `Absent`).
+* Реальная разметка страницы `std18/Default.aspx` — DevExpress `ASPxGridView` с таблицей `id="PnlDersler_grdDersler_DXMainTable"` и строками `tr[id^="PnlDersler_grdDersler_DXDataRow"]` (10 ячеек `<td class="dxgv">`):
+  * `col0`: `Öğretim Yılı` (`2026`);
+  * `col1`: `Öğretim Dönemi` (`Güz` / `Fall`);
+  * `col2`: `Fakülte`;
+  * `col3`: `Bölüm`;
+  * `col4`: `Ders Kodu` (`PHYS122`, `MATH225`, `CMPE321`, `AINE301`, `ELEE426`, `SOWO351`);
+  * `col5`: `Ders Adı`;
+  * `col6`: `Sınıf`;
+  * `col7`: `Şube` (или `&nbsp;`);
+  * `col8`: `Devamsızlık Oranı` / `Absenteeism Percentage` (целое число, доля пропусков в процентах — при пороге 30% пропусков / 70% посещения);
+  * `col9`: `Devam Durumu` / `Attendance Status` (по Basic Auth сервер отвечает на турецком: `Devamlı` → `Present`, `Devamsız` → `Absent`; в англоязычной веб-сессии — `Present` / `Absent`; парсер поддерживает оба языка и HTML-сущности).
+* Обезличенная HTML-фикстура таблицы сохранена в `app/src/test/resources/std18_sample.html`.
 * Нижняя таблица поурочных дат (`Records of Course Attendance`) намеренно не загружается и не парсится (`ADR-0003`).
 
 ### Как выполнить живую проверку и сохранить фикстуру для тикета 04
