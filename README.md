@@ -13,9 +13,16 @@
 
 ## Статус
 
-**v2.2.0 — 4-вкладочное приложение («Расписание», «Оценки», «Доход», «Настройки»), умные уведомления и сон, калькулятор баллов FIU + виджет «Clean Frosted Glass».**
+**v2.3.0 — 4-вкладочное приложение («Расписание», «Оценки», «Доход», «Настройки»), Пропуски из СИС Final (`std18`), чистый англоязычный экран «Оценки», умные уведомления и сон, калькулятор баллов FIU + виджет «Clean Frosted Glass».**
 
-В **v2.2.0** добавлены:
+В **v2.3.0** добавлены:
+
+* **Пропуски из СИС Final (`std18/Default.aspx`)** — автоматический синк по HTTP Basic Auth (подтверждён спайком без reCAPTCHA), независимый локальный кэш (не затирается при синке Оценок и сбрасывается при выходе), компактная плашка `Absence: XX% · Present/Absent` с цветовой подсветкой риска (`< 20%`, `20–29%`, `≥ 30%` / `Absent`) в карточках курсов и отдельная дата/время обновления (`dd.MM HH:mm`) в шапке вкладки «Оценки»;
+* **Стандартизация и чистка «Оценок»** — единый английский академический словарь (`GPA`, `ECTS`, `Fall/Spring/Summer`, `Midterm`, `Project`, `Resit`, `Extra Exam`, `Quiz`, `Assignment`, `Attendance`, `Lab`), отбрасывание битых `"0"` (кейс `SOWO351`), автоскрытие пустых/нулевых `Midterm 2..10` и пустых `Resit`/`Extra Exam` с автопоявлением при балле `> 0`, совместимость старых Развесовок и миграция без ложных пушей;
+* **Полировка Аудиторий** — null-safe парсинг `loc`, читаемый формат сырых кодов СИС (`Comp Lab 2`, `Physics Lab 2`, `Konf. Sal-1`), сохранение многословных комнат и краткого префикса корпуса вне основного факультета (`Eğitim · Konf. Sal-1`), однострочный ограниченный бейдж в карточках «Расписания»;
+* **Покрытие тестами** — **183 JVM unit-теста** (33 класса) + **9 Python-тестов** пробника Final.
+
+Ранее в **v2.2.0** добавлены:
 
 * **Уведомления о Записях Sonline (7 дней)** — фоновый дифф по `orderId`: уведомляет о новых, перенесённых и отменённых предстоящих Записях с тихим первым снимком и группировкой в один пуш;
 * **Напоминание «пора выходить на работу»** — будильник за настраиваемое время (по умолчанию `20 мин`) перед первой Записью дня и после перерыва `≥ 1 ч` или Занятия/Экзамена, с опциональным `SCHEDULE_EXACT_ALARM` и мягким фоллбэком;
@@ -51,7 +58,7 @@
 |---|---|
 | `MainActivity` | тонкая оболочка: insets, шапка статуса синхронизации, `BottomNavigationView` (4 вкладки) и SAF-лаунчеры, Day/Night тема |
 | `ScheduleScreen` + `ScheduleViewModel` + `ScheduleProjection` | вкладка «Расписание» (XML Views + ViewBinding): День — Сегодня + Завтра / Неделя, фильтры, клиенты, цены, метки `Экзамен` |
-| `GradesScreen` + `GradesViewModel` + `GradesRepository` + `GradeDiffDetector` + `CourseGradeCalculator` + `CourseCalculatorDialog` | вкладка «Оценки», уведомления об оценках (`GANO`, Final SIS, тихий первый снимок) и калькулятор целевых баллов по официальной шкале FIU с локальной Развесовкой (`CourseWeightsStore`) |
+| `GradesScreen` + `GradesViewModel` + `GradesRepository` + `AttendanceRepository` + `FinalAttendance` + `GradeDiffDetector` + `CourseGradeCalculator` + `CourseCalculatorDialog` | вкладка «Оценки» (`GPA`/`ECTS`, английский словарь, фильтрация пустых слотов, уведомления об оценках), сводка **Пропусков** из `std18/Default.aspx` с независимым кэшем и подсветкой риска, калькулятор целевых баллов по официальной шкале FIU с локальной Развесовкой (`CourseWeightsStore`) |
 | `IncomeScreen` + `IncomeViewModel` + `IncomeRepository` + `IncomeCalculator` | вкладка «Доход»: периоды `2 нед` / `Месяц`, Факт vs Прогноз по `discount_price`, настраиваемая доля %, кэш `income_history.json` |
 | `SettingsScreen` + `SettingsViewModel` | вкладка «Настройки» (XML Views + ViewBinding): параметры виджета, уведомлений и сна, Sonline Pro, доля мастера, Final University, экзамены (`exams.json`) и учебный JSON |
 | `ScheduleRepository` + `ExamRepository` | агрегация `StudySource`, `ExamSource` (`exams.json`, скрытие регулярных занятий в день экзамена) и `WorkSource` в 7-дневный `WidgetSnapshot` (с честным `lastSuccessfulSync`) |
@@ -75,9 +82,9 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.10.7-hotspot'
 .\gradlew.bat testDebugUnitTest
 ```
 
-APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.2.0, `versionCode 14`).
+APK: `app\build\outputs\apk\debug\app-debug.apk` (v2.3.0, `versionCode 15`).
 
-В репозитории git есть теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`, `v2.2.0` — можно откатиться, если потребуется. На каждый `push` и `pull_request` в `main` GitHub Actions (`.github/workflows/android-ci.yml`) автоматически прогоняет `testDebugUnitTest` (151 тест) и `assembleDebug`.
+В репозитории git есть теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`, `v2.2.0`, `v2.3.0` — можно откатиться, если потребуется. На каждый `push` и `pull_request` в `main` GitHub Actions (`.github/workflows/android-ci.yml`) автоматически прогоняет `testDebugUnitTest` (183 теста) и `assembleDebug`.
 
 Установка: перекинуть APK на телефон и нажать; ADB не обязателен.
 
@@ -269,9 +276,9 @@ python tools\final_probe.py --student <логин>
 .github/workflows/android-ci.yml
 app/src/main/java/com/makar1/timetable/
   MainActivity.kt, TimetableApp.kt, ScheduleProjection.kt
-  data/Models.kt, Prefs.kt, SonlineApi.kt, SonlineWorkSource.kt, FinalApi.kt, FinalGrades.kt,
+  data/Models.kt, Prefs.kt, SonlineApi.kt, SonlineWorkSource.kt, FinalApi.kt, FinalGrades.kt, FinalAttendance.kt,
        ScheduleRepository.kt, StudyScheduleRepository.kt, ExamRepository.kt,
-       GradesRepository.kt, GradeDiffDetector.kt, FiuGradeScale.kt, CourseGradeCalculator.kt, CourseWeightsStore.kt,
+       GradesRepository.kt, AttendanceRepository.kt, GradeDiffDetector.kt, FiuGradeScale.kt, CourseGradeCalculator.kt, CourseWeightsStore.kt,
        IncomeRepository.kt, IncomeCalculator.kt,
        WorkBookingDiffDetector.kt, WorkBookingChangeTracker.kt, ScheduleNotificationPlanner.kt
   notifications/AndroidGradeNotifier.kt, AndroidWorkBookingNotifier.kt,
@@ -284,8 +291,8 @@ app/src/main/java/com/makar1/timetable/
        TimeChangeReceiver.kt, WorkDepartureReceiver.kt, EveningPreviewReceiver.kt
 app/src/main/res/layout/     # XML Views экранов, карточек, диалога калькулятора и виджета
 app/src/main/assets/study_schedule.json
-app/src/test/java/com/makar1/timetable/  # 151 JVM unit-тест (30 тестовых классов)
-tools/sonline_probe.py, final_probe.py
+app/src/test/java/com/makar1/timetable/  # 183 JVM unit-теста (33 тестовых класса)
+tools/sonline_probe.py, final_probe.py, test_final_probe.py
 docs/HANDOFF.md, future-work.md, adr/, specs/, reverse-engineering.md, final-university.md, design.md
 bus-tracker/                 # исследование автобусов Final (запарковано)
 ios-scriptable/              # порт виджета под iOS (Scriptable, заморожено)

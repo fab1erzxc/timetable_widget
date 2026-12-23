@@ -2,7 +2,7 @@
 
 Документ для новой сессии ИИ-агента. Здесь всё, что уже сделано, где лежит, что проверено и что осталось. Секретов (паролей/токенов) здесь нет.
 
-Дата среза: 2026-12-19. Версия APK: **2.2.0** (`versionCode 14`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`, `v2.2.0`) + ветка редизайна `redesign/glass`. Настроен GitHub Actions CI (`.github/workflows/android-ci.yml`).
+Дата среза: 2026-12-23. Версия APK: **2.3.0** (`versionCode 15`). Репозиторий git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`, `v2.0.7`, `v2.1.0`, `v2.2.0`, `v2.3.0`) + ветка редизайна `redesign/glass`. Настроен GitHub Actions CI (`.github/workflows/android-ci.yml`).
 
 ---
 
@@ -42,6 +42,7 @@
 16. `v2.0.7`: подготовительный рефакторинг (`0001-architecture-cleanup`) — выделены `*Screen`/`*ViewModel`, нарезка виджета, удалён режим `TWO_DAYS`.
 17. `v2.1.0`: реализованы тикеты `01–05` по спеке `0002-exams-grades-income` — нижняя 4-вкладочная навигация (`BottomNavigationView`), вкладка «Оценки» с шифрованными кредами Final в `SecurePrefs` и уведомлениями об изменениях оценок, раздел «Доход» (`2 нед` / `Месяц`, Факт vs Прогноз), а также экзамены (`exams.json`, ручной ввод/JSON-импорт, метка `Экзамен` и скрытие регулярных занятий в день экзамена). Тикет `06` (живой источник экзаменов Final) запаркован до сессии.
 18. `v2.2.0`: реализованы все тикеты `01–07` по спеке `0003-stability-notifications-sleep-grade-calc` (+ пост-ревью фиксы) — GitHub Actions CI, пакет фиксов стабильности (`lastSuccessfulSync`, `authMutex`, `CancellationException`, `ScheduleEvent.isCanceled`, `' '` и `'T'` в Final), единый `BackgroundSyncCoordinator`, 3 новых типа уведомлений (дифф Записей Sonline на 7 дней, напоминание «пора выходить на работу» за 20 мин с порогом перерыва 1 ч и защитой от запоздалых/дублирующих алармов, плавающий вечерний превью + расписание сна с потолком `22:00`) и калькулятор целевых баллов по курсу по официальной шкале FIU с пресетами локальной Развесовки.
+19. `v2.3.0`: реализованы все тикеты `01–04` по спеке `0004-rooms-grades-cleanup-attendance` + `ADR-0003` + фиксы двухстороннего `code-review` — полировка Аудиторий (null-safe парсинг, читаемый формат кодов, префикс корпуса вне основного факультета, ограничение бейджа), англификация словаря «Оценок» (`GPA`/`ECTS`/`Fall`…/`Midterm`/`Resit`) и очистка пустых шаблонных слотов с обратной совместимостью Развесовок и базового снимка, а также автоматический синк Пропусков из `std18/Default.aspx` по Basic Auth с независимым кэшем и цветовой подсветкой риска в карточках курсов (подтверждено на телефоне).
 
 ---
 
@@ -75,8 +76,8 @@
 ### Сборка/тесты
 
 * `assembleDebug` — успешно.
-* `testDebugUnitTest` — успешно: **151 unit-тест** (`CourseGradeCalculatorTest`: 8; `ExamRepositoryTest`: 4; `FinalGradesParserTest`: 3; `FinalScheduleConverterTest`: 3; `FiuGradeScaleTest`: 3; `GradeDiffDetectorTest`: 2; `GradesRepositoryTest`: 2; `IncomeCalculatorTest`: 2; `ScheduleNotificationPlannerTest`: 17; `ScheduleRepositoryMergeTest`: 4; `ScheduleRepositoryTest`: 6; `SonlineApiTest`: 5; `SonlineWorkSourceTest`: 6; `StudyEventsTest`: 4; `StudyScheduleRepositoryTest`: 2; `WorkBookingChangeTrackerTest`: 4; `WorkBookingDiffDetectorTest`: 6; `AndroidEveningPreviewNotifierTest`: 3; `AndroidWorkBookingNotifierTest`: 3; `AndroidWorkDepartureNotifierTest`: 2; `ScheduleProjectionTest`: 6; `GradesViewModelTest`: 4; `IncomeViewModelTest`: 2; `ScheduleViewModelTest`: 9; `SettingsViewModelTest`: 13; `EventFormatTest`: 8; `WidgetBudgetTest`: 7; `WidgetStateTest`: 4; `BackgroundSyncCoordinatorTest`: 6; `RefreshSchedulerTest`: 3).
-* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.2.0`, `versionCode 14`).
+* `testDebugUnitTest` — успешно: **183 JVM unit-теста** (33 набора, 0 ошибок) + **9 Python-тестов** (`tools/test_final_probe.py`).
+* APK: `app/build/outputs/apk/debug/app-debug.apk`, debug-подпись (`v2.3.0`, `versionCode 15`). Проверено вживую на телефоне: Пропуски из `std18` отображаются.
 
 ---
 
@@ -406,7 +407,7 @@ Git: основная ветка `main` (теги `v1.2`, `v1.3`, `v1.4`, `v2.0`
 
 ### Первое сообщение новой сессии
 
-> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/future-work.md` и `docs/HANDOFF.md`. Текущий релиз — `v2.2.0` (`versionCode 14`, 151 JVM unit-тест, GitHub Actions CI зелёный; спека `0003` полностью выполнена). Открытых багов в `future-work.md` нет; до открытия экзаменационной сессии Final запаркованы объединение `FinalApi`, живой источник экзаменов (тикет `06` спеки `0002`) и упрощённый радар экзаменов. Не повторяй реверс Sonline/Final — API восстановлены.
+> Прочитай `CONTEXT.md`, `docs/adr/`, `docs/future-work.md` и `docs/HANDOFF.md`. Текущий релиз — `v2.3.0` (`versionCode 15`, 183 JVM unit-теста + 9 Python-тестов, GitHub Actions CI зелёный; спека `0004` и `ADR-0003` полностью выполнены, проверено на устройстве). В `future-work.md` открыт мелкий пункт `2.1` (мастер-тумблер уведомлений / сценарий планшета); до открытия экзаменационной сессии Final запаркованы объединение `FinalApi`, живой источник экзаменов (тикет `06` спеки `0002`) и упрощённый радар экзаменов. Не повторяй реверс Sonline/Final — API восстановлены.
 
 ### Порядок работы
 
@@ -463,3 +464,4 @@ python tools\final_probe.py --student <login>
 * **Архитектурные решения и рефакторинг (2026-12-09):** остаёмся на XML Views + `ViewModel` без Compose в приложении ([ADR-0001](adr/0001-xml-views-with-viewmodel-no-compose.md)) и без Room ([ADR-0002](adr/0002-json-and-prefs-without-room.md)). Подготовительный рефакторинг по спеке [0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) завершён (тикеты 01–05): удалён режим `TWO_DAYS` (`День` показывает «Сегодня» + «Завтра»), `TimetableWidget` разбит на тематические файлы, `FinalApi` убран из UI, `StudySource`/`SonlineWorkSource` изолированы от `ScheduleRepository`, обе вкладки вынесены в `ScheduleScreen`/`ScheduleViewModel` и `SettingsScreen`/`SettingsViewModel` с JVM-тестами, а `MainActivity` сведена к тонкой оболочке.
 * **Релиз v2.1.0 (2026-12-10):** выполнены тикеты `01–05` спеки [0002-exams-grades-income.md](specs/0002-exams-grades-income.md) — нижняя 4-вкладочная навигация, вкладка «Оценки» с уведомлениями и хранением доступа Final в `SecurePrefs`, вкладка «Доход» с периодами `2 нед`/`Месяц` (Факт/Прогноз по `discount_price`, кэш `income_history.json`) и раздел «Экзамены» (`exams.json`, скрытие регулярных занятий в день экзамена, ручной ввод и JSON-импорт, метка `Экзамен` в приложении и виджете). Тикет `06` (живой источник экзаменов Final) запаркован до сессии.
 * **Релиз v2.2.0 (2026-12-19):** выполнены все тикеты `01–07` спеки [0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) + пост-ревью фиксы — GitHub Actions CI, закрытие всего пакета багов `future-work` 2.1–2.7, `BackgroundSyncCoordinator`, 3 новых вида уведомлений (дифф Записей Sonline на 7 дней, напоминание о выходе на работу за 20 мин с перерывом ≥ 1 ч и защитой от запоздалых/дублирующих алармов, плавающий вечерний превью/сон с потолком `22:00`) и калькулятор целевых баллов по курсу на официальной шкале FIU с локальной Развесовкой (включая `Locale.ROOT` и авто-снятие пометки `treatAsUngraded` при появлении реального балла из СИС).
+* **Релиз v2.3.0 (2026-12-23):** выполнены все тикеты `01–04` спеки [0004-rooms-grades-cleanup-attendance.md](specs/0004-rooms-grades-cleanup-attendance.md) + [ADR-0003](adr/0003-sis-attendance-sync-and-webview-fallback.md) + пост-ревью фиксы — полировка Аудиторий (`FinalScheduleConverter.formatRoom`, защита от `null`, префикс корпуса вне основного факультета, ограничение бейджа), англификация словаря «Оценок» (`GPA`/`ECTS`/`Fall`…/`Midterm`/`Resit`) и автофильтрация пустых шаблонных слотов с сохранением совместимости Развесовок и базового снимка, а также автоматический синк Пропусков из `std18/Default.aspx` по HTTP Basic Auth с независимым кэшем (`AttendanceRepository` / `FinalAttendanceParser`) и цветовой подсветкой риска в карточках курсов.
