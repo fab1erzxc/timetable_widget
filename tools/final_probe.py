@@ -6,6 +6,7 @@ The Final Mobile app (com.ufu.app, Ionic/Capacitor) uses HTTP Basic Auth:
 
     Authorization: Basic base64(studentNo:password)
     GET https://sis.final.edu.tr/api/ogrenci/      -> student info
+    GET https://sis.final.edu.tr/std18/Default.aspx -> attendance summary HTML probe
     GET https://sis.final.edu.tr/DersProgrami      -> schedule JSON
     GET https://sis.final.edu.tr/api/ogrenciders   -> course list
 
@@ -33,7 +34,52 @@ import requests
 
 BASE = "https://sis.final.edu.tr"
 COOKIE_URL = "https://www.final.edu.tr/finalapp/hizmetler/cookie.php"
+STD18_PATH = "/std18/Default.aspx"
 UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+
+AUTH_REQUIRED_MARKERS: tuple[tuple[str, str], ...] = (
+    ("access denied", "Access Denied"),
+    ("window.top.location.reload()", "window.top.location.reload()"),
+    ("google.com/recaptcha", "google.com/recaptcha"),
+    ("g-recaptcha", "g-recaptcha"),
+    ("mycaptcha", "myCaptcha"),
+    ("captchaid-inputel", "captchaId-inputEl"),
+    ("btn_edevletlogin", "btn_eDevletLogin"),
+)
+
+ATTENDANCE_TABLE_MARKERS: tuple[tuple[str, str], ...] = (
+    ("my courses", "My Courses"),
+    ("course code", "Course Code"),
+    ("absenteeism percentage", "Absenteeism Percentage"),
+    ("absentiseeim percentage", "Absentiseeim Percentage"),
+    ("attendance status", "Attendance Status"),
+    ("records of course attendance", "Records of Course Attendance"),
+    ("ders kodu", "Ders Kodu"),
+    ("devamsızlık", "Devamsızlık"),
+)
+
+
+def classify_std18_response(
+    status_code: int,
+    html: str,
+    final_url: str = "",
+) -> tuple[str, str]:
+    if status_code in (401, 403):
+        return "AUTH_REQUIRED", f"HTTP {status_code}"
+
+    lowered = html.lower()
+    matched_auth = [label for needle, label in AUTH_REQUIRED_MARKERS if needle in lowered]
+    if matched_auth:
+        return "AUTH_REQUIRED", f"matched {', '.join(matched_auth)}"
+
+    if final_url and "/std18" not in final_url.lower():
+        return "AUTH_REQUIRED", f"redirected to {final_url}"
+
+    matched_table = [label for needle, label in ATTENDANCE_TABLE_MARKERS if needle in lowered]
+    if status_code == 200 and len(matched_table) >= 2:
+        return "ACCESS_OK", f"matched {', '.join(matched_table)}"
+
+    return "UNKNOWN", f"HTTP {status_code}, no recognized markers"
 
 
 def force_utf8() -> None:
@@ -46,7 +92,7 @@ def force_utf8() -> None:
 
 def prime_cookie(session: requests.Session) -> str | None:
     try:
-        response = session.get(COOKIE_URL, timeout=20)
+        response = session.get(COOKIE_URL, headers={"User-Agent": UA}, timeout=20)
         response.raise_for_status()
         payload = response.json()
         value = payload.get("ASP_NET_SessionId") or payload.get("ASP.NET_SessionId")
@@ -70,6 +116,28 @@ def call(
     except ValueError:
         body = {"raw": response.text[:4000]}
     return response.status_code, body
+
+
+def probe_std18(
+    session: requests.Session,
+    auth: tuple[str, str],
+    out_dir: str,
+) -> tuple[int, str, str, str]:
+    response = session.get(
+        BASE + STD18_PATH,
+        auth=auth,
+        headers={
+            "User-Agent": UA,
+            "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
+        },
+        timeout=40,
+    )
+    html = response.text
+    final_url = str(getattr(response, "url", BASE + STD18_PATH))
+    with open(os.path.join(out_dir, "std18.html"), "w", encoding="utf-8") as fh:
+        fh.write(html)
+    verdict, reason = classify_std18_response(response.status_code, html, final_url)
+    return response.status_code, final_url, verdict, reason
 
 
 def main() -> int:
@@ -104,6 +172,16 @@ def main() -> int:
             return 2
         print("✓ login OK")
         print(json.dumps(student, ensure_ascii=False)[:1200])
+
+        print(f"→ GET {STD18_PATH} …")
+        std18_status, std18_url, std18_verdict, std18_reason = probe_std18(
+            session, auth, out_dir
+        )
+        verdict_icon = "✓" if std18_verdict == "ACCESS_OK" else "!"
+        print(
+            f"{verdict_icon} std18 verdict: {std18_verdict} "
+            f"(HTTP {std18_status}, url={std18_url}, {std18_reason})"
+        )
 
         print("→ GET /DersProgrami …")
         status, schedule = call(session, "/DersProgrami", auth)
