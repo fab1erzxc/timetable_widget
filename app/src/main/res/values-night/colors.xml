@@ -14,6 +14,8 @@
     <color name="work">#FBBF24</color>
     <color name="work_soft">#24FBBF24</color>
     <color name="sync">#34D399</color>
+    <color name="sync_soft">#2434D399</color>
     <color name="error">#F87171</color>
+    <color name="error_soft">#24F87171</color>
     <color name="ic_launcher_background">#182032</color>
 </resources>

@@ -181,6 +181,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getString("grades_baseline_json", "") ?: ""
         set(value) = p.edit().putString("grades_baseline_json", value).apply()
 
+    var attendanceCacheJson: String
+        get() = p.getString("attendance_cache_json", "") ?: ""
+        set(value) = p.edit().putString("attendance_cache_json", value).apply()
+
     var courseWeightsJson: String
         get() = p.getString("course_weights_json", "") ?: ""
         set(value) = p.edit().putString("course_weights_json", value).apply()

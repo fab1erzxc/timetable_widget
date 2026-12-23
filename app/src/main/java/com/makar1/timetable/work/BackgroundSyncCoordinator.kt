@@ -1,6 +1,7 @@
 package com.makar1.timetable.work
 
 import android.content.Context
+import com.makar1.timetable.data.AttendanceRepository
 import com.makar1.timetable.data.GradesRepository
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
@@ -23,6 +24,7 @@ class BackgroundSyncCoordinator(
     private val loadLocalSnapshot: () -> WidgetSnapshot? = { null },
     private val publishWidget: suspend () -> Unit,
     private val syncGradesSilently: suspend () -> Unit = {},
+    private val syncAttendanceSilently: suspend () -> Unit = {},
     private val rescheduleAlarms: (WidgetSnapshot?) -> Unit = {},
     private val schedulePeriodicRefresh: () -> Unit = {},
     private val enqueueImmediateRefresh: () -> Unit = {},
@@ -49,6 +51,7 @@ class BackgroundSyncCoordinator(
         runStepSafely { publishWidget() }
         runStepSafely { rescheduleAlarms(snapshot) }
         runStepSafely { syncGradesSilently() }
+        runStepSafely { syncAttendanceSilently() }
         return BackgroundRefreshOutcome.Success(snapshot)
     }
 
@@ -96,6 +99,7 @@ class BackgroundSyncCoordinator(
                 loadLocalSnapshot = { runCatching { scheduleRepo.snapshotForToday() }.getOrNull() },
                 publishWidget = { WidgetUpdater.publish(app) },
                 syncGradesSilently = { GradesRepository(app).syncSilently() },
+                syncAttendanceSilently = { AttendanceRepository(app).syncSilently() },
                 rescheduleAlarms = { snapshot -> RefreshScheduler.rescheduleAllAlarms(app, snapshot) },
                 schedulePeriodicRefresh = { RefreshScheduler.schedule(app) },
                 enqueueImmediateRefresh = { RefreshScheduler.refreshNow(app) },

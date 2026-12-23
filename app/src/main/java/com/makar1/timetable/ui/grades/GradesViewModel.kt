@@ -6,6 +6,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.ApiException
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.AttendanceCacheStore
+import com.makar1.timetable.data.AttendanceRepository
+import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceStatus
 import com.makar1.timetable.data.ComponentWeightConfig
 import com.makar1.timetable.data.CourseCalculationResult
 import com.makar1.timetable.data.CourseGradeCalculator
@@ -13,6 +17,9 @@ import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.CourseWeightsConfig
 import com.makar1.timetable.data.CourseWeightsStore
 import com.makar1.timetable.data.FinalApi
+import com.makar1.timetable.data.FinalAttendanceClient
+import com.makar1.timetable.data.FinalAttendanceParser
+import com.makar1.timetable.data.FinalAttendanceSnapshot
 import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalGradesClient
 import com.makar1.timetable.data.FinalGradesParser
@@ -22,9 +29,11 @@ import com.makar1.timetable.data.GradeNotifier
 import com.makar1.timetable.data.GradesBaselineStore
 import com.makar1.timetable.data.GradesCacheStore
 import com.makar1.timetable.data.GradesRepository
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryCourseWeightsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
+import com.makar1.timetable.data.PrefsAttendanceCacheStore
 import com.makar1.timetable.data.PrefsCourseWeightsStore
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.PrefsGradesBaselineStore
@@ -53,15 +62,30 @@ data class CourseCalculatorUiState(
     val result: CourseCalculationResult
 )
 
+data class CourseAttendanceUi(
+    val courseCode: String,
+    val absenteeismPercent: Int,
+    val status: AttendanceStatus,
+    val risk: AttendanceRisk,
+    val displayText: String
+)
+
 data class GradesUiState(
     val hasCredentials: Boolean = false,
     val studentLogin: String = "",
     val isLoading: Boolean = false,
     val snapshot: FinalGradesSnapshot? = null,
+    val attendanceSnapshot: FinalAttendanceSnapshot? = null,
+    val attendanceByCourse: Map<String, CourseAttendanceUi> = emptyMap(),
+    val attendanceUpdatedAt: Long? = null,
+    val attendanceAuthRequired: Boolean = false,
     val errorMessage: String? = null,
     val isPaymentError: Boolean = false,
     val calculator: CourseCalculatorUiState? = null
-)
+) {
+    fun attendanceFor(course: CourseGrades): CourseAttendanceUi? =
+        attendanceByCourse[FinalAttendanceParser.normalizeCourseCode(course.code)]
+}
 
 /**
  * Holds UI state and loading/caching logic for the Final SIS Grades tab.
@@ -73,10 +97,19 @@ class GradesViewModel(
     private val baselineStore: GradesBaselineStore = InMemoryGradesBaselineStore(),
     private val gradeNotifier: GradeNotifier = GradeNotifier {},
     private val weightsStore: CourseWeightsStore = InMemoryCourseWeightsStore(),
+    private val attendanceClient: FinalAttendanceClient? = null,
+    private val attendanceCacheStore: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
+
+    private sealed interface AttendanceRefreshOutcome {
+        data class Loaded(val snapshot: FinalAttendanceSnapshot) : AttendanceRefreshOutcome
+        data object AuthRequired : AttendanceRefreshOutcome
+        data object Failed : AttendanceRefreshOutcome
+        data object Skipped : AttendanceRefreshOutcome
+    }
 
     private val gradesRepository = GradesRepository(
         gradesClient = gradesClient,
@@ -86,6 +119,15 @@ class GradesViewModel(
         notifier = gradeNotifier,
         clockMillis = clockMillis
     )
+
+    private val attendanceRepository: AttendanceRepository? = attendanceClient?.let { client ->
+        AttendanceRepository(
+            attendanceClient = client,
+            credentialsStore = credentialsStore,
+            cacheStore = attendanceCacheStore,
+            clockMillis = clockMillis
+        )
+    }
 
     private val scope: CoroutineScope
         get() = coroutineScope ?: viewModelScope
@@ -105,6 +147,7 @@ class GradesViewModel(
             refreshJob?.cancel()
             silentJob?.cancel()
             gradesRepository.clearLocalData()
+            attendanceCacheStore.clear()
             _uiState.value = GradesUiState(hasCredentials = false, studentLogin = login)
             return
         }
@@ -115,23 +158,35 @@ class GradesViewModel(
             refreshJob?.cancel()
             silentJob?.cancel()
             gradesRepository.clearLocalData()
+            attendanceCacheStore.clear()
             _uiState.value = GradesUiState(hasCredentials = true, studentLogin = login)
             return
         }
-        val cached = cacheStore.load()
+        val cachedGrades = cacheStore.load()
+        val cachedAttendance = attendanceCacheStore.load()
         _uiState.update { state ->
             val currentSnapshot = state.snapshot
-            val adopted = when {
-                cached == null -> currentSnapshot
-                currentSnapshot == null -> cached
-                cached.updatedAt >= currentSnapshot.updatedAt -> cached
+            val adoptedGrades = when {
+                cachedGrades == null -> currentSnapshot
+                currentSnapshot == null -> cachedGrades
+                cachedGrades.updatedAt >= currentSnapshot.updatedAt -> cachedGrades
                 else -> currentSnapshot
+            }
+            val currentAttendance = state.attendanceSnapshot
+            val adoptedAttendance = when {
+                cachedAttendance == null -> currentAttendance
+                currentAttendance == null -> cachedAttendance
+                cachedAttendance.updatedAt >= currentAttendance.updatedAt -> cachedAttendance
+                else -> currentAttendance
             }
             state.copy(
                 hasCredentials = true,
                 studentLogin = login,
-                snapshot = adopted,
-                calculator = syncOpenCalculator(state.calculator, adopted)
+                snapshot = adoptedGrades,
+                attendanceSnapshot = adoptedAttendance,
+                attendanceByCourse = buildAttendanceMap(adoptedAttendance),
+                attendanceUpdatedAt = adoptedAttendance?.updatedAt?.takeIf { it > 0L },
+                calculator = syncOpenCalculator(state.calculator, adoptedGrades)
             )
         }
     }
@@ -148,15 +203,25 @@ class GradesViewModel(
         val token = refreshToken
         silentJob?.cancel()
         silentJob = scope.launch {
-            val loaded = withContext(ioDispatcher) { gradesRepository.syncSilently() }
-            if (loaded != null && token == refreshToken && credentialsStore.hasCredentials()) {
+            val loadedGrades = withContext(ioDispatcher) { gradesRepository.syncSilently() }
+            val loadedAttendance = withContext(ioDispatcher) { attendanceRepository?.syncSilently() }
+            if ((loadedGrades != null || loadedAttendance != null) &&
+                token == refreshToken &&
+                credentialsStore.hasCredentials()
+            ) {
                 _uiState.update { state ->
                     if (state.isLoading) {
                         state
                     } else {
+                        val nextGrades = loadedGrades ?: state.snapshot
+                        val nextAttendance = loadedAttendance ?: state.attendanceSnapshot
                         state.copy(
-                            snapshot = loaded,
-                            calculator = syncOpenCalculator(state.calculator, loaded)
+                            snapshot = nextGrades,
+                            attendanceSnapshot = nextAttendance,
+                            attendanceByCourse = buildAttendanceMap(nextAttendance),
+                            attendanceUpdatedAt = nextAttendance?.updatedAt?.takeIf { it > 0L },
+                            attendanceAuthRequired = if (loadedAttendance != null) false else state.attendanceAuthRequired,
+                            calculator = syncOpenCalculator(state.calculator, nextGrades)
                         )
                     }
                 }
@@ -194,53 +259,91 @@ class GradesViewModel(
         }
 
         refreshJob = scope.launch {
+            var gradesSnapshot: FinalGradesSnapshot? = null
+            var gradesError: String? = null
+            var paymentError = false
+            var gradesCredentialsMissing = false
+
             try {
-                val stamped = withContext(ioDispatcher) {
-                    gradesRepository.sync()
-                }
-                if (token != refreshToken) return@launch
+                val stamped = withContext(ioDispatcher) { gradesRepository.sync() }
                 if (stamped == null) {
-                    _uiState.update {
-                        it.copy(
-                            hasCredentials = false,
-                            isLoading = false,
-                            errorMessage = null,
-                            isPaymentError = false
-                        )
-                    }
-                    return@launch
-                }
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        snapshot = stamped,
-                        errorMessage = null,
-                        isPaymentError = false,
-                        calculator = syncOpenCalculator(it.calculator, stamped)
-                    )
+                    gradesCredentialsMissing = true
+                } else {
+                    gradesSnapshot = stamped
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiException) {
-                if (token != refreshToken) return@launch
-                val paymentError = e.code == FinalGradesParser.CODE_PAYMENT_REQUIRED
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = e.message,
-                        isPaymentError = paymentError
-                    )
-                }
+                paymentError = e.code == FinalGradesParser.CODE_PAYMENT_REQUIRED
+                gradesError = e.message
             } catch (e: Exception) {
-                if (token != refreshToken) return@launch
+                gradesError = e.message ?: "Не удалось загрузить оценки"
+            }
+
+            if (token != refreshToken) return@launch
+            if (gradesCredentialsMissing) {
                 _uiState.update {
                     it.copy(
+                        hasCredentials = false,
                         isLoading = false,
-                        errorMessage = e.message ?: "Не удалось загрузить оценки",
+                        errorMessage = null,
                         isPaymentError = false
                     )
                 }
+                return@launch
             }
+
+            val attendanceOutcome = fetchAttendanceSafely()
+            if (token != refreshToken) return@launch
+
+            _uiState.update { state ->
+                val nextGrades = gradesSnapshot ?: state.snapshot
+                val nextAttendance = when (attendanceOutcome) {
+                    is AttendanceRefreshOutcome.Loaded -> attendanceOutcome.snapshot
+                    AttendanceRefreshOutcome.AuthRequired,
+                    AttendanceRefreshOutcome.Failed,
+                    AttendanceRefreshOutcome.Skipped -> state.attendanceSnapshot
+                }
+                val nextAuthRequired = when (attendanceOutcome) {
+                    is AttendanceRefreshOutcome.Loaded -> false
+                    AttendanceRefreshOutcome.AuthRequired -> true
+                    AttendanceRefreshOutcome.Failed,
+                    AttendanceRefreshOutcome.Skipped -> state.attendanceAuthRequired
+                }
+                state.copy(
+                    isLoading = false,
+                    snapshot = nextGrades,
+                    attendanceSnapshot = nextAttendance,
+                    attendanceByCourse = buildAttendanceMap(nextAttendance),
+                    attendanceUpdatedAt = nextAttendance?.updatedAt?.takeIf { it > 0L },
+                    attendanceAuthRequired = nextAuthRequired,
+                    errorMessage = gradesError,
+                    isPaymentError = paymentError,
+                    calculator = syncOpenCalculator(state.calculator, nextGrades)
+                )
+            }
+        }
+    }
+
+    private suspend fun fetchAttendanceSafely(): AttendanceRefreshOutcome {
+        val repo = attendanceRepository ?: return AttendanceRefreshOutcome.Skipped
+        return try {
+            val loaded = withContext(ioDispatcher) { repo.sync() }
+            if (loaded != null) {
+                AttendanceRefreshOutcome.Loaded(loaded)
+            } else {
+                AttendanceRefreshOutcome.Skipped
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.code == FinalAttendanceParser.CODE_AUTH_REQUIRED) {
+                AttendanceRefreshOutcome.AuthRequired
+            } else {
+                AttendanceRefreshOutcome.Failed
+            }
+        } catch (_: Exception) {
+            AttendanceRefreshOutcome.Failed
         }
     }
 
@@ -357,14 +460,36 @@ class GradesViewModel(
     private fun formatCustomTargetInput(score: Double?): String =
         score?.takeIf { it.isFinite() }?.let(CourseGradeCalculator::formatScore).orEmpty()
 
+    private fun buildAttendanceMap(snapshot: FinalAttendanceSnapshot?): Map<String, CourseAttendanceUi> {
+        val items = snapshot?.items.orEmpty()
+        if (items.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, CourseAttendanceUi>(items.size)
+        for (item in items) {
+            val key = FinalAttendanceParser.normalizeCourseCode(item.courseCode)
+            if (key.isEmpty()) continue
+            result[key] = CourseAttendanceUi(
+                courseCode = item.courseCode,
+                absenteeismPercent = item.absenteeismPercent,
+                status = item.status,
+                risk = item.riskLevel(),
+                displayText = item.formatSummary()
+            )
+        }
+        return result
+    }
+
     private fun buildInitialState(): GradesUiState {
         val hasCreds = credentialsStore.hasCredentials()
         val login = credentialsStore.finalStudent
-        val cached = if (hasCreds) cacheStore.load() else null
+        val cachedGrades = if (hasCreds) cacheStore.load() else null
+        val cachedAttendance = if (hasCreds) attendanceCacheStore.load() else null
         return GradesUiState(
             hasCredentials = hasCreds,
             studentLogin = login,
-            snapshot = cached
+            snapshot = cachedGrades,
+            attendanceSnapshot = cachedAttendance,
+            attendanceByCourse = buildAttendanceMap(cachedAttendance),
+            attendanceUpdatedAt = cachedAttendance?.updatedAt?.takeIf { it > 0L }
         )
     }
 
@@ -374,13 +499,16 @@ class GradesViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val app = context.applicationContext
                 val prefs = AppPrefs(app)
+                val finalApi = FinalApi()
                 return GradesViewModel(
-                    gradesClient = FinalApi(),
+                    gradesClient = finalApi,
                     credentialsStore = PrefsFinalCredentialsStore(app),
                     cacheStore = PrefsGradesCacheStore(prefs),
                     baselineStore = PrefsGradesBaselineStore(prefs),
                     gradeNotifier = AndroidGradeNotifier(app),
-                    weightsStore = PrefsCourseWeightsStore(prefs)
+                    weightsStore = PrefsCourseWeightsStore(prefs),
+                    attendanceClient = finalApi,
+                    attendanceCacheStore = PrefsAttendanceCacheStore(prefs)
                 ) as T
             }
         }

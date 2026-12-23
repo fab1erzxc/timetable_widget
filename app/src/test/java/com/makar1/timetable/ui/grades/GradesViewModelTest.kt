@@ -1,20 +1,28 @@
 package com.makar1.timetable.ui.grades
 
 import com.makar1.timetable.data.ApiException
+import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceStatus
+import com.makar1.timetable.data.CourseAttendance
 import com.makar1.timetable.data.CourseCalculationResult
 import com.makar1.timetable.data.CourseGrades
+import com.makar1.timetable.data.FinalAttendanceClient
+import com.makar1.timetable.data.FinalAttendanceParser
+import com.makar1.timetable.data.FinalAttendanceSnapshot
 import com.makar1.timetable.data.FinalGradesClient
 import com.makar1.timetable.data.FinalGradesParser
 import com.makar1.timetable.data.FinalGradesSnapshot
 import com.makar1.timetable.data.GradeChange
 import com.makar1.timetable.data.GradeItem
 import com.makar1.timetable.data.GradeNotifier
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryCourseWeightsStore
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.TargetStatus
 import com.makar1.timetable.data.WeightPreset
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -304,5 +312,159 @@ class GradesViewModelTest {
         // 80*0.3 + 90*0.2 + 85*0.5 = 24 + 18 + 42.5 = 84.5 -> B+
         assertEquals(84.5, completed.finalScore, 0.001)
         assertEquals("B+", completed.letterGrade.letter)
+    }
+
+    @Test
+    fun `merges attendance by normalized course code with calm risk levels, separate freshness, and no notifications`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val gradesCache = InMemoryGradesCacheStore()
+        val attendanceCache = InMemoryAttendanceCacheStore()
+        val notified = mutableListOf<List<GradeChange>>()
+        var now = 1_700_000_000_000L
+
+        val courses = listOf(
+            CourseGrades(1L, "PHYS122", "PHYSICS-II"),
+            CourseGrades(2L, "CMPE 321", "MICROPROCESSORS"),
+            CourseGrades(3L, "MATH225", "DIFF EQ"),
+            CourseGrades(4L, "CS101", "UNMATCHED COURSE")
+        )
+        var attendanceResponse = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("PHYS122", "PHYSICS-II", 37, AttendanceStatus.ABSENT),
+                CourseAttendance("cmpe321", "MICROPROCESSORS", 21, AttendanceStatus.PRESENT),
+                CourseAttendance("MATH225", "DIFF EQ", 12, AttendanceStatus.PRESENT)
+            ),
+            updatedAt = 1_700_000_050_000L
+        )
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ -> FinalGradesSnapshot(studentName = "ALI VELI", gano = "3.50", courses = courses) },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            attendanceClient = FinalAttendanceClient { _, _ -> attendanceResponse },
+            attendanceCacheStore = attendanceCache,
+            gradeNotifier = GradeNotifier { notified += it },
+            clockMillis = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.refresh()
+        val state = vm.uiState.value
+        assertEquals(1_700_000_000_000L, state.snapshot?.updatedAt)
+        assertEquals(1_700_000_050_000L, state.attendanceUpdatedAt)
+        assertFalse(state.attendanceAuthRequired)
+
+        val phys = state.attendanceFor(courses[0])!!
+        assertEquals("Absence: 37% · Absent", phys.displayText)
+        assertEquals(AttendanceRisk.ALERT, phys.risk)
+
+        val cmpe = state.attendanceFor(courses[1])!!
+        assertEquals("Absence: 21% · Present", cmpe.displayText)
+        assertEquals(AttendanceRisk.WARNING, cmpe.risk)
+
+        val math = state.attendanceFor(courses[2])!!
+        assertEquals("Absence: 12% · Present", math.displayText)
+        assertEquals(AttendanceRisk.NORMAL, math.risk)
+
+        assertNull(state.attendanceFor(courses[3]))
+
+        // Changing attendance on a subsequent refresh never triggers grade notifications
+        now = 1_700_000_100_000L
+        attendanceResponse = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 45, AttendanceStatus.ABSENT)),
+            updatedAt = 1_700_000_120_000L
+        )
+        vm.refresh()
+        assertEquals(0, notified.size)
+        assertEquals("Absence: 45% · Absent", vm.uiState.value.attendanceFor(courses[0])?.displayText)
+        assertEquals(1_700_000_120_000L, vm.uiState.value.attendanceUpdatedAt)
+    }
+
+    @Test
+    fun `attendance failure or AUTH_REQUIRED preserves cached attendance and never fails grades refresh, while logout clears both caches`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val gradesCache = InMemoryGradesCacheStore()
+        val attendanceCache = InMemoryAttendanceCacheStore()
+        var now = 1_700_000_000_000L
+        var gradesError: Exception? = null
+        var attendanceError: Exception? = null
+        var gano = "3.60"
+
+        val physCourse = CourseGrades(1L, "PHYS122", "PHYSICS-II")
+        val vm = GradesViewModel(
+            gradesClient = { _, _ ->
+                gradesError?.let { throw it }
+                FinalGradesSnapshot(studentName = "ALI VELI", gano = gano, courses = listOf(physCourse))
+            },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                attendanceError?.let { throw it }
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 21, AttendanceStatus.PRESENT)),
+                    updatedAt = now
+                )
+            },
+            attendanceCacheStore = attendanceCache,
+            clockMillis = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Initial refresh succeeds for both
+        vm.refresh()
+        assertEquals("3.60", vm.uiState.value.snapshot?.gano)
+        assertEquals(1_700_000_000_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 21% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+
+        // Attendance AUTH_REQUIRED: grades still succeeds, cached attendance preserved, auth flag surfaced
+        now = 1_700_000_200_000L
+        gano = "3.75"
+        attendanceError = FinalAttendanceParser.authRequiredException("Access Denied", 200)
+        vm.refresh()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals("3.75", vm.uiState.value.snapshot?.gano)
+        assertEquals(1_700_000_200_000L, vm.uiState.value.snapshot?.updatedAt)
+        assertEquals(1_700_000_000_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 21% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+        assertTrue(vm.uiState.value.attendanceAuthRequired)
+
+        // Attendance network error: grades still succeeds, cached attendance preserved
+        now = 1_700_000_300_000L
+        gano = "3.80"
+        attendanceError = IOException("timeout")
+        vm.refresh()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals("3.80", vm.uiState.value.snapshot?.gano)
+        assertEquals(1_700_000_000_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 21% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+
+        // Grades error (payment required): cached attendance still preserved
+        now = 1_700_000_400_000L
+        gradesError = FinalGradesParser.paymentRequiredException()
+        vm.refresh()
+        assertTrue(vm.uiState.value.isPaymentError)
+        assertEquals(1_700_000_000_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 21% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+
+        // Background worker updating attendanceCacheStore is adopted on reload()
+        attendanceCache.save(
+            FinalAttendanceSnapshot(
+                items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 35, AttendanceStatus.ABSENT)),
+                updatedAt = 1_700_000_500_000L
+            )
+        )
+        vm.reload()
+        assertEquals(1_700_000_500_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 35% · Absent", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+
+        // Clearing credentials clears BOTH grades cache and attendance cache
+        creds.clearFinal()
+        vm.reload()
+        assertNull(gradesCache.load())
+        assertNull(attendanceCache.load())
+        assertNull(vm.uiState.value.attendanceUpdatedAt)
+        assertTrue(vm.uiState.value.attendanceByCourse.isEmpty())
     }
 }

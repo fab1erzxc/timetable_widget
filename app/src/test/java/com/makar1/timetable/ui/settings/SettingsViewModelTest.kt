@@ -1,12 +1,20 @@
 package com.makar1.timetable.ui.settings
 
+import com.makar1.timetable.data.AttendanceStatus
+import com.makar1.timetable.data.CourseAttendance
 import com.makar1.timetable.data.ExamEntry
 import com.makar1.timetable.data.ExamRepository
+import com.makar1.timetable.data.FinalAttendanceSnapshot
+import com.makar1.timetable.data.FinalGradesSnapshot
 import com.makar1.timetable.data.FinalSchedule
 import com.makar1.timetable.data.FinalStudent
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.GradesBaseline
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryExamFileStorage
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.InMemoryGradesBaselineStore
+import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.SnapshotStore
@@ -29,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -807,5 +816,44 @@ class SettingsViewModelTest {
         assertTrue(events.contains(SettingsUiEvent.RequestNotificationPermission))
 
         collector.cancel()
+    }
+
+    @Test
+    fun `logoutFinal clears both grades cache and attendance cache`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 10)
+        val finalCreds = InMemoryFinalCredentialsStore("2503070080", "secret123")
+        val gradesCache = InMemoryGradesCacheStore(
+            FinalGradesSnapshot(studentName = "ALI VELI", gano = "3.70", updatedAt = 1000L)
+        )
+        val gradesBaseline = InMemoryGradesBaselineStore(
+            GradesBaseline("2503070080", FinalGradesSnapshot(studentName = "ALI VELI"))
+        )
+        val attendanceCache = InMemoryAttendanceCacheStore(
+            FinalAttendanceSnapshot(
+                items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 37, AttendanceStatus.ABSENT)),
+                updatedAt = 2000L
+            )
+        )
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { today },
+            studySource = FakeStudySource(),
+            settings = FakeSettingsPreferences(),
+            refreshScheduler = FakeScheduler(),
+            finalCredentials = finalCreds,
+            gradesCacheStore = gradesCache,
+            gradesBaselineStore = gradesBaseline,
+            attendanceCacheStore = attendanceCache,
+            todayProvider = { today },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.logoutFinal()
+
+        assertFalse(finalCreds.hasCredentials())
+        assertNull(gradesCache.load())
+        assertNull(gradesBaseline.load())
+        assertNull(attendanceCache.load())
     }
 }
