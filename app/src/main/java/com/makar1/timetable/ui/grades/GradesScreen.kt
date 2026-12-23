@@ -105,12 +105,12 @@ class GradesScreen(
             attendanceUpdatedAt != null && state.attendanceAuthRequired ->
                 context.getString(
                     R.string.grades_attendance_updated_auth_required,
-                    EventFormat.formatTime(attendanceUpdatedAt)
+                    EventFormat.formatDateTime(attendanceUpdatedAt)
                 )
             attendanceUpdatedAt != null ->
                 context.getString(
                     R.string.grades_attendance_updated,
-                    EventFormat.formatTime(attendanceUpdatedAt)
+                    EventFormat.formatDateTime(attendanceUpdatedAt)
                 )
             state.attendanceAuthRequired ->
                 context.getString(R.string.grades_attendance_auth_required)

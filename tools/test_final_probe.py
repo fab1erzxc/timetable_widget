@@ -93,6 +93,19 @@ class ClassifyStd18ResponseTest(unittest.TestCase):
         )
         self.assertEqual(verdict, "ACCESS_OK")
 
+    def test_uppercase_turkish_ders_kodu_and_devamsizlik_is_access_ok(self) -> None:
+        html = (
+            "<html><body><table><tr>"
+            "<th>DERS KODU</th><th>DEVAMSIZLIK ORANI</th>"
+            "</tr></table></body></html>"
+        )
+        verdict, _ = final_probe.classify_std18_response(
+            status_code=200,
+            html=html,
+            final_url="https://sis.final.edu.tr/std18/Default.aspx",
+        )
+        self.assertEqual(verdict, "ACCESS_OK")
+
     def test_unexpected_server_error_is_unknown(self) -> None:
         verdict, _ = final_probe.classify_std18_response(
             status_code=500,

@@ -168,6 +168,58 @@ class FinalAttendanceParserTest {
     }
 
     @Test
+    fun `returns InvalidFormat when table markers appear without main table and no rows extracted`() {
+        val markerOnlyHtml = """
+            <html><body>
+              <h2>My Courses</h2>
+              <p>Course Code and Attendance Status will appear here soon.</p>
+            </body></html>
+        """.trimIndent()
+
+        val result = FinalAttendanceParser.parse(markerOnlyHtml)
+        assertTrue("Expected InvalidFormat, got $result", result is AttendanceParseResult.InvalidFormat)
+
+        val emptyMainTableHtml = """
+            <html><body>
+              <table id="PnlDersler_grdDersler_DXMainTable">
+                <tr id="PnlDersler_grdDersler_DXHeadersRow0">
+                  <td>Course Code</td><td>Attendance Status</td>
+                </tr>
+              </table>
+            </body></html>
+        """.trimIndent()
+        val emptyTableResult = FinalAttendanceParser.parse(emptyMainTableHtml)
+        assertTrue("Expected Success for empty main table, got $emptyTableResult", emptyTableResult is AttendanceParseResult.Success)
+        assertEquals(0, (emptyTableResult as AttendanceParseResult.Success).snapshot.items.size)
+    }
+
+    @Test
+    fun `recognizes uppercase Turkish DERS KODU and DEVAMSIZLIK markers`() {
+        val html = """
+            <html><body>
+              <table>
+                <tr>
+                  <th>DERS KODU</th>
+                  <th>DEVAMSIZLIK ORANI</th>
+                </tr>
+                <tr id="PnlDersler_grdDersler_DXDataRow0">
+                  <td>2026</td><td>GÜZ</td><td>MÜH</td><td>BM</td>
+                  <td>CMPE321</td><td>MICROPROCESSORS</td><td>3</td><td>1</td>
+                  <td>15</td><td>DEVAMLI</td>
+                </tr>
+              </table>
+            </body></html>
+        """.trimIndent()
+
+        val result = FinalAttendanceParser.parse(html)
+        assertTrue("Expected Success, got $result", result is AttendanceParseResult.Success)
+        val item = (result as AttendanceParseResult.Success).snapshot.items.single()
+        assertEquals("CMPE321", item.courseCode)
+        assertEquals(15, item.absenteeismPercent)
+        assertEquals(AttendanceStatus.PRESENT, item.status)
+    }
+
+    @Test
     fun `classifies risk levels, formats display summaries, and normalizes course codes`() {
         val safe = CourseAttendance("PHYS122", "PHYSICS-II", 19, AttendanceStatus.PRESENT)
         val warnLow = CourseAttendance("CMPE321", "MICROPROCESSORS", 20, AttendanceStatus.PRESENT)

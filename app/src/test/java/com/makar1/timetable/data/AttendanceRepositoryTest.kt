@@ -114,4 +114,67 @@ class AttendanceRepositoryTest {
         assertEquals(1_700_000_111_000L, attendanceCache.load()?.updatedAt)
         assertTrue(attendanceCache.load()!!.items.single().courseCode == "PHYS122")
     }
+
+    @Test
+    fun `sync drops response without resurrecting cache when credentials are cleared or student changes in-flight`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val cache = InMemoryAttendanceCacheStore()
+
+        // Case 1: credentials cleared while fetchAttendance is in-flight
+        val logoutRepo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                creds.clearFinal()
+                cache.clear()
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 37, AttendanceStatus.ABSENT)),
+                    updatedAt = 1_700_000_100_000L
+                )
+            },
+            credentialsStore = creds,
+            cacheStore = cache
+        )
+        assertNull(logoutRepo.sync())
+        assertNull(cache.load())
+
+        // Case 2: student changed while fetchAttendance is in-flight
+        creds.finalStudent = "2503070080"
+        creds.finalPassword = "secret"
+        val switchRepo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                creds.finalStudent = "2503079999"
+                creds.finalPassword = "other"
+                cache.clear()
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 37, AttendanceStatus.ABSENT)),
+                    updatedAt = 1_700_000_200_000L
+                )
+            },
+            credentialsStore = creds,
+            cacheStore = cache
+        )
+        assertNull(switchRepo.sync())
+        assertNull(cache.load())
+    }
+
+    @Test
+    fun `sync preserves existing non-empty cache when incoming snapshot is empty`() = runBlocking {
+        val existing = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 37, AttendanceStatus.ABSENT)),
+            updatedAt = 1_700_000_100_000L
+        )
+        val creds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val cache = InMemoryAttendanceCacheStore(existing)
+        val repo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                FinalAttendanceSnapshot(items = emptyList(), updatedAt = 1_700_000_200_000L)
+            },
+            credentialsStore = creds,
+            cacheStore = cache,
+            clockMillis = { 1_700_000_200_000L }
+        )
+
+        val result = repo.sync()
+        assertEquals(existing, result)
+        assertEquals(existing, cache.load())
+    }
 }

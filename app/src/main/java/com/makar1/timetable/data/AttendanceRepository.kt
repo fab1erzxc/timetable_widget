@@ -36,7 +36,14 @@ class AttendanceRepository(
             val student = credentialsStore.finalStudent
             val password = credentialsStore.finalPassword
             val loaded = attendanceClient.fetchAttendance(student, password)
+            if (!credentialsStore.hasCredentials() || credentialsStore.finalStudent != student) {
+                return@withLock null
+            }
             val stamped = if (loaded.updatedAt > 0L) loaded else loaded.copy(updatedAt = clockMillis())
+            val existing = cacheStore.load()
+            if (stamped.items.isEmpty() && existing?.items?.isNotEmpty() == true) {
+                return@withLock existing
+            }
             cacheStore.save(stamped)
             stamped
         }

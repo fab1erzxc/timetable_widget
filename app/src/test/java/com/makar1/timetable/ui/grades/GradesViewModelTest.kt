@@ -467,4 +467,172 @@ class GradesViewModelTest {
         assertNull(vm.uiState.value.attendanceUpdatedAt)
         assertTrue(vm.uiState.value.attendanceByCourse.isEmpty())
     }
+
+    @Test
+    fun `reload clears stale attendanceAuthRequired only when adopting strictly newer cached attendance`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val gradesCache = InMemoryGradesCacheStore()
+        val attendanceCache = InMemoryAttendanceCacheStore()
+        val physCourse = CourseGrades(1L, "PHYS122", "PHYSICS-II")
+        var attendanceError: Exception? = null
+        var now = 1_700_000_000_000L
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ -> FinalGradesSnapshot(studentName = "ALI VELI", courses = listOf(physCourse)) },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                attendanceError?.let { throw it }
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 21, AttendanceStatus.PRESENT)),
+                    updatedAt = now
+                )
+            },
+            attendanceCacheStore = attendanceCache,
+            clockMillis = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.refresh()
+        assertFalse(vm.uiState.value.attendanceAuthRequired)
+
+        // Trigger AUTH_REQUIRED
+        attendanceError = FinalAttendanceParser.authRequiredException("Access Denied", 200)
+        vm.refresh()
+        assertTrue(vm.uiState.value.attendanceAuthRequired)
+
+        // reload() with same cached timestamp must NOT clear attendanceAuthRequired
+        vm.reload()
+        assertTrue(vm.uiState.value.attendanceAuthRequired)
+
+        // Background sync saves strictly newer attendance -> reload() adopts it and clears attendanceAuthRequired
+        attendanceCache.save(
+            FinalAttendanceSnapshot(
+                items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 25, AttendanceStatus.PRESENT)),
+                updatedAt = 1_700_000_500_000L
+            )
+        )
+        vm.reload()
+        assertFalse(vm.uiState.value.attendanceAuthRequired)
+        assertEquals(1_700_000_500_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 25% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+    }
+
+    @Test
+    fun `refresh skips attendance network call when grades sync fails with non-payment error while preserving cached attendance`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val physCourse = CourseGrades(1L, "PHYS122", "PHYSICS-II")
+        val existingAttendance = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 21, AttendanceStatus.PRESENT)),
+            updatedAt = 1_700_000_000_000L
+        )
+        val attendanceCache = InMemoryAttendanceCacheStore(existingAttendance)
+        var gradesError: Exception? = IOException("offline")
+        var attendanceCalls = 0
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ ->
+                gradesError?.let { throw it }
+                FinalGradesSnapshot(studentName = "ALI VELI", courses = listOf(physCourse))
+            },
+            credentialsStore = creds,
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                attendanceCalls++
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 30, AttendanceStatus.ABSENT)),
+                    updatedAt = 1_700_000_100_000L
+                )
+            },
+            attendanceCacheStore = attendanceCache,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Network error -> skips attendance fetch, keeps cached attendance
+        vm.refresh()
+        assertEquals(0, attendanceCalls)
+        assertEquals("offline", vm.uiState.value.errorMessage)
+        assertEquals(1_700_000_000_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 21% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+
+        // Bad credentials (non-payment ApiException) -> skips attendance fetch, keeps cached attendance
+        gradesError = ApiException("final-login", "Вход: неверный пароль", 400)
+        vm.refresh()
+        assertEquals(0, attendanceCalls)
+        assertEquals(1_700_000_000_000L, vm.uiState.value.attendanceUpdatedAt)
+
+        // Payment error -> still allows attendance refresh
+        gradesError = FinalGradesParser.paymentRequiredException()
+        vm.refresh()
+        assertEquals(1, attendanceCalls)
+        assertTrue(vm.uiState.value.isPaymentError)
+        assertEquals(1_700_000_100_000L, vm.uiState.value.attendanceUpdatedAt)
+    }
+
+    @Test
+    fun `refreshIfNeeded triggers one-shot silent attendance refresh for upgrading users with cached grades`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val physCourse = CourseGrades(1L, "PHYS122", "PHYSICS-II")
+        val cachedGrades = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.70",
+            courses = listOf(physCourse),
+            updatedAt = 1_700_000_000_000L
+        )
+
+        // 1. Success path: populates attendance without touching gradesClient
+        var gradesCalls = 0
+        var attendanceCalls = 0
+        val vm = GradesViewModel(
+            gradesClient = { _, _ ->
+                gradesCalls++
+                cachedGrades
+            },
+            credentialsStore = creds,
+            cacheStore = InMemoryGradesCacheStore(cachedGrades),
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                attendanceCalls++
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("PHYS122", "PHYSICS-II", 18, AttendanceStatus.PRESENT)),
+                    updatedAt = 1_700_000_200_000L
+                )
+            },
+            attendanceCacheStore = InMemoryAttendanceCacheStore(),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertNull(vm.uiState.value.attendanceSnapshot)
+        vm.refreshIfNeeded()
+        assertEquals(0, gradesCalls)
+        assertEquals(1, attendanceCalls)
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals(1_700_000_200_000L, vm.uiState.value.attendanceUpdatedAt)
+        assertEquals("Absence: 18% · Present", vm.uiState.value.attendanceFor(physCourse)?.displayText)
+
+        // Calling refreshIfNeeded again does not re-fetch
+        vm.refreshIfNeeded()
+        assertEquals(1, attendanceCalls)
+
+        // 2. Failure path: one-shot does not spam network on repeated tab switches
+        var failingCalls = 0
+        val failingVm = GradesViewModel(
+            gradesClient = { _, _ -> cachedGrades },
+            credentialsStore = creds,
+            cacheStore = InMemoryGradesCacheStore(cachedGrades),
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                failingCalls++
+                throw IOException("timeout")
+            },
+            attendanceCacheStore = InMemoryAttendanceCacheStore(),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        failingVm.refreshIfNeeded()
+        failingVm.refreshIfNeeded()
+        assertEquals(1, failingCalls)
+        assertNull(failingVm.uiState.value.errorMessage)
+        assertNull(failingVm.uiState.value.attendanceSnapshot)
+    }
 }

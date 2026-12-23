@@ -195,7 +195,7 @@ object GradeTermNormalizer {
         return isOptionalTemplateComponent(normalized) && !hasActiveScore(score)
     }
 
-    private fun foldKey(raw: String): String {
+    internal fun foldKey(raw: String): String {
         val preFolded = buildString(raw.length) {
             for (ch in raw) {
                 when (ch) {

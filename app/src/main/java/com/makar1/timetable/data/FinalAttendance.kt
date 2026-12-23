@@ -2,7 +2,6 @@ package com.makar1.timetable.data
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -133,6 +132,7 @@ object FinalAttendanceParser {
         "attendance status",
         "ders kodu",
         "devamsızlık",
+        "devamsizlik",
         "devam durumu"
     )
 
@@ -149,7 +149,6 @@ object FinalAttendanceParser {
     private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
     private val HTML_ENTITY_REGEX = Regex("""&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
-    private val COMBINING_MARKS_REGEX = Regex("""\p{Mn}+""")
 
     private val NAMED_ENTITIES = mapOf(
         "nbsp" to " ",
@@ -230,6 +229,10 @@ object FinalAttendanceParser {
             )
         }
 
+        if (items.isEmpty() && !hasMainTable) {
+            return AttendanceParseResult.InvalidFormat("My Courses attendance rows not found")
+        }
+
         return AttendanceParseResult.Success(
             FinalAttendanceSnapshot(
                 items = items,
@@ -276,27 +279,11 @@ object FinalAttendanceParser {
     }
 
     private fun parseStatus(raw: String): AttendanceStatus {
-        val folded = foldKey(raw)
+        val folded = GradeTermNormalizer.foldKey(raw)
         return when (folded) {
             "devamli", "present" -> AttendanceStatus.PRESENT
             "devamsiz", "absent" -> AttendanceStatus.ABSENT
             else -> AttendanceStatus.UNKNOWN
         }
-    }
-
-    private fun foldKey(raw: String): String {
-        val preFolded = buildString(raw.length) {
-            for (ch in raw) {
-                when (ch) {
-                    'İ', 'I', 'ı', 'i' -> append('i')
-                    else -> append(ch)
-                }
-            }
-        }
-        val decomposed = Normalizer.normalize(preFolded, Normalizer.Form.NFD)
-        return COMBINING_MARKS_REGEX.replace(decomposed, "")
-            .lowercase(Locale.ROOT)
-            .replace(WHITESPACE_REGEX, " ")
-            .trim()
     }
 }
