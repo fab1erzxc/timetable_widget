@@ -309,4 +309,81 @@ class CourseGradeCalculatorTest {
             java.util.Locale.setDefault(previousLocale)
         }
     }
+
+    @Test
+    fun `matches previously saved Turkish weights to standardized English components, excludes Extra Exam from presets, and auto-presets cleaned SOWO351 to 40-60`() {
+        val savedTurkish = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Vize", 30, treatAsUngraded = false),
+                ComponentWeightConfig("Kısa Sınav 1", 10, treatAsUngraded = false),
+                ComponentWeightConfig("Proje", 10, treatAsUngraded = true),
+                ComponentWeightConfig("Devam", 10, treatAsUngraded = false),
+                ComponentWeightConfig("Final", 40, treatAsUngraded = false)
+            ),
+            customTargetScore = 80.0
+        )
+        val standardizedCourse = CourseGrades(
+            id = 102L,
+            code = "MATH225",
+            title = "DIFFERENTIAL EQUATIONS",
+            items = listOf(
+                GradeItem("Midterm", "58"),
+                GradeItem("Quiz 1", "80"),
+                GradeItem("Project", "0"),
+                GradeItem("Attendance", "100"),
+                GradeItem("Final", null)
+            )
+        )
+
+        val restored = CourseGradeCalculator.buildInputs(standardizedCourse, savedTurkish)
+        assertEquals(listOf(30, 10, 10, 10, 40), restored.map { it.weightPercent })
+        assertEquals(listOf(false, false, true, false, false), restored.map { it.treatAsUngraded })
+
+        // Extra Exam (normalized from Ek Sınav) is excluded from regular preset weight distribution
+        val withActiveExtraExam = CourseGrades(
+            id = 103L,
+            code = "PHYS122",
+            title = "PHYSICS-II",
+            items = listOf(
+                GradeItem("Midterm", "50"),
+                GradeItem("Final", "40"),
+                GradeItem("Extra Exam", "85")
+            )
+        )
+        val extraExamInputs = CourseGradeCalculator.buildInputs(withActiveExtraExam, savedWeights = null)
+        assertEquals(listOf(40, 60, 0), extraExamInputs.map { it.weightPercent })
+
+        // Parsing raw SOWO351 with 9 broken "0" slots & empty Bütünleme triggers auto 40/60 preset
+        val studentJson = """{"success":true,"data":{"AdiSoyadi":"ALI VELI","OgrenciGano":3.77}}"""
+        val sowoJson = """
+            {
+              "success": true,
+              "data": [
+                {
+                  "Id": 1011143150,
+                  "OgretimYiliAdi": "2026-2027",
+                  "OgretimDonemiAdi": "Güz",
+                  "DersKodu": "SOWO351",
+                  "DersAdi": "CAREER PLANNING",
+                  "Vize1Adi": "Vize <br/> 100",
+                  "Vize2Adi": "0",
+                  "Vize3Adi": "0",
+                  "Vize4Adi": "0",
+                  "Vize5Adi": "0",
+                  "Vize6Adi": "0",
+                  "Vize7Adi": "0",
+                  "Vize8Adi": "0",
+                  "Vize9Adi": "0",
+                  "Vize10Adi": "0",
+                  "FinalAdi": "Final <br/> ",
+                  "ButunlemeAdi": "Bütünleme <br/> "
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedSowo = FinalGradesParser.parseSnapshot(studentJson, sowoJson).courses.single()
+        val autoPresetInputs = CourseGradeCalculator.buildInputs(parsedSowo, savedWeights = null)
+        assertEquals(listOf("Midterm", "Final"), autoPresetInputs.map { it.name })
+        assertEquals(listOf(40, 60), autoPresetInputs.map { it.weightPercent })
+    }
 }

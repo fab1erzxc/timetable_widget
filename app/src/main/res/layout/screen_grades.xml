@@ -59,7 +59,7 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
-    <!-- Summary card (GANO + semester + refresh) -->
+    <!-- Summary card (GPA + semester + refresh) -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/gradesSummaryCard"
         android:layout_width="match_parent"
@@ -139,7 +139,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="GANO"
+                        android:text="@string/grades_gpa_label"
                         android:textColor="@color/study"
                         android:textSize="10sp"
                         android:textStyle="bold" />

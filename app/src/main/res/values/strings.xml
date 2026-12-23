@@ -10,7 +10,8 @@
     <string name="tab_settings">Настройки</string>
     <string name="grades_placeholder_kicker">Учёба · Final SIS</string>
     <string name="grades_not_connected_title">Подключите Final SIS</string>
-    <string name="grades_not_connected_subtitle">Укажите номер студента и пароль СИС в Настройках, чтобы загружать GANO и оценки по курсам.</string>
+    <string name="grades_not_connected_subtitle">Укажите номер студента и пароль СИС в Настройках, чтобы загружать GPA и оценки по курсам.</string>
+    <string name="grades_gpa_label">GPA</string>
     <string name="action_open_settings">Открыть настройки</string>
     <string name="grades_refreshing">Обновление…</string>
     <string name="grades_empty_courses">Курсы не найдены</string>
