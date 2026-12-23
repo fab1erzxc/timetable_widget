@@ -1,11 +1,12 @@
 package com.makar1.timetable.ui.grades
 
+import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import androidx.core.content.ContextCompat
 import com.makar1.timetable.R
+import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.CourseGrades
-import com.makar1.timetable.data.FinalGradesSnapshot
 import com.makar1.timetable.data.GradeTermNormalizer
 import com.makar1.timetable.databinding.ItemGradeCourseBinding
 import com.makar1.timetable.databinding.ItemGradeRowBinding
@@ -67,7 +68,7 @@ class GradesScreen(
 
         renderSummary(state)
         renderError(state)
-        renderCourses(state.snapshot, state.isLoading, state.errorMessage != null)
+        renderCourses(state)
         calculatorDialog.render(state.calculator)
     }
 
@@ -98,6 +99,26 @@ class GradesScreen(
         }
         binding.gradesMetaText.text = metaParts.joinToString(" · ")
         binding.gradesMetaText.visibility = if (metaParts.isEmpty()) View.GONE else View.VISIBLE
+
+        val attendanceUpdatedAt = state.attendanceUpdatedAt
+        val attendanceMeta = when {
+            attendanceUpdatedAt != null && state.attendanceAuthRequired ->
+                context.getString(
+                    R.string.grades_attendance_updated_auth_required,
+                    EventFormat.formatTime(attendanceUpdatedAt)
+                )
+            attendanceUpdatedAt != null ->
+                context.getString(
+                    R.string.grades_attendance_updated,
+                    EventFormat.formatTime(attendanceUpdatedAt)
+                )
+            state.attendanceAuthRequired ->
+                context.getString(R.string.grades_attendance_auth_required)
+            else -> ""
+        }
+        binding.gradesAttendanceMetaText.text = attendanceMeta
+        binding.gradesAttendanceMetaText.visibility =
+            if (attendanceMeta.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun renderError(state: GradesUiState) {
@@ -117,18 +138,23 @@ class GradesScreen(
         binding.gradesErrorBody.text = message
     }
 
-    private fun renderCourses(snapshot: FinalGradesSnapshot?, isLoading: Boolean, hasError: Boolean) {
+    private fun renderCourses(state: GradesUiState) {
+        val snapshot = state.snapshot
         val container = binding.gradesCoursesContainer
         container.removeAllViews()
 
         val courses = snapshot?.courses.orEmpty()
         binding.gradesEmptyCourses.visibility =
-            if (snapshot != null && courses.isEmpty() && !isLoading && !hasError) View.VISIBLE else View.GONE
+            if (snapshot != null && courses.isEmpty() && !state.isLoading && state.errorMessage == null) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
 
         val inflater = LayoutInflater.from(container.context)
         for (course in courses) {
             val card = ItemGradeCourseBinding.inflate(inflater, container, false)
-            bindCourseCard(card, course, inflater)
+            bindCourseCard(card, course, state.attendanceFor(course), inflater)
             container.addView(card.root)
         }
     }
@@ -136,6 +162,7 @@ class GradesScreen(
     private fun bindCourseCard(
         card: ItemGradeCourseBinding,
         course: CourseGrades,
+        attendance: CourseAttendanceUi?,
         inflater: LayoutInflater
     ) {
         val context = card.root.context
@@ -148,6 +175,21 @@ class GradesScreen(
             card.courseLetterBadge.text = course.letterGrade
         } else {
             card.courseLetterBadge.visibility = View.GONE
+        }
+
+        if (attendance != null) {
+            val (fgRes, bgRes) = when (attendance.risk) {
+                AttendanceRisk.NORMAL -> R.color.sync to R.color.sync_soft
+                AttendanceRisk.WARNING -> R.color.work to R.color.work_soft
+                AttendanceRisk.ALERT -> R.color.error to R.color.error_soft
+            }
+            card.courseAttendancePill.visibility = View.VISIBLE
+            card.courseAttendancePill.text = attendance.displayText
+            card.courseAttendancePill.setTextColor(ContextCompat.getColor(context, fgRes))
+            card.courseAttendancePill.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(context, bgRes))
+        } else {
+            card.courseAttendancePill.visibility = View.GONE
         }
 
         card.gradeItemsContainer.removeAllViews()

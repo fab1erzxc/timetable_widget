@@ -54,7 +54,7 @@ data class FinalSchedule(
  *
  * The web SIS/ExtJS is not involved.
  */
-class FinalApi : FinalGradesClient {
+class FinalApi : FinalGradesClient, FinalAttendanceClient {
 
     companion object {
         private const val BASE = "https://sis.final.edu.tr"
@@ -216,6 +216,52 @@ class FinalApi : FinalGradesClient {
             }
             val coursesRaw = getRaw("/api/ogrenciders", student, password)
             FinalGradesParser.parseSnapshot(studentRaw, coursesRaw, System.currentTimeMillis())
+        }
+
+    override suspend fun fetchAttendance(student: String, password: String): FinalAttendanceSnapshot =
+        withContext(Dispatchers.IO) {
+            primeCookie()
+            val studentJson = try {
+                get("/api/ogrenci/", student, password)
+            } catch (e: ApiException) {
+                if (e.httpCode == 401 || e.httpCode == 403) {
+                    throw FinalAttendanceParser.authRequiredException("HTTP ${e.httpCode}", e.httpCode)
+                }
+                throw ApiException(e.code, "Вход: ${e.message}", e.httpCode)
+            }
+            if (!studentJson.optBoolean("success")) {
+                throw FinalAttendanceParser.authRequiredException(
+                    studentJson.optString("message", "не удалось войти в СИС"),
+                    401
+                )
+            }
+
+            val request = Request.Builder()
+                .url("$BASE/std18/Default.aspx")
+                .header("Authorization", Credentials.basic(student, password))
+                .header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+                .header("User-Agent", USER_AGENT)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val html = response.body?.string().orEmpty()
+                val finalUrl = response.request.url.toString()
+                when (
+                    val parsed = FinalAttendanceParser.parse(
+                        html = html,
+                        httpCode = response.code,
+                        finalUrl = finalUrl,
+                        updatedAt = System.currentTimeMillis(),
+                        source = AttendanceSource.BASIC_AUTH
+                    )
+                ) {
+                    is AttendanceParseResult.Success -> parsed.snapshot
+                    is AttendanceParseResult.AuthRequired ->
+                        throw FinalAttendanceParser.authRequiredException(parsed.reason, response.code)
+                    is AttendanceParseResult.InvalidFormat ->
+                        throw ApiException(FinalAttendanceParser.CODE_INVALID_FORMAT, parsed.reason, response.code)
+                }
+            }
         }
 
     /**

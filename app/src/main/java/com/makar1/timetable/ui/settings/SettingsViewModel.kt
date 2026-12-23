@@ -5,16 +5,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.AttendanceCacheStore
 import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ExamEntry
 import com.makar1.timetable.data.ExamRepository
 import com.makar1.timetable.data.ExamStore
 import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.GradesBaselineStore
+import com.makar1.timetable.data.GradesCacheStore
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryExamFileStorage
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.InMemoryGradesBaselineStore
+import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.IncomeCalculator
+import com.makar1.timetable.data.PrefsAttendanceCacheStore
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
+import com.makar1.timetable.data.PrefsGradesBaselineStore
+import com.makar1.timetable.data.PrefsGradesCacheStore
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.SonlinePlace
@@ -119,6 +128,9 @@ class SettingsViewModel(
     private val settings: SettingsPreferences,
     private val refreshScheduler: RefreshSchedulerClient,
     private val finalCredentials: FinalCredentialsStore = InMemoryFinalCredentialsStore(),
+    private val gradesCacheStore: GradesCacheStore = InMemoryGradesCacheStore(),
+    private val gradesBaselineStore: GradesBaselineStore = InMemoryGradesBaselineStore(),
+    private val attendanceCacheStore: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
     private val examStore: ExamStore = ExamRepository(InMemoryExamFileStorage()),
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val canScheduleExactAlarms: () -> Boolean = { true },
@@ -389,6 +401,7 @@ class SettingsViewModel(
 
     fun logoutFinal() {
         finalCredentials.clearFinal()
+        clearFinalAcademicCaches()
         _uiState.update {
             it.copy(
                 finalStudent = "",
@@ -489,10 +502,20 @@ class SettingsViewModel(
     }
 
     private fun persistFinalCredentials(student: String, password: String): Boolean {
-        val changed = finalCredentials.finalStudent != student || finalCredentials.finalPassword != password
+        val previousStudent = finalCredentials.finalStudent
+        val changed = previousStudent != student || finalCredentials.finalPassword != password
+        if (previousStudent.isNotBlank() && previousStudent != student) {
+            clearFinalAcademicCaches()
+        }
         finalCredentials.finalStudent = student
         finalCredentials.finalPassword = password
         return changed
+    }
+
+    private fun clearFinalAcademicCaches() {
+        gradesCacheStore.clear()
+        gradesBaselineStore.clear()
+        attendanceCacheStore.clear()
     }
 
     fun importStudyJson(jsonText: String) {
@@ -731,6 +754,7 @@ class SettingsViewModel(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val app = context.applicationContext
+                val prefs = AppPrefs(app)
                 val studyRepo = StudyScheduleRepository(app).apply { ensureSeeded() }
                 val scheduler = object : RefreshSchedulerClient {
                     override fun scheduleInterval(minutes: Long) = RefreshScheduler.schedule(app, minutes)
@@ -741,9 +765,12 @@ class SettingsViewModel(
                 return SettingsViewModel(
                     scheduleRepo = ScheduleRepository(app),
                     studySource = studyRepo,
-                    settings = AppPrefs(app),
+                    settings = prefs,
                     refreshScheduler = scheduler,
                     finalCredentials = PrefsFinalCredentialsStore(app),
+                    gradesCacheStore = PrefsGradesCacheStore(prefs),
+                    gradesBaselineStore = PrefsGradesBaselineStore(prefs),
+                    attendanceCacheStore = PrefsAttendanceCacheStore(prefs),
                     examStore = ExamRepository(app),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
                     canScheduleExactAlarms = { RefreshScheduler.canScheduleExactAlarms(app) }

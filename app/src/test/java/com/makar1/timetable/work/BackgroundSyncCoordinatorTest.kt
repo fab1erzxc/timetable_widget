@@ -192,4 +192,29 @@ class BackgroundSyncCoordinatorTest {
         assertEquals(snapshot, alarmSnapshot)
         assertEquals(listOf("hook", "alarms"), log)
     }
+
+    @Test
+    fun `runBackgroundRefresh runs silent attendance sync non-fatally after grades`() = runBlocking {
+        val log = mutableListOf<String>()
+        val freshSnapshot = WidgetSnapshot(date = "2026-12-18", updatedAt = 3000L, sonlineOk = true)
+
+        val coordinator = BackgroundSyncCoordinator(
+            refreshSchedule = {
+                log += "refresh"
+                freshSnapshot
+            },
+            publishWidget = { log += "publish" },
+            syncGradesSilently = { log += "grades" },
+            syncAttendanceSilently = {
+                log += "attendance"
+                throw IllegalStateException("std18 timeout")
+            },
+            rescheduleAlarms = { log += "alarms" }
+        )
+
+        val outcome = coordinator.runBackgroundRefresh()
+
+        assertTrue(outcome is BackgroundRefreshOutcome.Success)
+        assertEquals(listOf("refresh", "publish", "alarms", "grades", "attendance"), log)
+    }
 }
