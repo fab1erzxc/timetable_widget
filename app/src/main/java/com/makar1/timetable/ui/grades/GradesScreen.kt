@@ -6,13 +6,14 @@ import androidx.core.content.ContextCompat
 import com.makar1.timetable.R
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.FinalGradesSnapshot
+import com.makar1.timetable.data.GradeTermNormalizer
 import com.makar1.timetable.databinding.ItemGradeCourseBinding
 import com.makar1.timetable.databinding.ItemGradeRowBinding
 import com.makar1.timetable.databinding.ScreenGradesBinding
 import com.makar1.timetable.util.EventFormat
 
 /**
- * Renders the Final SIS Grades tab (connect prompt, GANO/semester summary,
+ * Renders the Final SIS Grades tab (connect prompt, GPA/semester summary,
  * payment/network error card, and deduplicated course grade cards).
  */
 class GradesScreen(
@@ -84,11 +85,13 @@ class GradesScreen(
         }
 
         binding.gradesGanoValue.text = snapshot?.gano ?: "—"
-        binding.gradesSemesterText.text = snapshot?.semesterLabel?.takeIf { it.isNotBlank() }
+        binding.gradesSemesterText.text = snapshot?.semesterLabel
+            ?.let(GradeTermNormalizer::normalizeSemesterLabel)
+            ?.takeIf { it.isNotBlank() }
             ?: if (state.isLoading) "Загрузка данных СИС…" else "Текущий семестр"
 
         val metaParts = buildList {
-            snapshot?.ganoEcts?.takeIf { it.isNotBlank() }?.let { add("AKTS: $it") }
+            snapshot?.ganoEcts?.takeIf { it.isNotBlank() }?.let { add("ECTS: $it") }
             snapshot?.updatedAt?.takeIf { it > 0L }?.let {
                 add("обновлено ${EventFormat.formatTime(it)}")
             }

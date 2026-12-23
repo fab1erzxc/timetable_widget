@@ -34,7 +34,7 @@ object GradeDiffDetector {
                         courseId = course.id,
                         courseCode = course.code,
                         courseTitle = course.title,
-                        label = item.name,
+                        label = GradeTermNormalizer.normalizeComponentName(item.name),
                         newScore = newScore,
                         previousScore = prevScore
                     )
@@ -61,10 +61,12 @@ object GradeDiffDetector {
     private fun keyItems(items: List<GradeItem>): List<Pair<String, GradeItem>> {
         if (items.isEmpty()) return emptyList()
         val seen = HashMap<String, Int>(items.size)
-        return items.map { item ->
-            val occ = seen[item.name] ?: 0
-            seen[item.name] = occ + 1
-            "${item.name}#$occ" to item
+        return items.mapNotNull { item ->
+            if (GradeTermNormalizer.shouldHideItem(item.name, item.score)) return@mapNotNull null
+            val canonical = GradeTermNormalizer.canonicalComponentKey(item.name)
+            val occ = seen[canonical] ?: 0
+            seen[canonical] = occ + 1
+            "$canonical#$occ" to item
         }
     }
 }

@@ -277,14 +277,12 @@ object CourseGradeCalculator {
 
     private fun isResitOrExtraComponent(name: String): Boolean {
         val normalized = normalizeName(name)
-        return normalized.contains("bütünleme") ||
-            normalized.contains("butunleme") ||
-            normalized.contains("ek sınav") ||
-            normalized.contains("ek sinav") ||
-            normalized.contains("resit") ||
+        return normalized.contains("resit") ||
+            normalized.contains("extra exam") ||
             normalized.contains("make-up") ||
             normalized.contains("makeup")
     }
 
-    private fun normalizeName(name: String): String = name.trim().lowercase(Locale.ROOT)
+    private fun normalizeName(name: String): String =
+        GradeTermNormalizer.canonicalComponentKey(name)
 }

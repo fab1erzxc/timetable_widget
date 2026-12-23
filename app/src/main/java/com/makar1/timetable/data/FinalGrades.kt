@@ -9,6 +9,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import java.text.Normalizer
 import java.util.Locale
 
 @Serializable
@@ -65,7 +66,9 @@ class PrefsGradesCacheStore(private val prefs: AppPrefs) : GradesCacheStore {
     override fun load(): FinalGradesSnapshot? {
         val raw = prefs.gradesCacheJson
         if (raw.isBlank()) return null
-        return runCatching { json.decodeFromString<FinalGradesSnapshot>(raw) }.getOrNull()
+        return runCatching { json.decodeFromString<FinalGradesSnapshot>(raw) }
+            .getOrNull()
+            ?.let(FinalGradesParser::normalizeSnapshot)
     }
 
     override fun save(snapshot: FinalGradesSnapshot) {
@@ -74,6 +77,138 @@ class PrefsGradesCacheStore(private val prefs: AppPrefs) : GradesCacheStore {
 
     override fun clear() {
         prefs.gradesCacheJson = ""
+    }
+}
+
+/**
+ * Deterministic normalizer mapping Final SIS Turkish/English academic terms
+ * (semesters and grade component names) into a single English vocabulary.
+ */
+object GradeTermNormalizer {
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
+    private val COMBINING_MARKS_REGEX = Regex("\\p{Mn}+")
+    private val NUMBERED_SUFFIX_REGEX = Regex("""^(.+?)(?:[\s\-_]+(\d+)|(\d+))$""")
+    private val OPTIONAL_MIDTERM_REGEX = Regex("""^Midterm ([2-9]|10)$""")
+
+    private val SEMESTER_MAP = mapOf(
+        "guz" to "Fall",
+        "guz donemi" to "Fall",
+        "fall" to "Fall",
+        "bahar" to "Spring",
+        "bahar donemi" to "Spring",
+        "spring" to "Spring",
+        "yaz" to "Summer",
+        "yaz okulu" to "Summer",
+        "yaz donemi" to "Summer",
+        "summer" to "Summer",
+        "summer school" to "Summer"
+    )
+
+    private val COMPONENT_MAP = mapOf(
+        "vize" to "Midterm",
+        "ara sinav" to "Midterm",
+        "arasinav" to "Midterm",
+        "midterm" to "Midterm",
+        "proje" to "Project",
+        "project" to "Project",
+        "butunleme" to "Resit",
+        "butunleme sinavi" to "Resit",
+        "resit" to "Resit",
+        "ek sinav" to "Extra Exam",
+        "eksinav" to "Extra Exam",
+        "extra exam" to "Extra Exam",
+        "extraexam" to "Extra Exam",
+        "kisa sinav" to "Quiz",
+        "kisasinav" to "Quiz",
+        "quiz" to "Quiz",
+        "odev" to "Assignment",
+        "assignment" to "Assignment",
+        "devam" to "Attendance",
+        "katilim" to "Attendance",
+        "derse katilim" to "Attendance",
+        "attendance" to "Attendance",
+        "uygulama" to "Lab",
+        "laboratuvar" to "Lab",
+        "lab" to "Lab",
+        "final" to "Final",
+        "final sinavi" to "Final",
+        "yariyil sonu" to "Final"
+    )
+
+    fun normalizeSemester(raw: String): String {
+        val cleaned = raw.trim().replace(WHITESPACE_REGEX, " ")
+        if (cleaned.isEmpty()) return ""
+        return SEMESTER_MAP[foldKey(cleaned)] ?: cleaned
+    }
+
+    fun normalizeSemesterLabel(label: String): String {
+        val cleaned = label.trim()
+        if (cleaned.isEmpty()) return ""
+        return cleaned.split("·").joinToString(" · ") { part ->
+            normalizeSemester(part)
+        }
+    }
+
+    fun normalizeComponentName(raw: String): String {
+        val cleaned = raw.trim().replace(WHITESPACE_REGEX, " ")
+        if (cleaned.isEmpty()) return ""
+
+        val folded = foldKey(cleaned).trimEnd('.')
+        COMPONENT_MAP[folded]?.let { return it }
+
+        val match = NUMBERED_SUFFIX_REGEX.matchEntire(folded)
+        if (match != null) {
+            val base = match.groupValues[1].trim().trimEnd('.')
+            val number = match.groupValues[2].ifEmpty { match.groupValues[3] }
+            COMPONENT_MAP[base]?.let { canonical ->
+                return "$canonical $number"
+            }
+        }
+        return cleaned
+    }
+
+    fun canonicalComponentKey(raw: String): String =
+        foldKey(normalizeComponentName(raw))
+
+    fun isBrokenSlotName(rawName: String): Boolean =
+        rawName.none { it.isLetter() }
+
+    fun isOptionalTemplateComponent(normalizedName: String): Boolean =
+        OPTIONAL_MIDTERM_REGEX.matches(normalizedName) ||
+            normalizedName == "Resit" ||
+            normalizedName.startsWith("Resit ") ||
+            normalizedName == "Extra Exam" ||
+            normalizedName.startsWith("Extra Exam ")
+
+    fun hasActiveScore(score: String?): Boolean {
+        val trimmed = score?.trim() ?: return false
+        if (trimmed.isEmpty() || trimmed == "-" || trimmed == "—") return false
+        val numeric = trimmed.replace(',', '.').toDoubleOrNull()
+        if (numeric != null) return numeric.isFinite() && numeric > 0.0
+        return true
+    }
+
+    fun shouldHideItem(rawName: String, score: String?): Boolean {
+        if (isBrokenSlotName(rawName)) return true
+        val normalized = normalizeComponentName(rawName)
+        return isOptionalTemplateComponent(normalized) && !hasActiveScore(score)
+    }
+
+    private fun foldKey(raw: String): String {
+        val preFolded = buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    'İ', 'I', 'ı', 'i' -> append('i')
+                    else -> append(ch)
+                }
+            }
+        }
+        val decomposed = Normalizer.normalize(preFolded, Normalizer.Form.NFD)
+        return COMBINING_MARKS_REGEX.replace(decomposed, "")
+            .lowercase(Locale.ROOT)
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
     }
 }
 
@@ -98,18 +233,48 @@ object FinalGradesParser {
         add("EkSinavAdi")
     }
 
+    private val BR_SPLIT_REGEX = Regex("<br\\s*/?>", RegexOption.IGNORE_CASE)
+
     fun parseGradeItem(raw: String?): GradeItem? {
         val text = sanitizeJsonText(raw).trim()
         if (text.isBlank()) return null
 
-        val parts = text.split("<br/>", limit = 2)
-        val name = parts[0].trim()
-        if (name.isBlank()) return null
+        val parts = text.split(BR_SPLIT_REGEX, limit = 2)
+        val rawName = parts[0].trim()
+        if (rawName.isBlank() || GradeTermNormalizer.isBrokenSlotName(rawName)) return null
 
+        val name = GradeTermNormalizer.normalizeComponentName(rawName)
         val score = parts.getOrNull(1)
             ?.let { sanitizeJsonText(it).trim() }
             ?.takeIf { it.isNotBlank() }
+        if (GradeTermNormalizer.isOptionalTemplateComponent(name) && !GradeTermNormalizer.hasActiveScore(score)) {
+            return null
+        }
         return GradeItem(name = name, score = score)
+    }
+
+    fun normalizeSnapshot(snapshot: FinalGradesSnapshot): FinalGradesSnapshot {
+        val normalizedCourses = snapshot.courses.map { course ->
+            val normalizedItems = course.items.mapNotNull { item ->
+                val rawName = item.name.trim()
+                if (rawName.isBlank() || GradeTermNormalizer.shouldHideItem(rawName, item.score)) {
+                    null
+                } else {
+                    item.copy(
+                        name = GradeTermNormalizer.normalizeComponentName(rawName),
+                        score = item.score?.trim()?.takeIf { it.isNotBlank() }
+                    )
+                }
+            }
+            course.copy(
+                semester = GradeTermNormalizer.normalizeSemester(course.semester),
+                items = normalizedItems
+            )
+        }
+        return snapshot.copy(
+            semesterLabel = GradeTermNormalizer.normalizeSemesterLabel(snapshot.semesterLabel),
+            courses = normalizedCourses
+        )
     }
 
     fun parseSnapshot(studentJson: String, coursesJson: String, updatedAt: Long = 0L): FinalGradesSnapshot {
@@ -168,7 +333,7 @@ object FinalGradesParser {
                 code = obj.stringOrNull("DersKodu").orEmpty(),
                 title = obj.stringOrNull("DersAdi").orEmpty(),
                 year = obj.stringOrNull("OgretimYiliAdi").orEmpty(),
-                semester = obj.stringOrNull("OgretimDonemiAdi").orEmpty(),
+                semester = GradeTermNormalizer.normalizeSemester(obj.stringOrNull("OgretimDonemiAdi").orEmpty()),
                 items = items,
                 letterGrade = obj.stringOrNull("HarfNotKarsilik")
             )
