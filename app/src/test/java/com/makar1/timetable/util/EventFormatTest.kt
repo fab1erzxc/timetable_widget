@@ -192,8 +192,26 @@ class EventFormatTest {
 
         assertEquals("1 экзамен", EventFormat.countsLabel(listOf(exam)))
         assertEquals("2 экзамена", EventFormat.countsLabel(listOf(exam, exam.copy(id = "e2"))))
-        assertEquals("1 экзамен · 1 смена", EventFormat.countsLabel(listOf(exam, work)))
-        assertEquals("1 экзамен · 1 пара", EventFormat.countsLabel(listOf(exam, lesson)))
+        assertEquals("1 экзамен · 1 запись", EventFormat.countsLabel(listOf(exam, work)))
+        assertEquals("1 экзамен · 1 занятие", EventFormat.countsLabel(listOf(exam, lesson)))
+        assertEquals(
+            "2 занятия · 3 записи",
+            EventFormat.countsLabel(
+                listOf(
+                    lesson,
+                    lesson.copy(id = "s2"),
+                    work,
+                    work.copy(id = "w2"),
+                    work.copy(id = "w3")
+                )
+            )
+        )
+        assertEquals(
+            "5 занятий · 5 записей",
+            EventFormat.countsLabel(
+                (1..5).map { lesson.copy(id = "s$it") } + (1..5).map { work.copy(id = "w$it") }
+            )
+        )
 
         assertEquals("1 экз.", EventFormat.countsCompact(listOf(exam)))
         assertEquals("1э · 1с", EventFormat.countsCompact(listOf(exam, work)))

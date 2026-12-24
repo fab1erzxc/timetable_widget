@@ -108,10 +108,15 @@ class SettingsViewModelTest {
         override var finalLastSync: Long = 0L,
         override var intervalMinutes: Long = 30L,
         override var showClientsInWidget: Boolean = true,
+        override var notificationsEnabled: Boolean = true,
         override var notifyWorkBookingChanges: Boolean = true,
         override var notifyWorkDeparture: Boolean = true,
         override var workDepartureLeadMinutes: Int = 20,
         override var notifyEveningPreview: Boolean = true,
+        override var notifyGrades: Boolean = true,
+        override var notifyAttendanceRisk: Boolean = true,
+        override var notifyExamReminders: Boolean = true,
+        override var examReminderLeadMinutes: Int = 60,
         override var eveningSleepMinutes: Int = 480,
         override var eveningMorningPrepMinutes: Int = 60,
         override var eveningWindDownMinutes: Int = 120,
@@ -129,6 +134,7 @@ class SettingsViewModelTest {
         var midnightCalls = 0
         var workDepartureCalls = 0
         var eveningPreviewCalls = 0
+        var examReminderCalls = 0
         override fun scheduleInterval(minutes: Long) {
             scheduledIntervals += minutes
         }
@@ -140,6 +146,9 @@ class SettingsViewModelTest {
         }
         override fun scheduleEveningPreview() {
             eveningPreviewCalls++
+        }
+        override fun scheduleExamReminder() {
+            examReminderCalls++
         }
     }
 
@@ -855,5 +864,344 @@ class SettingsViewModelTest {
         assertNull(gradesCache.load())
         assertNull(gradesBaseline.load())
         assertNull(attendanceCache.load())
+    }
+
+    @Test
+    fun `master notification toggle preserves child toggles, reschedules alarms, and gates permission prompts`() = runBlocking {
+        val prefs = FakeSettingsPreferences(
+            notificationsEnabled = true,
+            notifyWorkBookingChanges = true,
+            notifyWorkDeparture = true,
+            notifyEveningPreview = false,
+            notifyGrades = true
+        )
+        val scheduler = FakeScheduler()
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        val initial = vm.uiState.value
+        assertTrue(initial.notificationsEnabled)
+        assertTrue(initial.effectiveNotifyWorkBookingChanges)
+        assertTrue(initial.effectiveNotifyWorkDeparture)
+        assertFalse(initial.effectiveNotifyEveningPreview)
+        assertTrue(initial.effectiveNotifyGrades)
+
+        // Turning master OFF disables all effective channels, preserves child toggles, cancels notification alarms.
+        vm.setNotificationsEnabled(false)
+        val muted = vm.uiState.value
+        assertFalse(prefs.notificationsEnabled)
+        assertFalse(muted.notificationsEnabled)
+        assertTrue(prefs.notifyWorkBookingChanges)
+        assertTrue(prefs.notifyWorkDeparture)
+        assertFalse(prefs.notifyEveningPreview)
+        assertTrue(prefs.notifyGrades)
+        assertTrue(muted.notifyWorkBookingChanges)
+        assertTrue(muted.notifyWorkDeparture)
+        assertFalse(muted.notifyEveningPreview)
+        assertTrue(muted.notifyGrades)
+        assertFalse(muted.effectiveNotifyWorkBookingChanges)
+        assertFalse(muted.effectiveNotifyWorkDeparture)
+        assertFalse(muted.effectiveNotifyEveningPreview)
+        assertFalse(muted.effectiveNotifyGrades)
+        assertEquals(1, scheduler.workDepartureCalls)
+        assertEquals(1, scheduler.eveningPreviewCalls)
+        assertEquals(0, scheduler.midnightCalls)
+        assertTrue(events.isEmpty())
+
+        // Toggling a child while master is OFF must not request notification permission.
+        vm.setNotifyGrades(false)
+        vm.setNotifyGrades(true)
+        assertTrue(events.isEmpty())
+
+        // Turning master back ON restores preserved child states, re-arms alarms, and requests permission.
+        vm.setNotificationsEnabled(true)
+        val restored = vm.uiState.value
+        assertTrue(prefs.notificationsEnabled)
+        assertTrue(restored.notificationsEnabled)
+        assertTrue(restored.effectiveNotifyWorkBookingChanges)
+        assertTrue(restored.effectiveNotifyWorkDeparture)
+        assertFalse(restored.effectiveNotifyEveningPreview)
+        assertTrue(restored.effectiveNotifyGrades)
+        assertEquals(2, scheduler.workDepartureCalls)
+        assertEquals(2, scheduler.eveningPreviewCalls)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `grades notification toggle persists independently without affecting other channels`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notificationsEnabled = true, notifyGrades = true)
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyGrades)
+        assertTrue(vm.uiState.value.effectiveNotifyGrades)
+
+        vm.setNotifyGrades(false)
+        assertFalse(prefs.notifyGrades)
+        assertFalse(vm.uiState.value.notifyGrades)
+        assertFalse(vm.uiState.value.effectiveNotifyGrades)
+        assertTrue(vm.uiState.value.effectiveNotifyWorkBookingChanges)
+        assertTrue(vm.uiState.value.effectiveNotifyWorkDeparture)
+        assertTrue(vm.uiState.value.effectiveNotifyEveningPreview)
+        assertTrue(events.isEmpty())
+
+        vm.setNotifyGrades(true)
+        assertTrue(prefs.notifyGrades)
+        assertTrue(vm.uiState.value.notifyGrades)
+        assertTrue(vm.uiState.value.effectiveNotifyGrades)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `exam reminder toggle and lead minutes validate, persist, respect master toggle, and reschedule`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notifyExamReminders = true, examReminderLeadMinutes = 60)
+        val scheduler = FakeScheduler()
+        var exactGranted = false
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            canScheduleExactAlarms = { exactGranted },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyExamReminders)
+        assertTrue(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(60, vm.uiState.value.examReminderLeadMinutes)
+
+        // Invalid lead times rejected without saving or rescheduling.
+        vm.updateExamReminderLeadMinutes("10")
+        vm.updateExamReminderLeadMinutes("200")
+        vm.updateExamReminderLeadMinutes("abc")
+        assertEquals(60, prefs.examReminderLeadMinutes)
+        assertEquals(0, scheduler.examReminderCalls)
+
+        // Valid lead time persisted and reschedules exam reminder alarm.
+        vm.updateExamReminderLeadMinutes("90")
+        assertEquals(90, prefs.examReminderLeadMinutes)
+        assertEquals(90, vm.uiState.value.examReminderLeadMinutes)
+        assertEquals(1, scheduler.examReminderCalls)
+
+        // Toggling off cancels/reschedules without permission prompt; toggling on prompts.
+        vm.setNotifyExamReminders(false)
+        assertFalse(prefs.notifyExamReminders)
+        assertFalse(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(2, scheduler.examReminderCalls)
+        assertFalse(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        vm.setNotifyExamReminders(true)
+        assertTrue(prefs.notifyExamReminders)
+        assertTrue(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(3, scheduler.examReminderCalls)
+        assertTrue(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        // Master OFF silences effective exam reminders while preserving toggle and rescheduling.
+        vm.setNotificationsEnabled(false)
+        assertTrue(prefs.notifyExamReminders)
+        assertFalse(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(4, scheduler.examReminderCalls)
+
+        // Granting exact alarm permission and resuming re-arms exam reminder alarm.
+        exactGranted = true
+        vm.onResume()
+        assertEquals(5, scheduler.examReminderCalls)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `updateExam edits exam in place preserving id, reschedules alarms, and emits ExamsChanged`() = runBlocking {
+        val prefs = FakeSettingsPreferences()
+        val scheduler = FakeScheduler()
+        val examStore = ExamRepository(InMemoryExamFileStorage())
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            examStore = examStore,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        val added = vm.addExam(
+            ExamDraft(
+                date = "2027-01-20",
+                start = "14:00",
+                end = "16:00",
+                courseCode = "CS201",
+                title = "Algorithms",
+                room = "CR120"
+            )
+        )
+        assertTrue(added)
+        val originalId = vm.uiState.value.exams.single().id
+        assertEquals(1, scheduler.examReminderCalls)
+
+        // Invalid edit rejected without mutating exam or rescheduling.
+        val invalidEdit = vm.updateExam(
+            originalId,
+            ExamDraft(
+                date = "bad-date",
+                start = "15:00",
+                end = "17:00",
+                courseCode = "CS201",
+                title = "Algorithms",
+                room = "B105"
+            )
+        )
+        assertFalse(invalidEdit)
+        assertEquals("2027-01-20", vm.uiState.value.exams.single().date)
+        assertEquals(1, scheduler.examReminderCalls)
+
+        // Valid edit updates in place with same id and reschedules alarms.
+        events.clear()
+        val edited = vm.updateExam(
+            originalId,
+            ExamDraft(
+                date = "2027-01-22",
+                start = "10:30",
+                end = "12:30",
+                courseCode = "CS201",
+                title = "Algorithms Final",
+                room = "A301"
+            )
+        )
+        assertTrue(edited)
+        val updatedExam = vm.uiState.value.exams.single()
+        assertEquals(originalId, updatedExam.id)
+        assertEquals("2027-01-22", updatedExam.date)
+        assertEquals("10:30", updatedExam.start)
+        assertEquals("12:30", updatedExam.end)
+        assertEquals("Algorithms Final", updatedExam.title)
+        assertEquals("A301", updatedExam.room)
+        assertEquals(2, scheduler.examReminderCalls)
+        assertTrue(events.contains(SettingsUiEvent.ExamsChanged))
+
+        // Delete cancels/reschedules exam reminder alarm.
+        vm.deleteExam(originalId)
+        assertTrue(vm.uiState.value.exams.isEmpty())
+        assertEquals(3, scheduler.examReminderCalls)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `attendance risk notification toggle persists independently, is governed by master toggle, and logout clears attendance baseline`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notificationsEnabled = true, notifyAttendanceRisk = true)
+        val finalCreds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val attendanceBaseline = com.makar1.timetable.data.InMemoryAttendanceBaselineStore(
+            com.makar1.timetable.data.AttendanceBaseline(
+                studentLogin = "2503070080",
+                snapshot = com.makar1.timetable.data.FinalAttendanceSnapshot(updatedAt = 123L)
+            )
+        )
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            finalCredentials = finalCreds,
+            attendanceBaselineStore = attendanceBaseline,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyAttendanceRisk)
+        assertTrue(vm.uiState.value.effectiveNotifyAttendanceRisk)
+
+        vm.setNotifyAttendanceRisk(false)
+        assertFalse(prefs.notifyAttendanceRisk)
+        assertFalse(vm.uiState.value.notifyAttendanceRisk)
+        assertFalse(vm.uiState.value.effectiveNotifyAttendanceRisk)
+        assertTrue(vm.uiState.value.effectiveNotifyGrades)
+        assertTrue(events.isEmpty())
+
+        vm.setNotifyAttendanceRisk(true)
+        assertTrue(prefs.notifyAttendanceRisk)
+        assertTrue(vm.uiState.value.notifyAttendanceRisk)
+        assertTrue(vm.uiState.value.effectiveNotifyAttendanceRisk)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        // Master OFF overrides effective state while preserving child value
+        vm.setNotificationsEnabled(false)
+        assertTrue(vm.uiState.value.notifyAttendanceRisk)
+        assertFalse(vm.uiState.value.effectiveNotifyAttendanceRisk)
+
+        // Final logout clears attendance baseline too
+        vm.logoutFinal()
+        assertNull(attendanceBaseline.load())
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `updateEveningPreviewSettings publishes widget on valid save and skips publish on invalid input`() = runBlocking {
+        val prefs = FakeSettingsPreferences()
+        val scheduler = FakeScheduler()
+        var publishCalls = 0
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            widgetPublisher = WidgetPublisher { publishCalls++ },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Invalid sleep settings must not publish widget.
+        vm.updateEveningPreviewSettings("2", "60", "2", "22:00")
+        assertEquals(0, publishCalls)
+
+        // Valid sleep settings save, reschedule evening preview, and immediately publish widget.
+        vm.updateEveningPreviewSettings("7.5", "45", "1.5", "22:30")
+        assertEquals(1, scheduler.eveningPreviewCalls)
+        assertEquals(1, publishCalls)
     }
 }

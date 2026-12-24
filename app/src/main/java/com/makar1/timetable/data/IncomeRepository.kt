@@ -7,11 +7,68 @@ import java.io.File
 import java.time.LocalDate
 
 @Serializable
+data class FetchedDateRange(
+    val from: String,
+    val to: String
+) {
+    fun fromDate(): LocalDate? = runCatching { LocalDate.parse(from) }.getOrNull()
+    fun toDate(): LocalDate? = runCatching { LocalDate.parse(to) }.getOrNull()
+}
+
+@Serializable
 data class IncomeHistoryCache(
     val currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL,
     val days: Map<String, List<ScheduleEvent>> = emptyMap(),
-    val updatedAt: Long = 0L
-)
+    val updatedAt: Long = 0L,
+    val fetchedRanges: List<FetchedDateRange> = emptyList()
+) {
+    fun isRangeCovered(from: LocalDate, to: LocalDate): Boolean {
+        if (to.isBefore(from) || fetchedRanges.isEmpty()) return false
+        return mergeDateRanges(fetchedRanges).any { (rFrom, rTo) ->
+            !rFrom.isAfter(from) && !rTo.isBefore(to)
+        }
+    }
+
+    companion object {
+        fun mergeFetchedRanges(
+            existing: List<FetchedDateRange>,
+            newFrom: LocalDate,
+            newTo: LocalDate
+        ): List<FetchedDateRange> {
+            val combined = existing + FetchedDateRange(newFrom.toString(), newTo.toString())
+            return mergeDateRanges(combined).map { (from, to) ->
+                FetchedDateRange(from.toString(), to.toString())
+            }
+        }
+
+        private fun mergeDateRanges(ranges: List<FetchedDateRange>): List<Pair<LocalDate, LocalDate>> {
+            val valid = ranges.mapNotNull { range ->
+                val f = range.fromDate() ?: return@mapNotNull null
+                val t = range.toDate() ?: return@mapNotNull null
+                if (t.isBefore(f)) null else f to t
+            }.sortedBy { it.first }
+            if (valid.isEmpty()) return emptyList()
+
+            val merged = ArrayList<Pair<LocalDate, LocalDate>>(valid.size)
+            var curFrom = valid[0].first
+            var curTo = valid[0].second
+            for (i in 1 until valid.size) {
+                val (nextFrom, nextTo) = valid[i]
+                if (!nextFrom.isAfter(curTo.plusDays(1))) {
+                    if (nextTo.isAfter(curTo)) {
+                        curTo = nextTo
+                    }
+                } else {
+                    merged += curFrom to curTo
+                    curFrom = nextFrom
+                    curTo = nextTo
+                }
+            }
+            merged += curFrom to curTo
+            return merged
+        }
+    }
+}
 
 interface IncomeHistoryStore {
     fun load(): IncomeHistoryCache
@@ -61,7 +118,9 @@ data class IncomePeriodData(
     val currencySymbol: String,
     val updatedAt: Long,
     val fromCache: Boolean,
-    val errorMessage: String?
+    val errorMessage: String?,
+    val previousPeriodEvents: List<ScheduleEvent> = emptyList(),
+    val isPreviousPeriodFetched: Boolean = false
 )
 
 /**
@@ -83,17 +142,23 @@ class IncomeRepository(
 
     fun readCachedPeriod(period: IncomePeriod): IncomePeriodData {
         val cache = historyStore.load()
+        val prevPeriod = period.previous()
         val currency = resolveCurrency(cache)
         return IncomePeriodData(
             events = collectPeriodEvents(cache.days, period),
             currencySymbol = currency,
             updatedAt = cache.updatedAt,
             fromCache = true,
-            errorMessage = null
+            errorMessage = null,
+            previousPeriodEvents = collectPeriodEvents(cache.days, prevPeriod),
+            isPreviousPeriodFetched = cache.isRangeCovered(prevPeriod.from, prevPeriod.to)
         )
     }
 
-    suspend fun refreshPeriod(period: IncomePeriod): IncomePeriodData {
+    suspend fun refreshPeriod(
+        period: IncomePeriod,
+        today: LocalDate = LocalDate.now()
+    ): IncomePeriodData {
         if (!workSource.isLoggedIn()) {
             return IncomePeriodData(
                 events = emptyList(),
@@ -104,11 +169,18 @@ class IncomeRepository(
             )
         }
 
-        return when (val result = workSource.fetchRange(period.from, period.to)) {
+        val previous = historyStore.load()
+        val prevPeriod = period.previous()
+        val needsPrevFetch = !previous.isRangeCovered(prevPeriod.from, prevPeriod.to) ||
+            !prevPeriod.to.isBefore(today)
+        val fetchFrom = if (needsPrevFetch) prevPeriod.from else period.from
+        val fetchTo = period.to
+
+        return when (val result = workSource.fetchRange(fetchFrom, fetchTo)) {
             is WorkFetchResult.Success -> {
-                val previous = historyStore.load()
                 val updatedDays = LinkedHashMap(previous.days)
-                for (day in period.days()) {
+                var day = fetchFrom
+                while (!day.isAfter(fetchTo)) {
                     val key = day.toString()
                     val dayEvents = result.byDay[day].orEmpty()
                     if (dayEvents.isEmpty()) {
@@ -116,25 +188,33 @@ class IncomeRepository(
                     } else {
                         updatedDays[key] = dayEvents
                     }
+                    day = day.plusDays(1)
                 }
 
+                val updatedRanges = IncomeHistoryCache.mergeFetchedRanges(
+                    existing = previous.fetchedRanges,
+                    newFrom = fetchFrom,
+                    newTo = fetchTo
+                )
                 val currency = workSource.currencySymbol()
                     .ifBlank { previous.currencySymbol }
                     .ifBlank { IncomeCalculator.DEFAULT_CURRENCY_SYMBOL }
                 val updatedAt = clockMillis()
-                historyStore.save(
-                    IncomeHistoryCache(
-                        currencySymbol = currency,
-                        days = updatedDays,
-                        updatedAt = updatedAt
-                    )
+                val updatedCache = IncomeHistoryCache(
+                    currencySymbol = currency,
+                    days = updatedDays,
+                    updatedAt = updatedAt,
+                    fetchedRanges = updatedRanges
                 )
+                historyStore.save(updatedCache)
                 IncomePeriodData(
                     events = collectPeriodEvents(updatedDays, period),
                     currencySymbol = currency,
                     updatedAt = updatedAt,
                     fromCache = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    previousPeriodEvents = collectPeriodEvents(updatedDays, prevPeriod),
+                    isPreviousPeriodFetched = updatedCache.isRangeCovered(prevPeriod.from, prevPeriod.to)
                 )
             }
             is WorkFetchResult.Failure -> {
@@ -144,7 +224,9 @@ class IncomeRepository(
                     currencySymbol = resolveCurrency(cache),
                     updatedAt = cache.updatedAt,
                     fromCache = true,
-                    errorMessage = result.message
+                    errorMessage = result.message,
+                    previousPeriodEvents = collectPeriodEvents(cache.days, prevPeriod),
+                    isPreviousPeriodFetched = cache.isRangeCovered(prevPeriod.from, prevPeriod.to)
                 )
             }
         }

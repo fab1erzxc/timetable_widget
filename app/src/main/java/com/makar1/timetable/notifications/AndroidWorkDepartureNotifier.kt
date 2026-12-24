@@ -58,8 +58,9 @@ class AndroidWorkDepartureNotifier(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "work_reminders"
-        private const val REQUEST_CODE_OPEN_SCHEDULE = 2003
-        private val notificationCounter = AtomicInteger(40_000)
+        internal const val REQUEST_CODE_OPEN_SCHEDULE = 2003
+        internal const val NOTIFICATION_ID_BASE = 40_000
+        private val notificationCounter = AtomicInteger(NOTIFICATION_ID_BASE)
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
 
         private fun nextNotificationId(): Int = notificationCounter.incrementAndGet()

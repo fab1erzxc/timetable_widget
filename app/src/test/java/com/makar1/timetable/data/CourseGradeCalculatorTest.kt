@@ -386,4 +386,156 @@ class CourseGradeCalculatorTest {
         assertEquals(listOf("Midterm", "Final"), autoPresetInputs.map { it.name })
         assertEquals(listOf(40, 60), autoPresetInputs.map { it.weightPercent })
     }
+
+    @Test
+    fun `cardGoalSummary returns null without explicitly saved weights or when weights are invalid`() {
+        val twoComponentCourse = CourseGrades(
+            id = 1L,
+            code = "AINE301",
+            title = "AI",
+            items = listOf(GradeItem("Midterm", "80"), GradeItem("Final", null))
+        )
+
+        // Never leaks unconfirmed 40/60 auto-preset onto the course card
+        assertNull(CourseGradeCalculator.cardGoalSummary(twoComponentCourse, savedWeights = null))
+        assertNull(
+            CourseGradeCalculator.cardGoalSummary(
+                twoComponentCourse,
+                savedWeights = CourseWeightsConfig(components = emptyList(), customTargetScore = 85.0)
+            )
+        )
+
+        // Invalid saved weights (sum != 100) do not render a misleading card goal
+        val invalidSaved = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 40),
+                ComponentWeightConfig("Final", 50)
+            )
+        )
+        assertNull(CourseGradeCalculator.cardGoalSummary(twoComponentCourse, invalidSaved))
+    }
+
+    @Test
+    fun `cardGoalSummary formats achievable, secured, unreachable, custom target, and completed summaries`() {
+        val weights4060 = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 40),
+                ComponentWeightConfig("Final", 60)
+            )
+        )
+
+        // Achievable highest letter (A): Midterm 99 * 0.4 = 39.6 -> (90 - 39.6) / 0.6 = 84.0 on Final
+        val courseForA = CourseGrades(
+            id = 10L,
+            code = "CS101",
+            title = "Intro",
+            items = listOf(GradeItem("Midterm", "99"), GradeItem("Final", null))
+        )
+        assertEquals(
+            CourseCardGoalSummary("Для A нужно 84 на Final", CourseCardGoalTone.ACHIEVABLE),
+            CourseGradeCalculator.cardGoalSummary(courseForA, weights4060)
+        )
+
+        // Highest achievable letter when A and A- are unreachable: Midterm 60 -> B+ needs 93.4 on Final
+        val courseForBPlus = CourseGrades(
+            id = 11L,
+            code = "CS102",
+            title = "Algorithms",
+            items = listOf(GradeItem("Midterm", "60"), GradeItem("Final", null))
+        )
+        assertEquals(
+            CourseCardGoalSummary("Для B+ нужно 93.4 на Final", CourseCardGoalTone.ACHIEVABLE),
+            CourseGradeCalculator.cardGoalSummary(courseForBPlus, weights4060)
+        )
+
+        // Custom target takes priority over default letter targets (achievable, secured, unreachable)
+        assertEquals(
+            CourseCardGoalSummary("Для цели 72 нужно 80 на Final", CourseCardGoalTone.ACHIEVABLE),
+            CourseGradeCalculator.cardGoalSummary(courseForBPlus, weights4060.copy(customTargetScore = 72.0))
+        )
+        assertEquals(
+            CourseCardGoalSummary("Цель 95 недостижима", CourseCardGoalTone.UNREACHABLE),
+            CourseGradeCalculator.cardGoalSummary(courseForBPlus, weights4060.copy(customTargetScore = 95.0))
+        )
+
+        // Secured target: Midterm 100 (50%) + Quiz 100 (40%) = 90 earned -> A is already guaranteed
+        val securedCourse = CourseGrades(
+            id = 12L,
+            code = "CS103",
+            title = "Logic",
+            items = listOf(
+                GradeItem("Midterm", "100"),
+                GradeItem("Quiz", "100"),
+                GradeItem("Final", null)
+            )
+        )
+        val securedWeights = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 50),
+                ComponentWeightConfig("Quiz", 40),
+                ComponentWeightConfig("Final", 10)
+            )
+        )
+        assertEquals(
+            CourseCardGoalSummary("A гарантирована", CourseCardGoalTone.SECURED),
+            CourseGradeCalculator.cardGoalSummary(securedCourse, securedWeights)
+        )
+        assertEquals(
+            CourseCardGoalSummary("Цель 85 (A-) гарантирована", CourseCardGoalTone.SECURED),
+            CourseGradeCalculator.cardGoalSummary(securedCourse, securedWeights.copy(customTargetScore = 85.0))
+        )
+
+        // Multiple remaining components use average phrasing
+        val multiRemainingCourse = CourseGrades(
+            id = 13L,
+            code = "PHYS122",
+            title = "Physics",
+            items = listOf(
+                GradeItem("Midterm", "80"),
+                GradeItem("Activity", "0"),
+                GradeItem("Final", null)
+            )
+        )
+        val multiWeights = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 30),
+                ComponentWeightConfig("Activity", 20, treatAsUngraded = true),
+                ComponentWeightConfig("Final", 50)
+            )
+        )
+        assertEquals(
+            CourseCardGoalSummary("Для A нужно 94.3 в среднем по оставшимся", CourseCardGoalTone.ACHIEVABLE),
+            CourseGradeCalculator.cardGoalSummary(multiRemainingCourse, multiWeights)
+        )
+
+        // All targets unreachable (even D): Midterm 0 (60%) -> max possible 40 < 50 (D)
+        val hopelessCourse = CourseGrades(
+            id = 14L,
+            code = "MATH201",
+            title = "Calculus",
+            items = listOf(GradeItem("Midterm", "0"), GradeItem("Final", null))
+        )
+        val weights6040 = CourseWeightsConfig(
+            components = listOf(
+                ComponentWeightConfig("Midterm", 60),
+                ComponentWeightConfig("Final", 40)
+            )
+        )
+        assertEquals(
+            CourseCardGoalSummary("Цель D недостижима", CourseCardGoalTone.UNREACHABLE),
+            CourseGradeCalculator.cardGoalSummary(hopelessCourse, weights6040)
+        )
+
+        // Completed course shows final score and FIU letter
+        val completedCourse = CourseGrades(
+            id = 15L,
+            code = "ENG101",
+            title = "English",
+            items = listOf(GradeItem("Midterm", "80"), GradeItem("Final", "90"))
+        )
+        assertEquals(
+            CourseCardGoalSummary("Итог: 86 (A-)", CourseCardGoalTone.COMPLETED),
+            CourseGradeCalculator.cardGoalSummary(completedCourse, weights4060)
+        )
+    }
 }

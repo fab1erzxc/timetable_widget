@@ -14,11 +14,14 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.EveningSleepPreview
+import com.makar1.timetable.data.ExamReminder
 import com.makar1.timetable.data.ScheduleNotificationPlanner
 import com.makar1.timetable.data.ScheduleRepository
+import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
-import com.makar1.timetable.data.WorkDepartureSettings
+import com.makar1.timetable.data.WorkDepartureReminder
 import com.makar1.timetable.util.TimeUtils
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
@@ -29,12 +32,15 @@ object RefreshScheduler {
     private const val MIDNIGHT_REQUEST_CODE = 1001
     private const val WORK_DEPARTURE_REQUEST_CODE = 1002
     private const val EVENING_PREVIEW_REQUEST_CODE = 1003
+    private const val EXAM_REMINDER_REQUEST_CODE = 1004
     internal const val ACTION_MIDNIGHT = "com.makar1.timetable.action.MIDNIGHT_REFRESH"
     internal const val ACTION_WORK_DEPARTURE = "com.makar1.timetable.action.WORK_DEPARTURE_REMINDER"
     internal const val ACTION_EVENING_PREVIEW = "com.makar1.timetable.action.EVENING_PREVIEW"
+    internal const val ACTION_EXAM_REMINDER = "com.makar1.timetable.action.EXAM_REMINDER"
     internal const val EXTRA_EVENT_ID = "extra_event_id"
     internal const val EXTRA_TITLE = "extra_title"
     internal const val EXTRA_CLIENT = "extra_client"
+    internal const val EXTRA_ROOM = "extra_room"
     internal const val EXTRA_START = "extra_start"
     internal const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
     internal const val EXTRA_TARGET_DATE = "extra_target_date"
@@ -79,6 +85,7 @@ object RefreshScheduler {
         scheduleMidnight(app, effectiveSnapshot?.timezone)
         scheduleWorkDeparture(app, effectiveSnapshot)
         scheduleEveningPreview(app, effectiveSnapshot)
+        scheduleExamReminder(app, effectiveSnapshot)
     }
 
     /**
@@ -101,6 +108,72 @@ object RefreshScheduler {
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
     }
 
+    internal data class AlarmSchedulePlan(
+        val midnightTriggerAtMillis: Long,
+        val workDeparture: WorkDepartureReminder?,
+        val eveningPreview: EveningSleepPreview?,
+        val examReminder: ExamReminder? = null
+    )
+
+    internal fun planAllAlarms(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        lastWorkDepartureNotifiedKey: String = "",
+        lastEveningPreviewNotifiedDate: String = "",
+        notifiedExamReminderKeys: Set<String> = emptySet()
+    ): AlarmSchedulePlan = AlarmSchedulePlan(
+        midnightTriggerAtMillis = nextMidnightMillis(now),
+        workDeparture = planWorkDeparture(snapshot, prefs, now, lastWorkDepartureNotifiedKey),
+        eveningPreview = planEveningPreview(snapshot, prefs, now, lastEveningPreviewNotifiedDate),
+        examReminder = planExamReminder(snapshot, prefs, now, notifiedExamReminderKeys)
+    )
+
+    internal fun planExamReminder(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        notifiedKeys: Set<String>
+    ): ExamReminder? {
+        if (snapshot == null || !prefs.effectiveNotifyExamReminders) return null
+        return ScheduleNotificationPlanner.nextExamReminder(
+            snapshot = snapshot,
+            settings = prefs.examReminderSettings(),
+            now = now,
+            notifiedKeys = notifiedKeys
+        )
+    }
+
+    internal fun planWorkDeparture(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        lastNotifiedKey: String
+    ): WorkDepartureReminder? {
+        if (snapshot == null || !prefs.effectiveNotifyWorkDeparture) return null
+        return ScheduleNotificationPlanner.nextWorkDeparture(
+            snapshot = snapshot,
+            settings = prefs.workDepartureSettings(),
+            now = now,
+            lastNotifiedKey = lastNotifiedKey
+        )
+    }
+
+    internal fun planEveningPreview(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        lastNotifiedDate: String
+    ): EveningSleepPreview? {
+        if (snapshot == null || !prefs.effectiveNotifyEveningPreview) return null
+        return ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshot,
+            settings = prefs.eveningPreviewSettings(),
+            now = now,
+            lastNotifiedDate = lastNotifiedDate
+        )
+    }
+
     /**
      * Arms (or cancels) the next upcoming work departure reminder alarm using
      * [ScheduleNotificationPlanner]. Uses exact alarms when permitted on Android 12+,
@@ -110,29 +183,19 @@ object RefreshScheduler {
         val app = context.applicationContext
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
         val prefs = AppPrefs(app)
-        val settings = WorkDepartureSettings(
-            enabled = prefs.notifyWorkDeparture,
-            leadMinutes = prefs.workDepartureLeadMinutes
-        )
-
         val baseIntent = Intent(app, WorkDepartureReceiver::class.java).setAction(ACTION_WORK_DEPARTURE)
-        if (!settings.enabled) {
+        if (!prefs.effectiveNotifyWorkDeparture) {
             cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
             return
         }
 
         val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-        if (effectiveSnapshot == null) {
-            cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
-            return
-        }
-
-        val tzId = effectiveSnapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
-        val zone = TimeUtils.zone(tzId)
-        val next = ScheduleNotificationPlanner.nextWorkDeparture(
+        val tzId = effectiveSnapshot?.timezone?.ifBlank { StudyScheduleRepository(app).load().timezone }
+            ?: StudyScheduleRepository(app).load().timezone
+        val next = planWorkDeparture(
             snapshot = effectiveSnapshot,
-            settings = settings,
-            now = ZonedDateTime.now(zone),
+            prefs = prefs,
+            now = ZonedDateTime.now(TimeUtils.zone(tzId)),
             lastNotifiedKey = prefs.lastWorkDepartureNotifiedKey
         )
         if (next == null) {
@@ -165,26 +228,19 @@ object RefreshScheduler {
         val app = context.applicationContext
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
         val prefs = AppPrefs(app)
-        val settings = prefs.eveningPreviewSettings()
-
         val baseIntent = Intent(app, EveningPreviewReceiver::class.java).setAction(ACTION_EVENING_PREVIEW)
-        if (!settings.enabled) {
+        if (!prefs.effectiveNotifyEveningPreview) {
             cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
             return
         }
 
         val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-        if (effectiveSnapshot == null) {
-            cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
-            return
-        }
-
-        val tzId = effectiveSnapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
-        val zone = TimeUtils.zone(tzId)
-        val preview = ScheduleNotificationPlanner.planEveningSleepPreview(
+        val tzId = effectiveSnapshot?.timezone?.ifBlank { StudyScheduleRepository(app).load().timezone }
+            ?: StudyScheduleRepository(app).load().timezone
+        val preview = planEveningPreview(
             snapshot = effectiveSnapshot,
-            settings = settings,
-            now = ZonedDateTime.now(zone),
+            prefs = prefs,
+            now = ZonedDateTime.now(TimeUtils.zone(tzId)),
             lastNotifiedDate = prefs.lastEveningPreviewNotifiedDate
         )
         if (preview == null) {
@@ -203,6 +259,52 @@ object RefreshScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         scheduleWakeAlarm(alarmManager, preview.triggerAtMillis, pi)
+    }
+
+    /**
+     * Arms (or cancels) the next upcoming exam reminder alarm using
+     * [ScheduleNotificationPlanner]. Uses exact alarms when permitted on Android 12+,
+     * falling back gracefully to [AlarmManager.setAndAllowWhileIdle].
+     */
+    fun scheduleExamReminder(context: Context, snapshot: WidgetSnapshot? = null) {
+        val app = context.applicationContext
+        val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
+        val prefs = AppPrefs(app)
+        val baseIntent = Intent(app, ExamReminderReceiver::class.java).setAction(ACTION_EXAM_REMINDER)
+        if (!prefs.effectiveNotifyExamReminders) {
+            cancelAlarm(alarmManager, app, EXAM_REMINDER_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
+        val tzId = effectiveSnapshot?.timezone?.ifBlank { StudyScheduleRepository(app).load().timezone }
+            ?: StudyScheduleRepository(app).load().timezone
+        val next = planExamReminder(
+            snapshot = effectiveSnapshot,
+            prefs = prefs,
+            now = ZonedDateTime.now(TimeUtils.zone(tzId)),
+            notifiedKeys = prefs.notifiedExamReminderKeys
+        )
+        if (next == null) {
+            cancelAlarm(alarmManager, app, EXAM_REMINDER_REQUEST_CODE, baseIntent)
+            return
+        }
+
+        val alarmIntent = Intent(app, ExamReminderReceiver::class.java)
+            .setAction(ACTION_EXAM_REMINDER)
+            .putExtra(EXTRA_EVENT_ID, next.eventId)
+            .putExtra(EXTRA_TITLE, next.title)
+            .putExtra(EXTRA_ROOM, next.room)
+            .putExtra(EXTRA_START, next.eventStart.toString())
+            .putExtra(EXTRA_LEAD_MINUTES, next.leadMinutes)
+
+        val pi = PendingIntent.getBroadcast(
+            app,
+            EXAM_REMINDER_REQUEST_CODE,
+            alarmIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        scheduleWakeAlarm(alarmManager, next.triggerAtMillis, pi)
     }
 
     private fun scheduleWakeAlarm(alarmManager: AlarmManager, triggerAtMillis: Long, pi: PendingIntent) {

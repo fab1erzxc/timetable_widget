@@ -80,9 +80,10 @@ class AndroidWorkBookingNotifier(private val context: Context) : WorkBookingNoti
 
     companion object {
         const val CHANNEL_ID = "work_booking_updates"
-        private const val REQUEST_CODE_OPEN_SCHEDULE = 2002
+        internal const val REQUEST_CODE_OPEN_SCHEDULE = 2002
+        internal const val NOTIFICATION_ID_BASE = 30_000
         private const val MAX_INBOX_LINES = 6
-        private val notificationCounter = AtomicInteger(30_000)
+        private val notificationCounter = AtomicInteger(NOTIFICATION_ID_BASE)
         private val DATE_FMT = DateTimeFormatter.ofPattern("dd.MM")
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
 

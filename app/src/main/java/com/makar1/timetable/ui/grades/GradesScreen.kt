@@ -6,6 +6,8 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import com.makar1.timetable.R
 import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.CourseCardGoalSummary
+import com.makar1.timetable.data.CourseCardGoalTone
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.GradeTermNormalizer
 import com.makar1.timetable.databinding.ItemGradeCourseBinding
@@ -23,9 +25,12 @@ class GradesScreen(
     private val onOpenSettings: () -> Unit,
     private val onEnableNotificationsClicked: () -> Unit,
     private val onDismissNotificationsClicked: () -> Unit,
+    private val onSortByRiskChanged: (Boolean) -> Unit,
     private val onCourseClicked: (CourseGrades) -> Unit,
     calculatorCallbacks: CourseCalculatorCallbacks
 ) {
+
+    private var isBindingSortChip = false
 
     private val calculatorDialog = CourseCalculatorDialog(
         context = binding.root.context,
@@ -37,6 +42,11 @@ class GradesScreen(
         binding.gradesOpenSettingsButton.setOnClickListener { onOpenSettings() }
         binding.gradesEnableNotificationsButton.setOnClickListener { onEnableNotificationsClicked() }
         binding.gradesDismissNotificationsButton.setOnClickListener { onDismissNotificationsClicked() }
+        binding.gradesSortRiskChip.setOnCheckedChangeListener { _, isChecked ->
+            if (!isBindingSortChip) {
+                onSortByRiskChanged(isChecked)
+            }
+        }
     }
 
     fun dismissDialogs() {
@@ -57,6 +67,7 @@ class GradesScreen(
             binding.gradesSummaryCard.visibility = View.GONE
             binding.gradesNotificationCard.visibility = View.GONE
             binding.gradesErrorCard.visibility = View.GONE
+            binding.gradesRiskToolbar.visibility = View.GONE
             binding.gradesCoursesContainer.removeAllViews()
             binding.gradesEmptyCourses.visibility = View.GONE
             calculatorDialog.dismiss()
@@ -68,6 +79,7 @@ class GradesScreen(
 
         renderSummary(state)
         renderError(state)
+        renderRiskToolbar(state)
         renderCourses(state)
         calculatorDialog.render(state.calculator)
     }
@@ -138,12 +150,47 @@ class GradesScreen(
         binding.gradesErrorBody.text = message
     }
 
+    private fun renderRiskToolbar(state: GradesUiState) {
+        val context = binding.root.context
+        val showRiskSummary = state.hasAttendanceRisks
+        if (showRiskSummary) {
+            val parts = buildList {
+                if (state.alertCount > 0) add("${state.alertCount} ALERT")
+                if (state.warningCount > 0) add("${state.warningCount} WARNING")
+            }
+            val (fgRes, bgRes) = if (state.alertCount > 0) {
+                R.color.error to R.color.error_soft
+            } else {
+                R.color.work to R.color.work_soft
+            }
+            binding.gradesRiskSummaryBadge.visibility = View.VISIBLE
+            binding.gradesRiskSummaryBadge.text = parts.joinToString(" · ")
+            binding.gradesRiskSummaryBadge.setTextColor(ContextCompat.getColor(context, fgRes))
+            binding.gradesRiskSummaryBadge.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(context, bgRes))
+        } else {
+            binding.gradesRiskSummaryBadge.visibility = View.GONE
+        }
+
+        val showSortChip = state.displayedCourses.isNotEmpty() &&
+            (state.attendanceByCourse.isNotEmpty() || state.sortByRisk)
+        binding.gradesSortRiskChip.visibility = if (showSortChip) View.VISIBLE else View.GONE
+        if (binding.gradesSortRiskChip.isChecked != state.sortByRisk) {
+            isBindingSortChip = true
+            binding.gradesSortRiskChip.isChecked = state.sortByRisk
+            isBindingSortChip = false
+        }
+
+        binding.gradesRiskToolbar.visibility =
+            if (showRiskSummary || showSortChip) View.VISIBLE else View.GONE
+    }
+
     private fun renderCourses(state: GradesUiState) {
         val snapshot = state.snapshot
         val container = binding.gradesCoursesContainer
         container.removeAllViews()
 
-        val courses = snapshot?.courses.orEmpty()
+        val courses = state.displayedCourses
         binding.gradesEmptyCourses.visibility =
             if (snapshot != null && courses.isEmpty() && !state.isLoading && state.errorMessage == null) {
                 View.VISIBLE
@@ -154,7 +201,7 @@ class GradesScreen(
         val inflater = LayoutInflater.from(container.context)
         for (course in courses) {
             val card = ItemGradeCourseBinding.inflate(inflater, container, false)
-            bindCourseCard(card, course, state.attendanceFor(course), inflater)
+            bindCourseCard(card, course, state.attendanceFor(course), state.goalFor(course), inflater)
             container.addView(card.root)
         }
     }
@@ -163,6 +210,7 @@ class GradesScreen(
         card: ItemGradeCourseBinding,
         course: CourseGrades,
         attendance: CourseAttendanceUi?,
+        goal: CourseCardGoalSummary?,
         inflater: LayoutInflater
     ) {
         val context = card.root.context
@@ -190,6 +238,20 @@ class GradesScreen(
                 ColorStateList.valueOf(ContextCompat.getColor(context, bgRes))
         } else {
             card.courseAttendancePill.visibility = View.GONE
+        }
+
+        if (goal != null) {
+            val colorRes = when (goal.tone) {
+                CourseCardGoalTone.SECURED,
+                CourseCardGoalTone.COMPLETED -> R.color.sync
+                CourseCardGoalTone.ACHIEVABLE -> R.color.study
+                CourseCardGoalTone.UNREACHABLE -> R.color.error
+            }
+            card.courseGoalSummary.visibility = View.VISIBLE
+            card.courseGoalSummary.text = goal.text
+            card.courseGoalSummary.setTextColor(ContextCompat.getColor(context, colorRes))
+        } else {
+            card.courseGoalSummary.visibility = View.GONE
         }
 
         card.gradeItemsContainer.removeAllViews()

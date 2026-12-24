@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.appwidget.state.updateAppWidgetState
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
 import kotlinx.serialization.json.Json
@@ -22,6 +23,7 @@ internal object WidgetState {
     val SNAPSHOT = stringPreferencesKey("snapshot_json")
     val MODE = stringPreferencesKey("mode")
     val SHOW_CLIENTS = booleanPreferencesKey("show_clients")
+    val EVENING_SETTINGS = stringPreferencesKey("evening_sleep_settings")
 
     /**
      * Bumped on every publish. Guarantees the state actually differs, so Glance recomposes
@@ -37,6 +39,26 @@ internal object WidgetState {
     fun encode(snapshot: WidgetSnapshot?): String =
         snapshot?.let { runCatching { json.encodeToString(WidgetSnapshot.serializer(), it) }.getOrNull() }
             .orEmpty()
+
+    fun encodeEveningSettings(settings: EveningPreviewSettings): String =
+        "${settings.effectiveSleepMinutes},${settings.effectiveMorningPrepMinutes}," +
+            "${settings.effectiveWindDownMinutes},${settings.effectiveCutoffMinutes}"
+
+    fun decodeEveningSettings(raw: String?): EveningPreviewSettings? {
+        val parts = raw?.trim()?.takeIf { it.isNotEmpty() }?.split(',') ?: return null
+        if (parts.size != 4) return null
+        val sleep = parts[0].toIntOrNull() ?: return null
+        val prep = parts[1].toIntOrNull() ?: return null
+        val windDown = parts[2].toIntOrNull() ?: return null
+        val cutoff = parts[3].toIntOrNull() ?: return null
+        return EveningPreviewSettings(
+            enabled = true,
+            sleepMinutes = EveningPreviewSettings.clampSleepMinutes(sleep),
+            morningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(prep),
+            windDownMinutes = EveningPreviewSettings.clampWindDownMinutes(windDown),
+            cutoffMinutesOfDay = EveningPreviewSettings.clampCutoffMinutes(cutoff)
+        )
+    }
 }
 
 /** Snapshot as it was last published into the widget state, if any. */
@@ -44,6 +66,10 @@ internal fun Preferences?.toWidgetSnapshot(): WidgetSnapshot? =
     this?.get(WidgetState.SNAPSHOT)
         ?.takeIf { it.isNotBlank() }
         ?.let { runCatching { WidgetState.json.decodeFromString<WidgetSnapshot>(it) }.getOrNull() }
+
+/** Sleep settings as last published into the widget state, if any. */
+internal fun Preferences?.toEveningPreviewSettings(): EveningPreviewSettings? =
+    WidgetState.decodeEveningSettings(this?.get(WidgetState.EVENING_SETTINGS))
 
 /**
  * Picks the newer snapshot between Glance state and the session seed.
@@ -68,7 +94,8 @@ internal object WidgetUpdater {
         val snapshot: WidgetSnapshot?,
         val encoded: String,
         val mode: WidgetMode,
-        val showClients: Boolean
+        val showClients: Boolean,
+        val eveningSettings: EveningPreviewSettings
     )
 
     private fun loadPayload(context: Context): Payload {
@@ -78,7 +105,8 @@ internal object WidgetUpdater {
             snapshot = snapshot,
             encoded = WidgetState.encode(snapshot),
             mode = WidgetMode.from(prefs.widgetMode),
-            showClients = prefs.showClientsInWidget
+            showClients = prefs.showClientsInWidget,
+            eveningSettings = prefs.eveningPreviewSettings()
         )
     }
 
@@ -101,7 +129,7 @@ internal object WidgetUpdater {
         val app = context.applicationContext
         val payload = loadPayload(app)
         writeState(app, id, payload)
-        return Seeded(payload.snapshot, payload.mode, payload.showClients)
+        return Seeded(payload.snapshot, payload.mode, payload.showClients, payload.eveningSettings)
     }
 
     private fun widgetIds(context: Context): List<GlanceId> {
@@ -122,6 +150,7 @@ internal object WidgetUpdater {
                 if (payload.encoded.isNotEmpty()) prefs[WidgetState.SNAPSHOT] = payload.encoded
                 prefs[WidgetState.MODE] = payload.mode.name
                 prefs[WidgetState.SHOW_CLIENTS] = payload.showClients
+                prefs[WidgetState.EVENING_SETTINGS] = WidgetState.encodeEveningSettings(payload.eveningSettings)
                 prefs[WidgetState.REVISION] = System.currentTimeMillis().toString()
             }
         }.onFailure { Log.w(TAG, "state write failed", it) }
@@ -130,6 +159,7 @@ internal object WidgetUpdater {
     class Seeded(
         val snapshot: WidgetSnapshot?,
         val mode: WidgetMode,
-        val showClients: Boolean
+        val showClients: Boolean,
+        val eveningSettings: EveningPreviewSettings = EveningPreviewSettings()
     )
 }

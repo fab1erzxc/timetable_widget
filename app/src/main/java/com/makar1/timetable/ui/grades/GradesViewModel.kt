@@ -6,12 +6,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.ApiException
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.AttendanceBaselineStore
 import com.makar1.timetable.data.AttendanceCacheStore
 import com.makar1.timetable.data.AttendanceRepository
 import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceRiskNotifier
 import com.makar1.timetable.data.AttendanceStatus
 import com.makar1.timetable.data.ComponentWeightConfig
 import com.makar1.timetable.data.CourseCalculationResult
+import com.makar1.timetable.data.CourseCardGoalSummary
 import com.makar1.timetable.data.CourseGradeCalculator
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.CourseWeightsConfig
@@ -28,17 +31,22 @@ import com.makar1.timetable.data.GradeComponentInput
 import com.makar1.timetable.data.GradeNotifier
 import com.makar1.timetable.data.GradesBaselineStore
 import com.makar1.timetable.data.GradesCacheStore
+import com.makar1.timetable.data.GradesPreferences
 import com.makar1.timetable.data.GradesRepository
+import com.makar1.timetable.data.InMemoryAttendanceBaselineStore
 import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryCourseWeightsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
+import com.makar1.timetable.data.InMemoryGradesPreferences
+import com.makar1.timetable.data.PrefsAttendanceBaselineStore
 import com.makar1.timetable.data.PrefsAttendanceCacheStore
 import com.makar1.timetable.data.PrefsCourseWeightsStore
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.PrefsGradesBaselineStore
 import com.makar1.timetable.data.PrefsGradesCacheStore
 import com.makar1.timetable.data.WeightPreset
+import com.makar1.timetable.notifications.AndroidAttendanceNotifier
 import com.makar1.timetable.notifications.AndroidGradeNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -79,12 +87,23 @@ data class GradesUiState(
     val attendanceByCourse: Map<String, CourseAttendanceUi> = emptyMap(),
     val attendanceUpdatedAt: Long? = null,
     val attendanceAuthRequired: Boolean = false,
+    val sortByRisk: Boolean = false,
+    val alertCount: Int = 0,
+    val warningCount: Int = 0,
+    val displayedCourses: List<CourseGrades> = emptyList(),
+    val cardGoalsByCourse: Map<String, CourseCardGoalSummary> = emptyMap(),
     val errorMessage: String? = null,
     val isPaymentError: Boolean = false,
     val calculator: CourseCalculatorUiState? = null
 ) {
+    val hasAttendanceRisks: Boolean
+        get() = alertCount > 0 || warningCount > 0
+
     fun attendanceFor(course: CourseGrades): CourseAttendanceUi? =
         attendanceByCourse[FinalAttendanceParser.normalizeCourseCode(course.code)]
+
+    fun goalFor(course: CourseGrades): CourseCardGoalSummary? =
+        cardGoalsByCourse[CourseWeightsStore.courseKey(course)]
 }
 
 /**
@@ -96,9 +115,14 @@ class GradesViewModel(
     private val cacheStore: GradesCacheStore = InMemoryGradesCacheStore(),
     private val baselineStore: GradesBaselineStore = InMemoryGradesBaselineStore(),
     private val gradeNotifier: GradeNotifier = GradeNotifier {},
+    private val gradeNotificationsEnabled: () -> Boolean = { true },
     private val weightsStore: CourseWeightsStore = InMemoryCourseWeightsStore(),
     private val attendanceClient: FinalAttendanceClient? = null,
     private val attendanceCacheStore: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
+    private val attendanceBaselineStore: AttendanceBaselineStore = InMemoryAttendanceBaselineStore(),
+    private val attendanceNotifier: AttendanceRiskNotifier = AttendanceRiskNotifier {},
+    private val attendanceNotificationsEnabled: () -> Boolean = { true },
+    private val gradesPreferences: GradesPreferences = InMemoryGradesPreferences(),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -117,6 +141,7 @@ class GradesViewModel(
         cacheStore = cacheStore,
         baselineStore = baselineStore,
         notifier = gradeNotifier,
+        notificationsEnabled = gradeNotificationsEnabled,
         clockMillis = clockMillis
     )
 
@@ -125,6 +150,9 @@ class GradesViewModel(
             attendanceClient = client,
             credentialsStore = credentialsStore,
             cacheStore = attendanceCacheStore,
+            baselineStore = attendanceBaselineStore,
+            notifier = attendanceNotifier,
+            notificationsEnabled = attendanceNotificationsEnabled,
             clockMillis = clockMillis
         )
     }
@@ -150,7 +178,12 @@ class GradesViewModel(
             silentJob?.cancel()
             gradesRepository.clearLocalData()
             attendanceCacheStore.clear()
-            _uiState.value = GradesUiState(hasCredentials = false, studentLogin = login)
+            attendanceBaselineStore.clear()
+            _uiState.value = GradesUiState(
+                hasCredentials = false,
+                studentLogin = login,
+                sortByRisk = gradesPreferences.gradesSortByRisk
+            )
             return
         }
         val current = _uiState.value
@@ -162,7 +195,12 @@ class GradesViewModel(
             silentJob?.cancel()
             gradesRepository.clearLocalData()
             attendanceCacheStore.clear()
-            _uiState.value = GradesUiState(hasCredentials = true, studentLogin = login)
+            attendanceBaselineStore.clear()
+            _uiState.value = GradesUiState(
+                hasCredentials = true,
+                studentLogin = login,
+                sortByRisk = gradesPreferences.gradesSortByRisk
+            )
             return
         }
         val cachedGrades = cacheStore.load()
@@ -185,15 +223,18 @@ class GradesViewModel(
                 cachedAttendance.updatedAt >= currentAttendance.updatedAt -> cachedAttendance
                 else -> currentAttendance
             }
-            state.copy(
-                hasCredentials = true,
-                studentLogin = login,
-                snapshot = adoptedGrades,
-                attendanceSnapshot = adoptedAttendance,
-                attendanceByCourse = buildAttendanceMap(adoptedAttendance),
-                attendanceUpdatedAt = adoptedAttendance?.updatedAt?.takeIf { it > 0L },
-                attendanceAuthRequired = if (hasNewerCachedAttendance) false else state.attendanceAuthRequired,
-                calculator = syncOpenCalculator(state.calculator, adoptedGrades)
+            enrichDerivedState(
+                state.copy(
+                    hasCredentials = true,
+                    studentLogin = login,
+                    snapshot = adoptedGrades,
+                    attendanceSnapshot = adoptedAttendance,
+                    attendanceByCourse = buildAttendanceMap(adoptedAttendance),
+                    attendanceUpdatedAt = adoptedAttendance?.updatedAt?.takeIf { it > 0L },
+                    attendanceAuthRequired = if (hasNewerCachedAttendance) false else state.attendanceAuthRequired,
+                    sortByRisk = gradesPreferences.gradesSortByRisk,
+                    calculator = syncOpenCalculator(state.calculator, adoptedGrades)
+                )
             )
         }
     }
@@ -229,11 +270,13 @@ class GradesViewModel(
                         if (state.isLoading) {
                             state
                         } else {
-                            state.copy(
-                                attendanceSnapshot = outcome.snapshot,
-                                attendanceByCourse = buildAttendanceMap(outcome.snapshot),
-                                attendanceUpdatedAt = outcome.snapshot.updatedAt.takeIf { it > 0L },
-                                attendanceAuthRequired = false
+                            enrichDerivedState(
+                                state.copy(
+                                    attendanceSnapshot = outcome.snapshot,
+                                    attendanceByCourse = buildAttendanceMap(outcome.snapshot),
+                                    attendanceUpdatedAt = outcome.snapshot.updatedAt.takeIf { it > 0L },
+                                    attendanceAuthRequired = false
+                                )
                             )
                         }
                     }
@@ -266,13 +309,15 @@ class GradesViewModel(
                     } else {
                         val nextGrades = loadedGrades ?: state.snapshot
                         val nextAttendance = loadedAttendance ?: state.attendanceSnapshot
-                        state.copy(
-                            snapshot = nextGrades,
-                            attendanceSnapshot = nextAttendance,
-                            attendanceByCourse = buildAttendanceMap(nextAttendance),
-                            attendanceUpdatedAt = nextAttendance?.updatedAt?.takeIf { it > 0L },
-                            attendanceAuthRequired = if (loadedAttendance != null) false else state.attendanceAuthRequired,
-                            calculator = syncOpenCalculator(state.calculator, nextGrades)
+                        enrichDerivedState(
+                            state.copy(
+                                snapshot = nextGrades,
+                                attendanceSnapshot = nextAttendance,
+                                attendanceByCourse = buildAttendanceMap(nextAttendance),
+                                attendanceUpdatedAt = nextAttendance?.updatedAt?.takeIf { it > 0L },
+                                attendanceAuthRequired = if (loadedAttendance != null) false else state.attendanceAuthRequired,
+                                calculator = syncOpenCalculator(state.calculator, nextGrades)
+                            )
                         )
                     }
                 }
@@ -365,16 +410,18 @@ class GradesViewModel(
                     AttendanceRefreshOutcome.Failed,
                     AttendanceRefreshOutcome.Skipped -> state.attendanceAuthRequired
                 }
-                state.copy(
-                    isLoading = false,
-                    snapshot = nextGrades,
-                    attendanceSnapshot = nextAttendance,
-                    attendanceByCourse = buildAttendanceMap(nextAttendance),
-                    attendanceUpdatedAt = nextAttendance?.updatedAt?.takeIf { it > 0L },
-                    attendanceAuthRequired = nextAuthRequired,
-                    errorMessage = gradesError,
-                    isPaymentError = paymentError,
-                    calculator = syncOpenCalculator(state.calculator, nextGrades)
+                enrichDerivedState(
+                    state.copy(
+                        isLoading = false,
+                        snapshot = nextGrades,
+                        attendanceSnapshot = nextAttendance,
+                        attendanceByCourse = buildAttendanceMap(nextAttendance),
+                        attendanceUpdatedAt = nextAttendance?.updatedAt?.takeIf { it > 0L },
+                        attendanceAuthRequired = nextAuthRequired,
+                        errorMessage = gradesError,
+                        isPaymentError = paymentError,
+                        calculator = syncOpenCalculator(state.calculator, nextGrades)
+                    )
                 )
             }
         }
@@ -399,6 +446,13 @@ class GradesViewModel(
             }
         } catch (_: Exception) {
             AttendanceRefreshOutcome.Failed
+        }
+    }
+
+    fun setSortByRisk(enabled: Boolean) {
+        gradesPreferences.gradesSortByRisk = enabled
+        _uiState.update { state ->
+            enrichDerivedState(state.copy(sortByRisk = enabled))
         }
     }
 
@@ -448,7 +502,7 @@ class GradesViewModel(
     private fun updateOpenCalculator(transform: (CourseCalculatorUiState) -> CourseCalculatorUiState) {
         _uiState.update { state ->
             val current = state.calculator ?: return@update state
-            state.copy(calculator = transform(current))
+            enrichDerivedState(state.copy(calculator = transform(current)))
         }
     }
 
@@ -538,14 +592,58 @@ class GradesViewModel(
         val login = credentialsStore.finalStudent
         val cachedGrades = if (hasCreds) cacheStore.load() else null
         val cachedAttendance = if (hasCreds) attendanceCacheStore.load() else null
-        return GradesUiState(
-            hasCredentials = hasCreds,
-            studentLogin = login,
-            snapshot = cachedGrades,
-            attendanceSnapshot = cachedAttendance,
-            attendanceByCourse = buildAttendanceMap(cachedAttendance),
-            attendanceUpdatedAt = cachedAttendance?.updatedAt?.takeIf { it > 0L }
+        return enrichDerivedState(
+            GradesUiState(
+                hasCredentials = hasCreds,
+                studentLogin = login,
+                snapshot = cachedGrades,
+                attendanceSnapshot = cachedAttendance,
+                attendanceByCourse = buildAttendanceMap(cachedAttendance),
+                attendanceUpdatedAt = cachedAttendance?.updatedAt?.takeIf { it > 0L },
+                sortByRisk = gradesPreferences.gradesSortByRisk
+            )
         )
+    }
+
+    private fun enrichDerivedState(state: GradesUiState): GradesUiState {
+        val courses = state.snapshot?.courses.orEmpty()
+        var alerts = 0
+        var warnings = 0
+        val goals = LinkedHashMap<String, CourseCardGoalSummary>(courses.size)
+
+        for (course in courses) {
+            when (state.attendanceFor(course)?.risk) {
+                AttendanceRisk.ALERT -> alerts++
+                AttendanceRisk.WARNING -> warnings++
+                AttendanceRisk.NORMAL, null -> Unit
+            }
+            val key = CourseWeightsStore.courseKey(course)
+            val savedWeights = weightsStore.load(key)
+            val goal = CourseGradeCalculator.cardGoalSummary(course, savedWeights)
+            if (goal != null) {
+                goals[key] = goal
+            }
+        }
+
+        val displayed = if (state.sortByRisk) {
+            courses.sortedBy { riskSortRank(state.attendanceFor(it)) }
+        } else {
+            courses
+        }
+
+        return state.copy(
+            alertCount = alerts,
+            warningCount = warnings,
+            displayedCourses = displayed,
+            cardGoalsByCourse = goals
+        )
+    }
+
+    private fun riskSortRank(attendance: CourseAttendanceUi?): Int = when (attendance?.risk) {
+        AttendanceRisk.ALERT -> 0
+        AttendanceRisk.WARNING -> 1
+        AttendanceRisk.NORMAL -> 2
+        null -> 3
     }
 
     companion object {
@@ -561,9 +659,14 @@ class GradesViewModel(
                     cacheStore = PrefsGradesCacheStore(prefs),
                     baselineStore = PrefsGradesBaselineStore(prefs),
                     gradeNotifier = AndroidGradeNotifier(app),
+                    gradeNotificationsEnabled = { prefs.effectiveNotifyGrades },
                     weightsStore = PrefsCourseWeightsStore(prefs),
                     attendanceClient = finalApi,
-                    attendanceCacheStore = PrefsAttendanceCacheStore(prefs)
+                    attendanceCacheStore = PrefsAttendanceCacheStore(prefs),
+                    attendanceBaselineStore = PrefsAttendanceBaselineStore(prefs),
+                    attendanceNotifier = AndroidAttendanceNotifier(app),
+                    attendanceNotificationsEnabled = { prefs.effectiveNotifyAttendanceRisk },
+                    gradesPreferences = prefs
                 ) as T
             }
         }

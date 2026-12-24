@@ -1,6 +1,7 @@
 package com.makar1.timetable
 
 import com.makar1.timetable.data.DayEvents
+import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
@@ -26,7 +27,9 @@ data class ScheduleProjection(
 fun projectSchedule(
     snapshot: WidgetSnapshot,
     mode: WidgetMode,
-    filter: EventFilter
+    filter: EventFilter,
+    masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
+    currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
 ): ScheduleProjection {
     val days: List<DayEvents> = when (mode) {
         WidgetMode.TODAY -> {
@@ -50,9 +53,20 @@ fun projectSchedule(
                 EventFilter.WORK -> !event.isStudy
             }
         }
+        val baseCount = if (filtered.isEmpty()) "Свободно" else EventFormat.countsLabel(filtered)
+        val dayIncomeCents = if (filter != EventFilter.STUDY) {
+            IncomeCalculator.dayMasterIncomeCents(filtered, masterSharePercent)
+        } else {
+            0L
+        }
+        val countText = if (dayIncomeCents > 0L) {
+            "$baseCount · +${IncomeCalculator.formatMoney(dayIncomeCents, currencySymbol)}"
+        } else {
+            baseCount
+        }
         ScheduleDaySection(
             title = formatDaySectionTitle(day.date, snapshot.date, mode, index),
-            countText = if (filtered.isEmpty()) "Свободно" else EventFormat.countsLabel(filtered),
+            countText = countText,
             events = filtered
         )
     }

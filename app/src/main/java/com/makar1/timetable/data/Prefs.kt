@@ -9,12 +9,22 @@ import androidx.security.crypto.MasterKey
 interface SchedulePreferences {
     val widgetMode: String
     val finalLastSync: Long
+    val masterSharePercent: Int get() = IncomeCalculator.DEFAULT_SHARE_PERCENT
 }
 
 /** Preferences read by the Income ViewModel without requiring Android Context in JVM tests. */
 interface IncomePreferences {
     var masterSharePercent: Int
 }
+
+/** Preferences read and updated by the Grades ViewModel without requiring Android Context in JVM tests. */
+interface GradesPreferences {
+    var gradesSortByRisk: Boolean
+}
+
+class InMemoryGradesPreferences(
+    override var gradesSortByRisk: Boolean = false
+) : GradesPreferences
 
 /** Preferences read and updated by the Settings ViewModel without requiring Android Context in JVM tests. */
 interface SettingsPreferences : SchedulePreferences, IncomePreferences {
@@ -23,10 +33,15 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     override var masterSharePercent: Int
     var intervalMinutes: Long
     var showClientsInWidget: Boolean
+    var notificationsEnabled: Boolean
     var notifyWorkBookingChanges: Boolean
     var notifyWorkDeparture: Boolean
     var workDepartureLeadMinutes: Int
     var notifyEveningPreview: Boolean
+    var notifyGrades: Boolean
+    var notifyAttendanceRisk: Boolean
+    var notifyExamReminders: Boolean
+    var examReminderLeadMinutes: Int
     var eveningSleepMinutes: Int
     var eveningMorningPrepMinutes: Int
     var eveningWindDownMinutes: Int
@@ -36,10 +51,46 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var semesterEnd: String
     val userName: String
     val userLogin: String
+
+    val effectiveNotifyWorkBookingChanges: Boolean
+        get() = notificationsEnabled && notifyWorkBookingChanges
+
+    val effectiveNotifyWorkDeparture: Boolean
+        get() = notificationsEnabled && notifyWorkDeparture
+
+    val effectiveNotifyEveningPreview: Boolean
+        get() = notificationsEnabled && notifyEveningPreview
+
+    val effectiveNotifyGrades: Boolean
+        get() = notificationsEnabled && notifyGrades
+
+    val effectiveNotifyAttendanceRisk: Boolean
+        get() = notificationsEnabled && notifyAttendanceRisk
+
+    val effectiveNotifyExamReminders: Boolean
+        get() = notificationsEnabled && notifyExamReminders
+
+    fun workDepartureSettings(): WorkDepartureSettings = WorkDepartureSettings(
+        enabled = effectiveNotifyWorkDeparture,
+        leadMinutes = workDepartureLeadMinutes
+    )
+
+    fun examReminderSettings(): ExamReminderSettings = ExamReminderSettings(
+        enabled = effectiveNotifyExamReminders,
+        leadMinutes = examReminderLeadMinutes
+    )
+
+    fun eveningPreviewSettings(): EveningPreviewSettings = EveningPreviewSettings(
+        enabled = effectiveNotifyEveningPreview,
+        sleepMinutes = eveningSleepMinutes,
+        morningPrepMinutes = eveningMorningPrepMinutes,
+        windDownMinutes = eveningWindDownMinutes,
+        cutoffMinutesOfDay = eveningCutoffMinutes
+    )
 }
 
 /** Non-sensitive settings and cached widget state. */
-class AppPrefs(context: Context) : SettingsPreferences {
+class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
     private val p: SharedPreferences =
         context.applicationContext.getSharedPreferences("timetable_prefs", Context.MODE_PRIVATE)
 
@@ -92,6 +143,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getBoolean("show_clients_in_widget", true)
         set(value) = p.edit().putBoolean("show_clients_in_widget", value).apply()
 
+    override var notificationsEnabled: Boolean
+        get() = p.getBoolean("notifications_enabled", true)
+        set(value) = p.edit().putBoolean("notifications_enabled", value).apply()
+
     override var notifyWorkBookingChanges: Boolean
         get() = p.getBoolean("notify_work_booking_changes", true)
         set(value) = p.edit().putBoolean("notify_work_booking_changes", value).apply()
@@ -112,6 +167,27 @@ class AppPrefs(context: Context) : SettingsPreferences {
     override var notifyEveningPreview: Boolean
         get() = p.getBoolean("notify_evening_preview", true)
         set(value) = p.edit().putBoolean("notify_evening_preview", value).apply()
+
+    override var notifyGrades: Boolean
+        get() = p.getBoolean("notify_grades", true)
+        set(value) = p.edit().putBoolean("notify_grades", value).apply()
+
+    override var notifyAttendanceRisk: Boolean
+        get() = p.getBoolean("notify_attendance_risk", true)
+        set(value) = p.edit().putBoolean("notify_attendance_risk", value).apply()
+
+    override var notifyExamReminders: Boolean
+        get() = p.getBoolean("notify_exam_reminders", true)
+        set(value) = p.edit().putBoolean("notify_exam_reminders", value).apply()
+
+    override var examReminderLeadMinutes: Int
+        get() = ExamReminderSettings.clampLeadMinutes(
+            p.getInt("exam_reminder_lead_minutes", ExamReminderSettings.DEFAULT_LEAD_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "exam_reminder_lead_minutes",
+            ExamReminderSettings.clampLeadMinutes(value)
+        ).apply()
 
     override var eveningSleepMinutes: Int
         get() = EveningPreviewSettings.clampSleepMinutes(
@@ -149,14 +225,6 @@ class AppPrefs(context: Context) : SettingsPreferences {
             EveningPreviewSettings.clampCutoffMinutes(value)
         ).apply()
 
-    fun eveningPreviewSettings(): EveningPreviewSettings = EveningPreviewSettings(
-        enabled = notifyEveningPreview,
-        sleepMinutes = eveningSleepMinutes,
-        morningPrepMinutes = eveningMorningPrepMinutes,
-        windDownMinutes = eveningWindDownMinutes,
-        cutoffMinutesOfDay = eveningCutoffMinutes
-    )
-
     override var finalStudent: String
         get() = p.getString("final_student", "") ?: ""
         set(value) = p.edit().putString("final_student", value).apply()
@@ -185,9 +253,17 @@ class AppPrefs(context: Context) : SettingsPreferences {
         get() = p.getString("attendance_cache_json", "") ?: ""
         set(value) = p.edit().putString("attendance_cache_json", value).apply()
 
+    var attendanceBaselineJson: String
+        get() = p.getString("attendance_baseline_json", "") ?: ""
+        set(value) = p.edit().putString("attendance_baseline_json", value).apply()
+
     var courseWeightsJson: String
         get() = p.getString("course_weights_json", "") ?: ""
         set(value) = p.edit().putString("course_weights_json", value).apply()
+
+    override var gradesSortByRisk: Boolean
+        get() = p.getBoolean("grades_sort_by_risk", false)
+        set(value) = p.edit().putBoolean("grades_sort_by_risk", value).apply()
 
     var workBookingsBaselineJson: String
         get() = p.getString("work_bookings_baseline_json", "") ?: ""
@@ -200,6 +276,21 @@ class AppPrefs(context: Context) : SettingsPreferences {
     var lastWorkDepartureNotifiedKey: String
         get() = p.getString("last_work_departure_notified_key", "") ?: ""
         set(value) = p.edit().putString("last_work_departure_notified_key", value).apply()
+
+    var notifiedExamReminderKeys: Set<String>
+        get() = p.getStringSet("notified_exam_reminder_keys", emptySet())?.toSet().orEmpty()
+        set(value) = p.edit().putStringSet("notified_exam_reminder_keys", HashSet(value)).apply()
+
+    fun recordNotifiedExamReminderKey(key: String, today: java.time.LocalDate) {
+        val cutoff = today.minusDays(1)
+        val retained = notifiedExamReminderKeys.filterTo(HashSet()) { existing ->
+            val datePart = existing.split('|').getOrNull(1)
+            val parsed = datePart?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+            parsed == null || !parsed.isBefore(cutoff)
+        }
+        retained += key
+        notifiedExamReminderKeys = retained
+    }
 
     var notificationPermissionPrompted: Boolean
         get() = p.getBoolean("notification_permission_prompted", false)

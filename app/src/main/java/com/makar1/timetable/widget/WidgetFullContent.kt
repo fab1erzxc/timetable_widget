@@ -30,13 +30,16 @@ import androidx.glance.text.Text
 import com.makar1.timetable.MainActivity
 import com.makar1.timetable.R
 import com.makar1.timetable.data.DayEvents
+import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.ScheduleNotificationPlanner
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 // ---------------------------------------------------------------------------
@@ -48,10 +51,13 @@ internal fun FullContent(
     snapshot: WidgetSnapshot,
     mode: WidgetMode,
     now: LocalDateTime,
+    zone: ZoneId,
     size: DpSize,
-    showClients: Boolean
+    showClients: Boolean,
+    eveningSettings: EveningPreviewSettings
 ) {
-    val bodyDp = WidgetBudget.bodyHeight(size.height.value, needsStatusLine(snapshot))
+    val subtitle = resolveHeaderSubtitle(snapshot, mode, now.atZone(zone), eveningSettings)
+    val bodyDp = WidgetBudget.bodyHeight(size.height.value, subtitle != null)
     val widthDp = size.width.value.let { if (it.isFinite() && it > 0f) it else 250f }
 
     Column(
@@ -59,7 +65,7 @@ internal fun FullContent(
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Header(snapshot, mode)
+        Header(snapshot, mode, subtitle)
         Spacer(modifier = GlanceModifier.height(10.dp))
 
         when (mode) {
@@ -70,9 +76,11 @@ internal fun FullContent(
 }
 
 @Composable
-private fun Header(snapshot: WidgetSnapshot, mode: WidgetMode) {
-    val showStatusLine = needsStatusLine(snapshot)
-
+private fun Header(
+    snapshot: WidgetSnapshot,
+    mode: WidgetMode,
+    subtitle: WidgetHeaderSubtitle?
+) {
     Row(
         modifier = GlanceModifier.fillMaxWidth(),
         verticalAlignment = Alignment.Vertical.CenterVertically
@@ -91,12 +99,17 @@ private fun Header(snapshot: WidgetSnapshot, mode: WidgetMode) {
                 Spacer(modifier = GlanceModifier.width(7.dp))
                 Dot(if (snapshot.sonlineOk) WidgetPalette.sync else WidgetPalette.syncOff, 6)
             }
-            if (showStatusLine) {
+            if (subtitle != null) {
                 Spacer(modifier = GlanceModifier.height(1.dp))
+                val subtitleColor = when (subtitle.tone) {
+                    HeaderSubtitleTone.ERROR -> WidgetPalette.work
+                    HeaderSubtitleTone.BEDTIME -> WidgetPalette.muted
+                    HeaderSubtitleTone.STALE -> WidgetPalette.faint
+                }
                 Text(
-                    text = syncWarningText(snapshot),
+                    text = subtitle.text,
                     style = ts(
-                        color = if (snapshot.sonlineOk) WidgetPalette.faint else WidgetPalette.work,
+                        color = subtitleColor,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium
                     ),
@@ -579,9 +592,45 @@ private fun WeekTimelineBar(
 
 private const val STALE_SYNC_THRESHOLD_MS = 2 * 60 * 60 * 1000L
 
-/** The status line under the date is shown only when something is actually wrong. */
-private fun needsStatusLine(snapshot: WidgetSnapshot): Boolean =
-    !snapshot.sonlineOk || syncIsStale(snapshot)
+internal enum class HeaderSubtitleTone { BEDTIME, STALE, ERROR }
+
+internal data class WidgetHeaderSubtitle(
+    val text: String,
+    val tone: HeaderSubtitleTone
+)
+
+internal fun resolveHeaderSubtitle(
+    snapshot: WidgetSnapshot,
+    mode: WidgetMode,
+    now: ZonedDateTime,
+    eveningSettings: EveningPreviewSettings,
+    nowMillis: Long = now.toInstant().toEpochMilli()
+): WidgetHeaderSubtitle? {
+    val bedtime = if (mode == WidgetMode.TODAY) {
+        ScheduleNotificationPlanner.resolveWidgetEveningBedtime(snapshot, eveningSettings, now)
+    } else {
+        null
+    }
+    val bedtimeText = bedtime?.let { "Отбой ~%02d:%02d".format(it.hour, it.minute) }
+    val hasSyncWarning = !snapshot.sonlineOk || syncIsStale(snapshot, nowMillis)
+    val warningText = if (hasSyncWarning) syncWarningText(snapshot) else null
+
+    return when {
+        bedtimeText != null && warningText != null -> WidgetHeaderSubtitle(
+            text = "$bedtimeText · $warningText",
+            tone = if (snapshot.sonlineOk) HeaderSubtitleTone.BEDTIME else HeaderSubtitleTone.ERROR
+        )
+        bedtimeText != null -> WidgetHeaderSubtitle(
+            text = bedtimeText,
+            tone = HeaderSubtitleTone.BEDTIME
+        )
+        warningText != null -> WidgetHeaderSubtitle(
+            text = warningText,
+            tone = if (snapshot.sonlineOk) HeaderSubtitleTone.STALE else HeaderSubtitleTone.ERROR
+        )
+        else -> null
+    }
+}
 
 internal fun syncIsStale(
     snapshot: WidgetSnapshot,

@@ -20,13 +20,21 @@ class ScheduleProjectionTest {
             end = "${date}T10:30"
         )
 
-    private fun workEvent(id: String, date: String, start: String = "14:00"): ScheduleEvent =
+    private fun workEvent(
+        id: String,
+        date: String,
+        start: String = "14:00",
+        price: String? = null,
+        statusCode: Int = 10
+    ): ScheduleEvent =
         ScheduleEvent(
             id = id,
             kind = ScheduleEvent.KIND_WORK,
             title = "Стрижка мужская",
             start = "${date}T$start",
-            end = "${date}T15:00"
+            end = "${date}T15:00",
+            statusCode = statusCode,
+            price = price
         )
 
     @Test
@@ -42,11 +50,11 @@ class ScheduleProjectionTest {
         assertFalse(projection.isEmpty)
         assertEquals(2, projection.sections.size)
         assertEquals("Сегодня · Среда, 9 декабря", projection.sections[0].title)
-        assertEquals("1 пара", projection.sections[0].countText)
+        assertEquals("1 занятие", projection.sections[0].countText)
         assertEquals(listOf("s1"), projection.sections[0].events.map { it.id })
 
         assertEquals("Завтра · Четверг, 10 декабря", projection.sections[1].title)
-        assertEquals("1 смена", projection.sections[1].countText)
+        assertEquals("1 запись", projection.sections[1].countText)
         assertEquals(listOf("w1"), projection.sections[1].events.map { it.id })
     }
 
@@ -78,7 +86,7 @@ class ScheduleProjectionTest {
         val studyOnly = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.STUDY)
         assertFalse(studyOnly.isEmpty)
         assertEquals(listOf("s1"), studyOnly.sections[0].events.map { it.id })
-        assertEquals("1 пара", studyOnly.sections[0].countText)
+        assertEquals("1 занятие", studyOnly.sections[0].countText)
         assertTrue(studyOnly.sections[1].events.isEmpty())
         assertEquals("Свободно", studyOnly.sections[1].countText)
 
@@ -146,7 +154,7 @@ class ScheduleProjectionTest {
         )
 
         val all = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.ALL)
-        assertEquals("1 экзамен · 1 смена", all.sections[0].countText)
+        assertEquals("1 экзамен · 1 запись", all.sections[0].countText)
         assertEquals(listOf("e1", "w1"), all.sections[0].events.map { it.id })
 
         val studyOnly = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.STUDY)
@@ -154,7 +162,60 @@ class ScheduleProjectionTest {
         assertEquals(listOf("e1"), studyOnly.sections[0].events.map { it.id })
 
         val workOnly = projectSchedule(snapshot, WidgetMode.TODAY, EventFilter.WORK)
-        assertEquals("1 смена", workOnly.sections[0].countText)
+        assertEquals("1 запись", workOnly.sections[0].countText)
         assertEquals(listOf("w1"), workOnly.sections[0].events.map { it.id })
+    }
+
+    @Test
+    fun `appends daily master income to day header for ALL and WORK filters and hides it for STUDY or zero income`() {
+        val snapshot = WidgetSnapshot(
+            date = "2026-12-24",
+            events = listOf(
+                studyEvent("s1", "2026-12-24", start = "09:00"),
+                workEvent("w1", "2026-12-24", start = "12:00", price = "70"),
+                workEvent("w2", "2026-12-24", start = "14:00", price = "50"),
+                workEvent("w3", "2026-12-24", start = "16:00", price = "40", statusCode = 25)
+            ),
+            tomorrow = listOf(
+                workEvent("w4", "2026-12-25", start = "12:00", price = null)
+            )
+        )
+
+        val all = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            masterSharePercent = 40,
+            currencySymbol = "€"
+        )
+        assertEquals("1 занятие · 2 записи · +48 €", all.sections[0].countText)
+        assertEquals("1 запись", all.sections[1].countText)
+
+        val workOnly = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.WORK,
+            masterSharePercent = 40,
+            currencySymbol = "€"
+        )
+        assertEquals("2 записи · +48 €", workOnly.sections[0].countText)
+
+        val studyOnly = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.STUDY,
+            masterSharePercent = 40,
+            currencySymbol = "€"
+        )
+        assertEquals("1 занятие", studyOnly.sections[0].countText)
+
+        val customShare = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            masterSharePercent = 50,
+            currencySymbol = "$"
+        )
+        assertEquals("1 занятие · 2 записи · +60 $", customShare.sections[0].countText)
     }
 }

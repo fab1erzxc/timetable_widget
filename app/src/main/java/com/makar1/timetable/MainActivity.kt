@@ -141,6 +141,7 @@ class MainActivity : AppCompatActivity() {
                 appPrefs.notificationPromptDismissed = true
                 updateNotificationBanner()
             },
+            onSortByRiskChanged = gradesViewModel::setSortByRisk,
             onCourseClicked = gradesViewModel::openCourseCalculator,
             calculatorCallbacks = CourseCalculatorCallbacks(
                 onDismissed = gradesViewModel::closeCourseCalculator,
@@ -166,11 +167,16 @@ class MainActivity : AppCompatActivity() {
             onWidgetModeSelected = settingsViewModel::selectWidgetMode,
             onIntervalSelected = settingsViewModel::selectInterval,
             onShowClientsChanged = settingsViewModel::setShowClientsInWidget,
+            onNotificationsEnabledChanged = settingsViewModel::setNotificationsEnabled,
+            onNotifyGradesChanged = settingsViewModel::setNotifyGrades,
+            onNotifyAttendanceRiskChanged = settingsViewModel::setNotifyAttendanceRisk,
             onNotifyWorkBookingsChanged = settingsViewModel::setNotifyWorkBookingChanges,
             onNotifyWorkDepartureChanged = settingsViewModel::setNotifyWorkDeparture,
             onWorkDepartureLeadSaved = settingsViewModel::updateWorkDepartureLeadMinutes,
             onNotifyEveningPreviewChanged = settingsViewModel::setNotifyEveningPreview,
             onEveningPreviewSaved = settingsViewModel::updateEveningPreviewSettings,
+            onNotifyExamRemindersChanged = settingsViewModel::setNotifyExamReminders,
+            onExamReminderLeadSaved = settingsViewModel::updateExamReminderLeadMinutes,
             onEnableExactAlarmsClicked = ::openExactAlarmSettings,
             onWidgetHelpClicked = settingsViewModel::onWidgetHelpClicked,
             onPlaceSelected = settingsViewModel::selectPlace,
@@ -185,6 +191,7 @@ class MainActivity : AppCompatActivity() {
             onFinalSaveClicked = settingsViewModel::saveFinalCredentials,
             onFinalLogoutClicked = settingsViewModel::logoutFinal,
             onAddExam = settingsViewModel::addExam,
+            onUpdateExam = settingsViewModel::updateExam,
             onDeleteExamClicked = settingsViewModel::deleteExam,
             onImportExamsClicked = { examsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onImportClicked = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -332,6 +339,7 @@ class MainActivity : AppCompatActivity() {
         }
         val scheduleState = scheduleViewModel.uiState.value
         settingsScreen.render(state, scheduleState.isRefreshing)
+        updateNotificationBanner()
         renderTopBar()
     }
 
@@ -351,14 +359,17 @@ class MainActivity : AppCompatActivity() {
                     gradesViewModel.refreshIfNeeded()
                 }
             }
-            SettingsUiEvent.MasterShareChanged -> incomeViewModel.reload()
+            SettingsUiEvent.MasterShareChanged -> {
+                incomeViewModel.reload()
+                scheduleViewModel.reload()
+            }
             SettingsUiEvent.ExamsChanged -> scheduleViewModel.reload(publishWidget = true)
             SettingsUiEvent.ScheduleNeedsRefresh -> {
                 scheduleViewModel.refresh()
                 incomeViewModel.onAccountOrPlaceChanged()
                 val settingsState = settingsViewModel.uiState.value
                 if (settingsState.isLoggedIn &&
-                    (settingsState.notifyWorkBookingChanges || settingsState.notifyWorkDeparture)
+                    (settingsState.effectiveNotifyWorkBookingChanges || settingsState.effectiveNotifyWorkDeparture)
                 ) {
                     maybeRequestNotificationPermission()
                 }
@@ -462,6 +473,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestNotificationPermissionIfNeeded() {
+        if (!settingsViewModel.uiState.value.notificationsEnabled) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         if (AndroidGradeNotifier.hasPermission(this)) return
         if (!appPrefs.notificationPermissionPrompted ||
@@ -488,9 +500,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun canPromptNotifications(): Boolean {
         val settingsState = settingsViewModel.uiState.value
-        val hasNotifiableSource = gradesViewModel.uiState.value.hasCredentials ||
-            settingsState.notifyEveningPreview ||
-            (settingsState.isLoggedIn && (settingsState.notifyWorkBookingChanges || settingsState.notifyWorkDeparture))
+        if (!settingsState.notificationsEnabled) return false
+        val hasNotifiableSource = (gradesViewModel.uiState.value.hasCredentials &&
+            (settingsState.effectiveNotifyGrades || settingsState.effectiveNotifyAttendanceRisk)) ||
+            settingsState.effectiveNotifyEveningPreview ||
+            (settingsState.effectiveNotifyExamReminders && settingsState.exams.isNotEmpty()) ||
+            (settingsState.isLoggedIn &&
+                (settingsState.effectiveNotifyWorkBookingChanges || settingsState.effectiveNotifyWorkDeparture))
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             hasNotifiableSource &&
             !AndroidGradeNotifier.hasPermission(this)
@@ -502,8 +518,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNotificationBanner(hasCredentials: Boolean = gradesViewModel.uiState.value.hasCredentials) {
+        val settingsState = settingsViewModel.uiState.value
         val visible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             hasCredentials &&
+            (settingsState.effectiveNotifyGrades || settingsState.effectiveNotifyAttendanceRisk) &&
             !AndroidGradeNotifier.hasPermission(this) &&
             !appPrefs.notificationPromptDismissed
         gradesScreen.setNotificationBannerVisible(visible)
