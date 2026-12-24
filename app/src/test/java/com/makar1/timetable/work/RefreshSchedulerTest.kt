@@ -21,6 +21,8 @@ class RefreshSchedulerTest {
         override var workDepartureLeadMinutes: Int = 20,
         override var notifyEveningPreview: Boolean = true,
         override var notifyGrades: Boolean = true,
+        override var notifyExamReminders: Boolean = true,
+        override var examReminderLeadMinutes: Int = 60,
         override var eveningSleepMinutes: Int = 480,
         override var eveningMorningPrepMinutes: Int = 60,
         override var eveningWindDownMinutes: Int = 120,
@@ -89,14 +91,23 @@ class RefreshSchedulerTest {
             start = "2026-12-19T09:00:00",
             end = "2026-12-19T10:30:00"
         )
+        val examEvent = ScheduleEvent(
+            id = "exam-1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS201 Algorithms",
+            start = "2026-12-18T15:00",
+            end = "2026-12-18T17:00",
+            location = "CR120",
+            isExam = true
+        )
         val snapshot = WidgetSnapshot(
             date = "2026-12-18",
             timezone = "Europe/Bucharest",
             sonlineOk = true,
-            events = listOf(todayEvent),
+            events = listOf(todayEvent, examEvent),
             tomorrow = listOf(tomorrowEvent),
             week = listOf(
-                DayEvents(date = "2026-12-18", events = listOf(todayEvent)),
+                DayEvents(date = "2026-12-18", events = listOf(todayEvent, examEvent)),
                 DayEvents(date = "2026-12-19", events = listOf(tomorrowEvent))
             )
         )
@@ -106,33 +117,50 @@ class RefreshSchedulerTest {
         val masterOffPrefs = TestPrefs(
             notificationsEnabled = false,
             notifyWorkDeparture = true,
-            notifyEveningPreview = true
+            notifyEveningPreview = true,
+            notifyExamReminders = true
         )
         val offPlan = RefreshScheduler.planAllAlarms(snapshot, masterOffPrefs, now)
         assertEquals(expectedMidnight, offPlan.midnightTriggerAtMillis)
         assertNull(offPlan.workDeparture)
         assertNull(offPlan.eveningPreview)
+        assertNull(offPlan.examReminder)
 
-        // Master ON with both channels ON: all three alarms planned.
+        // Master ON with all channels ON: all alarms planned.
         val masterOnPrefs = TestPrefs(
             notificationsEnabled = true,
             notifyWorkDeparture = true,
-            notifyEveningPreview = true
+            notifyEveningPreview = true,
+            notifyExamReminders = true,
+            examReminderLeadMinutes = 45
         )
         val onPlan = RefreshScheduler.planAllAlarms(snapshot, masterOnPrefs, now)
         assertEquals(expectedMidnight, onPlan.midnightTriggerAtMillis)
         assertNotNull(onPlan.workDeparture)
         assertNotNull(onPlan.eveningPreview)
+        assertEquals("exam-1", onPlan.examReminder?.eventId)
+        assertEquals(45, onPlan.examReminder?.leadMinutes)
 
-        // Master ON with only evening preview OFF: work departure stays armed, evening cancelled.
+        // Already notified exam key is skipped.
+        val dedupPlan = RefreshScheduler.planAllAlarms(
+            snapshot = snapshot,
+            prefs = masterOnPrefs,
+            now = now,
+            notifiedExamReminderKeys = setOf("exam-1|2026-12-18|15:00")
+        )
+        assertNull(dedupPlan.examReminder)
+
+        // Master ON with evening preview and exam reminders OFF: work departure stays armed.
         val partialPrefs = TestPrefs(
             notificationsEnabled = true,
             notifyWorkDeparture = true,
-            notifyEveningPreview = false
+            notifyEveningPreview = false,
+            notifyExamReminders = false
         )
         val partialPlan = RefreshScheduler.planAllAlarms(snapshot, partialPrefs, now)
         assertEquals(expectedMidnight, partialPlan.midnightTriggerAtMillis)
         assertNotNull(partialPlan.workDeparture)
         assertNull(partialPlan.eveningPreview)
+        assertNull(partialPlan.examReminder)
     }
 }

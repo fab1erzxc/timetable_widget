@@ -41,6 +41,8 @@
     <string name="work_departure_notification_channel_desc">Напоминания о выходе перед рабочими записями Sonline</string>
     <string name="evening_preview_notification_channel_name">Вечернее превью и сон</string>
     <string name="evening_preview_notification_channel_desc">Вечерний план на завтра и рекомендация времени отбоя</string>
+    <string name="exam_reminder_notification_channel_name">Напоминания об экзаменах</string>
+    <string name="exam_reminder_notification_channel_desc">Высокоприоритетные напоминания перед началом экзаменов с аудиторией</string>
     <string name="section_notifications">Уведомления</string>
     <string name="option_notifications_master">Все уведомления</string>
     <string name="hint_notifications_master">Отключите на планшете, чтобы выключить все пуши, будильники и запросы разрешений. Данные продолжат обновляться тихо.</string>
@@ -57,6 +59,9 @@
     <string name="hint_evening_morning_prep">Сборы (мин, 0–240)</string>
     <string name="hint_evening_wind_down">Запас до отбоя (ч, 0–4)</string>
     <string name="hint_evening_cutoff">Потолок (ЧЧ:ММ)</string>
+    <string name="option_notify_exam_reminders">Напоминания об экзаменах</string>
+    <string name="hint_notify_exam_reminders">Напоминать перед началом каждого экзамена с указанием аудитории.</string>
+    <string name="hint_exam_reminder_lead">За сколько минут (15–180)</string>
     <string name="action_save">Сохранить</string>
     <string name="exact_alarm_hint">Точные будильники отключены — напоминание может приходить с задержкой.</string>
     <string name="action_enable_exact_alarms">Включить точные будильники</string>
@@ -118,6 +123,7 @@
     <string name="action_import_exams">Импорт JSON</string>
     <string name="action_delete_exam">Удалить</string>
     <string name="dialog_add_exam_title">Новый экзамен</string>
+    <string name="dialog_edit_exam_title">Редактировать экзамен</string>
     <string name="hint_exam_date">Дата (ГГГГ-ММ-ДД)</string>
     <string name="hint_exam_start">Начало (ЧЧ:ММ)</string>
     <string name="hint_exam_end">Конец (ЧЧ:ММ)</string>

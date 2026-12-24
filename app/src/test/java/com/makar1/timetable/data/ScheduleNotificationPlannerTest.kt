@@ -686,4 +686,199 @@ class ScheduleNotificationPlannerTest {
             ScheduleNotificationPlanner.resolveWidgetEveningBedtime(legacySnapshot, customSettings, now)
         )
     }
+
+    @Test
+    fun `plans exam reminders only for upcoming active exams with configured lead time and room`() {
+        val tomorrow = today.plusDays(1)
+        val snapshot = snapshotOf(
+            mapOf(
+                0L to listOf(
+                    study("lesson-1", date = today, startHm = "10:00", endHm = "11:30", title = "CS101", isExam = false),
+                    work("work-1", date = today, startHm = "11:00", endHm = "12:00"),
+                    ScheduleEvent(
+                        id = "exam-past",
+                        kind = ScheduleEvent.KIND_STUDY,
+                        title = "MATH101 Calculus",
+                        start = "${today}T12:30",
+                        end = "${today}T14:00",
+                        location = "B101",
+                        isExam = true
+                    ),
+                    ScheduleEvent(
+                        id = "exam-canceled",
+                        kind = ScheduleEvent.KIND_STUDY,
+                        title = "PHYS101",
+                        start = "${today}T15:00",
+                        end = "${today}T16:30",
+                        location = "Lab 1",
+                        statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT,
+                        isExam = true
+                    ),
+                    ScheduleEvent(
+                        id = "exam-1",
+                        kind = ScheduleEvent.KIND_STUDY,
+                        title = "CS201 Algorithms",
+                        start = "${today}T14:00",
+                        end = "${today}T16:00",
+                        location = "CR120",
+                        isExam = true
+                    )
+                ),
+                1L to listOf(
+                    ScheduleEvent(
+                        id = "exam-2",
+                        kind = ScheduleEvent.KIND_STUDY,
+                        title = "ENG102",
+                        start = "${tomorrow}T09:30",
+                        end = "${tomorrow}T11:00",
+                        location = null,
+                        isExam = true
+                    )
+                )
+            )
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+
+        val reminders = ScheduleNotificationPlanner.planExamReminders(
+            snapshot = snapshot,
+            settings = ExamReminderSettings(enabled = true, leadMinutes = 60),
+            now = now
+        )
+
+        assertEquals(listOf("exam-1", "exam-2"), reminders.map { it.eventId })
+        assertEquals("CS201 Algorithms", reminders[0].title)
+        assertEquals("CR120", reminders[0].room)
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 13, 0, 0, 0, zone), reminders[0].triggerAt)
+        assertEquals(60, reminders[0].leadMinutes)
+        assertEquals("exam-1|2026-12-18|14:00", reminders[0].dedupKey)
+        assertEquals(ZonedDateTime.of(2026, 12, 19, 8, 30, 0, 0, zone), reminders[1].triggerAt)
+        assertEquals("exam-2|2026-12-19|09:30", reminders[1].dedupKey)
+
+        // Disabled returns empty and clamps leadMinutes into 15..180.
+        assertTrue(
+            ScheduleNotificationPlanner.planExamReminders(
+                snapshot = snapshot,
+                settings = ExamReminderSettings(enabled = false, leadMinutes = 60),
+                now = now
+            ).isEmpty()
+        )
+        assertEquals(15, ExamReminderSettings.clampLeadMinutes(5))
+        assertEquals(180, ExamReminderSettings.clampLeadMinutes(300))
+    }
+
+    @Test
+    fun `exam reminder deduplicates by examId-date-start and re-arms when exam is rescheduled`() {
+        val examOriginal = ScheduleEvent(
+            id = "exam-1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS201 Algorithms",
+            start = "${today}T14:00",
+            end = "${today}T16:00",
+            location = "CR120",
+            isExam = true
+        )
+        val examSecond = ScheduleEvent(
+            id = "exam-2",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "MATH201",
+            start = "${today}T17:00",
+            end = "${today}T19:00",
+            location = "B204",
+            isExam = true
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+        val settings = ExamReminderSettings(enabled = true, leadMinutes = 60)
+
+        val originalSnapshot = snapshotOf(mapOf(0L to listOf(examOriginal, examSecond)))
+        val alreadyNotified = setOf("exam-1|2026-12-18|14:00")
+
+        // Original exam-1 already notified -> nextExamReminder skips it and picks exam-2.
+        val nextAfterFirst = ScheduleNotificationPlanner.nextExamReminder(
+            snapshot = originalSnapshot,
+            settings = settings,
+            now = now,
+            notifiedKeys = alreadyNotified
+        )
+        assertEquals("exam-2", nextAfterFirst?.eventId)
+
+        // Rescheduling exam-1 from 14:00 to 15:30 produces a new dedup key and re-arms it.
+        val rescheduledExam = examOriginal.copy(start = "${today}T15:30", end = "${today}T17:30")
+        val rescheduledSnapshot = snapshotOf(mapOf(0L to listOf(rescheduledExam, examSecond)))
+        val nextAfterReschedule = ScheduleNotificationPlanner.nextExamReminder(
+            snapshot = rescheduledSnapshot,
+            settings = settings,
+            now = now,
+            notifiedKeys = alreadyNotified
+        )
+        assertEquals("exam-1", nextAfterReschedule?.eventId)
+        assertEquals("exam-1|2026-12-18|15:30", nextAfterReschedule?.dedupKey)
+        assertEquals(ZonedDateTime.of(2026, 12, 18, 14, 30, 0, 0, zone), nextAfterReschedule?.triggerAt)
+    }
+
+    @Test
+    fun `resolveDueExamReminder validates active, unrescheduled, not-yet-started, and unnotified exam`() {
+        val activeExam = ScheduleEvent(
+            id = "exam-1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS201 Algorithms",
+            start = "${today}T14:00",
+            end = "${today}T16:00",
+            location = "CR120",
+            isExam = true
+        )
+        val snapshot = snapshotOf(mapOf(0L to listOf(activeExam)))
+        val beforeStart = ZonedDateTime.of(2026, 12, 18, 13, 0, 0, 0, zone)
+        val atStart = ZonedDateTime.of(2026, 12, 18, 14, 0, 0, 0, zone)
+
+        assertEquals(
+            activeExam,
+            ScheduleNotificationPlanner.resolveDueExamReminder(
+                snapshot = snapshot,
+                eventId = "exam-1",
+                expectedStart = "${today}T14:00",
+                now = beforeStart,
+                notifiedKeys = emptySet()
+            )
+        )
+        // Already notified -> null
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueExamReminder(
+                snapshot = snapshot,
+                eventId = "exam-1",
+                expectedStart = "${today}T14:00",
+                now = beforeStart,
+                notifiedKeys = setOf("exam-1|2026-12-18|14:00")
+            )
+        )
+        // Rescheduled -> null
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueExamReminder(
+                snapshot = snapshot,
+                eventId = "exam-1",
+                expectedStart = "${today}T15:00",
+                now = beforeStart,
+                notifiedKeys = emptySet()
+            )
+        )
+        // Already started -> null
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueExamReminder(
+                snapshot = snapshot,
+                eventId = "exam-1",
+                expectedStart = "${today}T14:00",
+                now = atStart,
+                notifiedKeys = emptySet()
+            )
+        )
+        // Missing -> null
+        assertNull(
+            ScheduleNotificationPlanner.resolveDueExamReminder(
+                snapshot = snapshot,
+                eventId = "exam-deleted",
+                expectedStart = "${today}T14:00",
+                now = beforeStart,
+                notifiedKeys = emptySet()
+            )
+        )
+    }
 }

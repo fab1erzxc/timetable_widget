@@ -174,6 +174,8 @@ class MainActivity : AppCompatActivity() {
             onWorkDepartureLeadSaved = settingsViewModel::updateWorkDepartureLeadMinutes,
             onNotifyEveningPreviewChanged = settingsViewModel::setNotifyEveningPreview,
             onEveningPreviewSaved = settingsViewModel::updateEveningPreviewSettings,
+            onNotifyExamRemindersChanged = settingsViewModel::setNotifyExamReminders,
+            onExamReminderLeadSaved = settingsViewModel::updateExamReminderLeadMinutes,
             onEnableExactAlarmsClicked = ::openExactAlarmSettings,
             onWidgetHelpClicked = settingsViewModel::onWidgetHelpClicked,
             onPlaceSelected = settingsViewModel::selectPlace,
@@ -188,6 +190,7 @@ class MainActivity : AppCompatActivity() {
             onFinalSaveClicked = settingsViewModel::saveFinalCredentials,
             onFinalLogoutClicked = settingsViewModel::logoutFinal,
             onAddExam = settingsViewModel::addExam,
+            onUpdateExam = settingsViewModel::updateExam,
             onDeleteExamClicked = settingsViewModel::deleteExam,
             onImportExamsClicked = { examsImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
             onImportClicked = { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
@@ -499,6 +502,7 @@ class MainActivity : AppCompatActivity() {
         if (!settingsState.notificationsEnabled) return false
         val hasNotifiableSource = (gradesViewModel.uiState.value.hasCredentials && settingsState.effectiveNotifyGrades) ||
             settingsState.effectiveNotifyEveningPreview ||
+            (settingsState.effectiveNotifyExamReminders && settingsState.exams.isNotEmpty()) ||
             (settingsState.isLoggedIn &&
                 (settingsState.effectiveNotifyWorkBookingChanges || settingsState.effectiveNotifyWorkDeparture))
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

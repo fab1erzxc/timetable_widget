@@ -255,6 +255,8 @@ class BackgroundSyncCoordinatorTest {
             override var workDepartureLeadMinutes: Int = 20
             override var notifyEveningPreview: Boolean = true
             override var notifyGrades: Boolean = true
+            override var notifyExamReminders: Boolean = true
+            override var examReminderLeadMinutes: Int = 60
             override var eveningSleepMinutes: Int = 480
             override var eveningMorningPrepMinutes: Int = 60
             override var eveningWindDownMinutes: Int = 120
