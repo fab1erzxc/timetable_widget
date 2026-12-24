@@ -1,13 +1,22 @@
 package com.makar1.timetable.work
 
+import com.makar1.timetable.data.AttendanceRepository
+import com.makar1.timetable.data.AttendanceRiskChange
+import com.makar1.timetable.data.AttendanceRiskNotifier
+import com.makar1.timetable.data.AttendanceStatus
+import com.makar1.timetable.data.CourseAttendance
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.DayEvents
+import com.makar1.timetable.data.FinalAttendanceClient
+import com.makar1.timetable.data.FinalAttendanceSnapshot
 import com.makar1.timetable.data.FinalGradesClient
 import com.makar1.timetable.data.FinalGradesSnapshot
 import com.makar1.timetable.data.GradeChange
 import com.makar1.timetable.data.GradeItem
 import com.makar1.timetable.data.GradeNotifier
 import com.makar1.timetable.data.GradesRepository
+import com.makar1.timetable.data.InMemoryAttendanceBaselineStore
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
@@ -255,6 +264,7 @@ class BackgroundSyncCoordinatorTest {
             override var workDepartureLeadMinutes: Int = 20
             override var notifyEveningPreview: Boolean = true
             override var notifyGrades: Boolean = true
+            override var notifyAttendanceRisk: Boolean = true
             override var eveningSleepMinutes: Int = 480
             override var eveningMorningPrepMinutes: Int = 60
             override var eveningWindDownMinutes: Int = 120
@@ -318,9 +328,13 @@ class BackgroundSyncCoordinatorTest {
             studentName = "STUDENT",
             courses = listOf(CourseGrades(1L, "CS101", "INTRO", items = listOf(GradeItem("Midterm", "70"))))
         )
+        var currentAttendance = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 10, AttendanceStatus.PRESENT))
+        )
 
         val bookingNotifications = mutableListOf<List<WorkBookingChange>>()
         val gradeNotifications = mutableListOf<List<GradeChange>>()
+        val attendanceNotifications = mutableListOf<List<AttendanceRiskChange>>()
         var lastAlarmPlan: RefreshScheduler.AlarmSchedulePlan? = null
         var widgetPublishes = 0
 
@@ -333,11 +347,12 @@ class BackgroundSyncCoordinatorTest {
             nowProvider = { LocalDateTime.of(2026, 12, 18, 12, 0) }
         )
 
+        val finalCreds = InMemoryFinalCredentialsStore("2503070080", "pw")
         val gradesCache = InMemoryGradesCacheStore()
         val gradesBaseline = InMemoryGradesBaselineStore()
         val gradesRepo = GradesRepository(
             gradesClient = FinalGradesClient { _, _ -> currentGrades },
-            credentialsStore = InMemoryFinalCredentialsStore("2503070080", "pw"),
+            credentialsStore = finalCreds,
             cacheStore = gradesCache,
             baselineStore = gradesBaseline,
             notifier = GradeNotifier { gradeNotifications += it },
@@ -345,10 +360,23 @@ class BackgroundSyncCoordinatorTest {
             clockMillis = { 1_700_000_000_000L }
         )
 
+        val attendanceCache = InMemoryAttendanceCacheStore()
+        val attendanceBaseline = InMemoryAttendanceBaselineStore()
+        val attendanceRepo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ -> currentAttendance },
+            credentialsStore = finalCreds,
+            cacheStore = attendanceCache,
+            baselineStore = attendanceBaseline,
+            notifier = AttendanceRiskNotifier { attendanceNotifications += it },
+            notificationsEnabled = { prefs.effectiveNotifyAttendanceRisk },
+            clockMillis = { 1_700_000_000_000L }
+        )
+
         val coordinator = BackgroundSyncCoordinator(
             refreshSchedule = { currentSnapshot },
             publishWidget = { widgetPublishes++ },
             syncGradesSilently = { gradesRepo.syncSilently() },
+            syncAttendanceSilently = { attendanceRepo.syncSilently() },
             rescheduleAlarms = { snap ->
                 lastAlarmPlan = RefreshScheduler.planAllAlarms(snap, prefs, now)
             },
@@ -359,10 +387,11 @@ class BackgroundSyncCoordinatorTest {
         coordinator.runBackgroundRefresh()
         assertEquals(0, bookingNotifications.size)
         assertEquals(0, gradeNotifications.size)
+        assertEquals(0, attendanceNotifications.size)
         assertNotNull(lastAlarmPlan?.workDeparture)
         assertNotNull(lastAlarmPlan?.eveningPreview)
 
-        // 2. Enable tablet mode (master toggle OFF) and receive new booking + new grade.
+        // 2. Enable tablet mode (master toggle OFF) and receive new booking + new grade + attendance risk deterioration.
         prefs.notificationsEnabled = false
         currentSnapshot = snapshotWith(listOf(booking1, booking2))
         currentGrades = FinalGradesSnapshot(
@@ -371,14 +400,20 @@ class BackgroundSyncCoordinatorTest {
                 CourseGrades(1L, "CS101", "INTRO", items = listOf(GradeItem("Midterm", "70"), GradeItem("Final", "88")))
             )
         )
+        currentAttendance = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 24, AttendanceStatus.PRESENT))
+        )
         coordinator.runBackgroundRefresh()
 
         assertEquals(2, widgetPublishes)
         assertEquals(0, bookingNotifications.size)
         assertEquals(0, gradeNotifications.size)
+        assertEquals(0, attendanceNotifications.size)
         assertEquals(2, bookingBaseline.load()?.bookings?.size)
         assertEquals("88", gradesCache.load()?.courses?.single()?.items?.last()?.score)
         assertEquals("88", gradesBaseline.load()?.snapshot?.courses?.single()?.items?.last()?.score)
+        assertEquals(24, attendanceCache.load()?.items?.single()?.absenteeismPercent)
+        assertEquals(24, attendanceBaseline.load()?.snapshot?.items?.single()?.absenteeismPercent)
         assertEquals(RefreshScheduler.nextMidnightMillis(now), lastAlarmPlan?.midnightTriggerAtMillis)
         assertNull(lastAlarmPlan?.workDeparture)
         assertNull(lastAlarmPlan?.eveningPreview)
@@ -388,11 +423,13 @@ class BackgroundSyncCoordinatorTest {
         coordinator.runBackgroundRefresh()
         assertEquals(0, bookingNotifications.size)
         assertEquals(0, gradeNotifications.size)
+        assertEquals(0, attendanceNotifications.size)
         assertNotNull(lastAlarmPlan?.workDeparture)
         assertNotNull(lastAlarmPlan?.eveningPreview)
 
-        // 4. Disable only grades toggle -> work booking fires, grades stay silent & update baseline.
+        // 4. Disable grades & attendance toggles -> work booking fires, grades & attendance stay silent & update baselines.
         prefs.notifyGrades = false
+        prefs.notifyAttendanceRisk = false
         currentSnapshot = snapshotWith(listOf(booking1, booking2, booking3))
         currentGrades = FinalGradesSnapshot(
             studentName = "STUDENT",
@@ -400,11 +437,25 @@ class BackgroundSyncCoordinatorTest {
                 CourseGrades(1L, "CS101", "INTRO", items = listOf(GradeItem("Midterm", "70"), GradeItem("Final", "95")))
             )
         )
+        currentAttendance = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 31, AttendanceStatus.PRESENT))
+        )
         coordinator.runBackgroundRefresh()
         assertEquals(1, bookingNotifications.size)
         assertEquals(0, gradeNotifications.size)
+        assertEquals(0, attendanceNotifications.size)
         assertEquals("95", gradesBaseline.load()?.snapshot?.courses?.single()?.items?.last()?.score)
+        assertEquals(31, attendanceBaseline.load()?.snapshot?.items?.single()?.absenteeismPercent)
         assertNotNull(lastAlarmPlan?.workDeparture)
         assertNotNull(lastAlarmPlan?.eveningPreview)
+
+        // 5. Re-enable attendance toggle and transition to ABSENT -> attendance risk push fires.
+        prefs.notifyAttendanceRisk = true
+        currentAttendance = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 33, AttendanceStatus.ABSENT))
+        )
+        coordinator.runBackgroundRefresh()
+        assertEquals(1, attendanceNotifications.size)
+        assertEquals("CS101", attendanceNotifications.single().single().courseCode)
     }
 }

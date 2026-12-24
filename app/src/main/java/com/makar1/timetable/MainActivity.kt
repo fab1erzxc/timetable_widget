@@ -169,6 +169,7 @@ class MainActivity : AppCompatActivity() {
             onShowClientsChanged = settingsViewModel::setShowClientsInWidget,
             onNotificationsEnabledChanged = settingsViewModel::setNotificationsEnabled,
             onNotifyGradesChanged = settingsViewModel::setNotifyGrades,
+            onNotifyAttendanceRiskChanged = settingsViewModel::setNotifyAttendanceRisk,
             onNotifyWorkBookingsChanged = settingsViewModel::setNotifyWorkBookingChanges,
             onNotifyWorkDepartureChanged = settingsViewModel::setNotifyWorkDeparture,
             onWorkDepartureLeadSaved = settingsViewModel::updateWorkDepartureLeadMinutes,
@@ -497,7 +498,8 @@ class MainActivity : AppCompatActivity() {
     private fun canPromptNotifications(): Boolean {
         val settingsState = settingsViewModel.uiState.value
         if (!settingsState.notificationsEnabled) return false
-        val hasNotifiableSource = (gradesViewModel.uiState.value.hasCredentials && settingsState.effectiveNotifyGrades) ||
+        val hasNotifiableSource = (gradesViewModel.uiState.value.hasCredentials &&
+            (settingsState.effectiveNotifyGrades || settingsState.effectiveNotifyAttendanceRisk)) ||
             settingsState.effectiveNotifyEveningPreview ||
             (settingsState.isLoggedIn &&
                 (settingsState.effectiveNotifyWorkBookingChanges || settingsState.effectiveNotifyWorkDeparture))
@@ -515,7 +517,7 @@ class MainActivity : AppCompatActivity() {
         val settingsState = settingsViewModel.uiState.value
         val visible = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             hasCredentials &&
-            settingsState.effectiveNotifyGrades &&
+            (settingsState.effectiveNotifyGrades || settingsState.effectiveNotifyAttendanceRisk) &&
             !AndroidGradeNotifier.hasPermission(this) &&
             !appPrefs.notificationPromptDismissed
         gradesScreen.setNotificationBannerVisible(visible)
