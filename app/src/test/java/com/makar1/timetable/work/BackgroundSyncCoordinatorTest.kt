@@ -1,12 +1,35 @@
 package com.makar1.timetable.work
 
+import com.makar1.timetable.data.CourseGrades
+import com.makar1.timetable.data.DayEvents
+import com.makar1.timetable.data.FinalGradesClient
+import com.makar1.timetable.data.FinalGradesSnapshot
+import com.makar1.timetable.data.GradeChange
+import com.makar1.timetable.data.GradeItem
+import com.makar1.timetable.data.GradeNotifier
+import com.makar1.timetable.data.GradesRepository
+import com.makar1.timetable.data.InMemoryFinalCredentialsStore
+import com.makar1.timetable.data.InMemoryGradesBaselineStore
+import com.makar1.timetable.data.InMemoryGradesCacheStore
+import com.makar1.timetable.data.InMemoryWorkBaselineStore
+import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.WidgetSnapshot
+import com.makar1.timetable.data.WorkAccountScope
+import com.makar1.timetable.data.WorkBookingChange
+import com.makar1.timetable.data.WorkBookingChangeTracker
+import com.makar1.timetable.data.WorkBookingNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class BackgroundSyncCoordinatorTest {
 
@@ -216,5 +239,172 @@ class BackgroundSyncCoordinatorTest {
 
         assertTrue(outcome is BackgroundRefreshOutcome.Success)
         assertEquals(listOf("refresh", "publish", "alarms", "grades", "attendance"), log)
+    }
+
+    @Test
+    fun `tablet mode silences all channels and cancels notification alarms while updating baselines silently`() = runBlocking {
+        val prefs = object : SettingsPreferences {
+            override var widgetMode: String = "TODAY"
+            override var finalLastSync: Long = 0L
+            override var masterSharePercent: Int = 40
+            override var intervalMinutes: Long = 30L
+            override var showClientsInWidget: Boolean = true
+            override var notificationsEnabled: Boolean = true
+            override var notifyWorkBookingChanges: Boolean = true
+            override var notifyWorkDeparture: Boolean = true
+            override var workDepartureLeadMinutes: Int = 20
+            override var notifyEveningPreview: Boolean = true
+            override var notifyGrades: Boolean = true
+            override var eveningSleepMinutes: Int = 480
+            override var eveningMorningPrepMinutes: Int = 60
+            override var eveningWindDownMinutes: Int = 120
+            override var eveningCutoffMinutes: Int = 22 * 60
+            override var finalStudent: String = ""
+            override var semesterStart: String = ""
+            override var semesterEnd: String = ""
+            override val userName: String = ""
+            override val userLogin: String = ""
+        }
+
+        val zone = ZoneId.of("Europe/Bucharest")
+        val now = ZonedDateTime.of(2026, 12, 18, 12, 0, 0, 0, zone)
+        val scope = WorkAccountScope(placeId = 10L, staffId = 20L, userId = 30L)
+        val booking1 = ScheduleEvent(
+            id = "w1",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка",
+            client = "Анна",
+            start = "2026-12-18T14:00:00",
+            end = "2026-12-18T15:00:00"
+        )
+        val booking2 = ScheduleEvent(
+            id = "w2",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Окрашивание",
+            client = "Мария",
+            start = "2026-12-18T16:00:00",
+            end = "2026-12-18T17:00:00"
+        )
+        val booking3 = ScheduleEvent(
+            id = "w3",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Укладка",
+            client = "Ольга",
+            start = "2026-12-18T18:00:00",
+            end = "2026-12-18T19:00:00"
+        )
+        val tomorrowLesson = ScheduleEvent(
+            id = "s1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "MATH101",
+            start = "2026-12-19T09:00:00",
+            end = "2026-12-19T10:30:00"
+        )
+
+        fun snapshotWith(todayWork: List<ScheduleEvent>) = WidgetSnapshot(
+            date = "2026-12-18",
+            timezone = "Europe/Bucharest",
+            sonlineOk = true,
+            events = todayWork,
+            tomorrow = listOf(tomorrowLesson),
+            week = listOf(
+                DayEvents(date = "2026-12-18", events = todayWork),
+                DayEvents(date = "2026-12-19", events = listOf(tomorrowLesson))
+            )
+        )
+
+        var currentSnapshot = snapshotWith(listOf(booking1))
+        var currentGrades = FinalGradesSnapshot(
+            studentName = "STUDENT",
+            courses = listOf(CourseGrades(1L, "CS101", "INTRO", items = listOf(GradeItem("Midterm", "70"))))
+        )
+
+        val bookingNotifications = mutableListOf<List<WorkBookingChange>>()
+        val gradeNotifications = mutableListOf<List<GradeChange>>()
+        var lastAlarmPlan: RefreshScheduler.AlarmSchedulePlan? = null
+        var widgetPublishes = 0
+
+        val bookingBaseline = InMemoryWorkBaselineStore()
+        val bookingTracker = WorkBookingChangeTracker(
+            baselineStore = bookingBaseline,
+            scopeProvider = { scope },
+            notificationsEnabled = { prefs.effectiveNotifyWorkBookingChanges },
+            notifier = WorkBookingNotifier { bookingNotifications += it },
+            nowProvider = { LocalDateTime.of(2026, 12, 18, 12, 0) }
+        )
+
+        val gradesCache = InMemoryGradesCacheStore()
+        val gradesBaseline = InMemoryGradesBaselineStore()
+        val gradesRepo = GradesRepository(
+            gradesClient = FinalGradesClient { _, _ -> currentGrades },
+            credentialsStore = InMemoryFinalCredentialsStore("2503070080", "pw"),
+            cacheStore = gradesCache,
+            baselineStore = gradesBaseline,
+            notifier = GradeNotifier { gradeNotifications += it },
+            notificationsEnabled = { prefs.effectiveNotifyGrades },
+            clockMillis = { 1_700_000_000_000L }
+        )
+
+        val coordinator = BackgroundSyncCoordinator(
+            refreshSchedule = { currentSnapshot },
+            publishWidget = { widgetPublishes++ },
+            syncGradesSilently = { gradesRepo.syncSilently() },
+            rescheduleAlarms = { snap ->
+                lastAlarmPlan = RefreshScheduler.planAllAlarms(snap, prefs, now)
+            },
+            onSnapshotRefreshed = { snap -> bookingTracker.processSnapshot(snap) }
+        )
+
+        // 1. Initial sync establishes baselines silently.
+        coordinator.runBackgroundRefresh()
+        assertEquals(0, bookingNotifications.size)
+        assertEquals(0, gradeNotifications.size)
+        assertNotNull(lastAlarmPlan?.workDeparture)
+        assertNotNull(lastAlarmPlan?.eveningPreview)
+
+        // 2. Enable tablet mode (master toggle OFF) and receive new booking + new grade.
+        prefs.notificationsEnabled = false
+        currentSnapshot = snapshotWith(listOf(booking1, booking2))
+        currentGrades = FinalGradesSnapshot(
+            studentName = "STUDENT",
+            courses = listOf(
+                CourseGrades(1L, "CS101", "INTRO", items = listOf(GradeItem("Midterm", "70"), GradeItem("Final", "88")))
+            )
+        )
+        coordinator.runBackgroundRefresh()
+
+        assertEquals(2, widgetPublishes)
+        assertEquals(0, bookingNotifications.size)
+        assertEquals(0, gradeNotifications.size)
+        assertEquals(2, bookingBaseline.load()?.bookings?.size)
+        assertEquals("88", gradesCache.load()?.courses?.single()?.items?.last()?.score)
+        assertEquals("88", gradesBaseline.load()?.snapshot?.courses?.single()?.items?.last()?.score)
+        assertEquals(RefreshScheduler.nextMidnightMillis(now), lastAlarmPlan?.midnightTriggerAtMillis)
+        assertNull(lastAlarmPlan?.workDeparture)
+        assertNull(lastAlarmPlan?.eveningPreview)
+
+        // 3. Re-enable master toggle with same data -> no stale burst, alarms re-armed.
+        prefs.notificationsEnabled = true
+        coordinator.runBackgroundRefresh()
+        assertEquals(0, bookingNotifications.size)
+        assertEquals(0, gradeNotifications.size)
+        assertNotNull(lastAlarmPlan?.workDeparture)
+        assertNotNull(lastAlarmPlan?.eveningPreview)
+
+        // 4. Disable only grades toggle -> work booking fires, grades stay silent & update baseline.
+        prefs.notifyGrades = false
+        currentSnapshot = snapshotWith(listOf(booking1, booking2, booking3))
+        currentGrades = FinalGradesSnapshot(
+            studentName = "STUDENT",
+            courses = listOf(
+                CourseGrades(1L, "CS101", "INTRO", items = listOf(GradeItem("Midterm", "70"), GradeItem("Final", "95")))
+            )
+        )
+        coordinator.runBackgroundRefresh()
+        assertEquals(1, bookingNotifications.size)
+        assertEquals(0, gradeNotifications.size)
+        assertEquals("95", gradesBaseline.load()?.snapshot?.courses?.single()?.items?.last()?.score)
+        assertNotNull(lastAlarmPlan?.workDeparture)
+        assertNotNull(lastAlarmPlan?.eveningPreview)
     }
 }

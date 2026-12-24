@@ -90,10 +90,12 @@ data class SettingsUiState(
     val widgetMode: WidgetMode = WidgetMode.TODAY,
     val intervalMinutes: Long = 30L,
     val showClientsInWidget: Boolean = true,
+    val notificationsEnabled: Boolean = true,
     val notifyWorkBookingChanges: Boolean = true,
     val notifyWorkDeparture: Boolean = true,
     val workDepartureLeadMinutes: Int = WorkDepartureSettings.DEFAULT_LEAD_MINUTES,
     val notifyEveningPreview: Boolean = true,
+    val notifyGrades: Boolean = true,
     val eveningSleepMinutes: Int = EveningPreviewSettings.DEFAULT_SLEEP_MINUTES,
     val eveningMorningPrepMinutes: Int = EveningPreviewSettings.DEFAULT_MORNING_PREP_MINUTES,
     val eveningWindDownMinutes: Int = EveningPreviewSettings.DEFAULT_WIND_DOWN_MINUTES,
@@ -116,7 +118,19 @@ data class SettingsUiState(
     val finalStatus: String = "",
     val studyInfo: String = "",
     val exams: List<ExamEntry> = emptyList()
-)
+) {
+    val effectiveNotifyWorkBookingChanges: Boolean
+        get() = notificationsEnabled && notifyWorkBookingChanges
+
+    val effectiveNotifyWorkDeparture: Boolean
+        get() = notificationsEnabled && notifyWorkDeparture
+
+    val effectiveNotifyEveningPreview: Boolean
+        get() = notificationsEnabled && notifyEveningPreview
+
+    val effectiveNotifyGrades: Boolean
+        get() = notificationsEnabled && notifyGrades
+}
 
 /**
  * Holds UI state and user actions for the Settings tab (widget options, Sonline auth/salons,
@@ -182,11 +196,42 @@ class SettingsViewModel(
         }
     }
 
+    fun setNotificationsEnabled(checked: Boolean) {
+        if (settings.notificationsEnabled != checked) {
+            settings.notificationsEnabled = checked
+            _uiState.update {
+                it.copy(
+                    notificationsEnabled = checked,
+                    canScheduleExactAlarms = canScheduleExactAlarms()
+                )
+            }
+            refreshScheduler.scheduleWorkDeparture()
+            refreshScheduler.scheduleEveningPreview()
+            val hasActiveChannel = settings.notifyWorkBookingChanges ||
+                settings.notifyWorkDeparture ||
+                settings.notifyEveningPreview ||
+                settings.notifyGrades
+            if (checked && hasActiveChannel) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
+        }
+    }
+
+    fun setNotifyGrades(checked: Boolean) {
+        if (settings.notifyGrades != checked) {
+            settings.notifyGrades = checked
+            _uiState.update { it.copy(notifyGrades = checked) }
+            if (checked && settings.notificationsEnabled) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
+        }
+    }
+
     fun setNotifyWorkBookingChanges(checked: Boolean) {
         if (settings.notifyWorkBookingChanges != checked) {
             settings.notifyWorkBookingChanges = checked
             _uiState.update { it.copy(notifyWorkBookingChanges = checked) }
-            if (checked) {
+            if (checked && settings.notificationsEnabled) {
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
         }
@@ -202,7 +247,7 @@ class SettingsViewModel(
                 )
             }
             refreshScheduler.scheduleWorkDeparture()
-            if (checked) {
+            if (checked && settings.notificationsEnabled) {
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
         }
@@ -232,7 +277,7 @@ class SettingsViewModel(
                 )
             }
             refreshScheduler.scheduleEveningPreview()
-            if (checked) {
+            if (checked && settings.notificationsEnabled) {
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
         }
@@ -625,10 +670,12 @@ class SettingsViewModel(
                 widgetMode = WidgetMode.from(settings.widgetMode),
                 intervalMinutes = settings.intervalMinutes,
                 showClientsInWidget = settings.showClientsInWidget,
+                notificationsEnabled = settings.notificationsEnabled,
                 notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
                 notifyWorkDeparture = settings.notifyWorkDeparture,
                 workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
                 notifyEveningPreview = settings.notifyEveningPreview,
+                notifyGrades = settings.notifyGrades,
                 eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
                 eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
                 eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
@@ -697,10 +744,12 @@ class SettingsViewModel(
             widgetMode = WidgetMode.from(settings.widgetMode),
             intervalMinutes = settings.intervalMinutes,
             showClientsInWidget = settings.showClientsInWidget,
+            notificationsEnabled = settings.notificationsEnabled,
             notifyWorkBookingChanges = settings.notifyWorkBookingChanges,
             notifyWorkDeparture = settings.notifyWorkDeparture,
             workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
             notifyEveningPreview = settings.notifyEveningPreview,
+            notifyGrades = settings.notifyGrades,
             eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
             eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
             eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),

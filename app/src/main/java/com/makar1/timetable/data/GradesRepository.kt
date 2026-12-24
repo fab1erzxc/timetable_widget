@@ -63,6 +63,7 @@ class GradesRepository(
     private val cacheStore: GradesCacheStore,
     private val baselineStore: GradesBaselineStore,
     private val notifier: GradeNotifier,
+    private val notificationsEnabled: () -> Boolean = { true },
     private val clockMillis: () -> Long = { System.currentTimeMillis() }
 ) {
 
@@ -76,7 +77,8 @@ class GradesRepository(
         credentialsStore = PrefsFinalCredentialsStore(prefs, SecurePrefs(appContext)),
         cacheStore = PrefsGradesCacheStore(prefs),
         baselineStore = PrefsGradesBaselineStore(prefs),
-        notifier = AndroidGradeNotifier(appContext)
+        notifier = AndroidGradeNotifier(appContext),
+        notificationsEnabled = { prefs.effectiveNotifyGrades }
     )
 
     /**
@@ -102,7 +104,7 @@ class GradesRepository(
                 emptyList()
             }
             baselineStore.save(GradesBaseline(studentLogin = student, snapshot = stamped))
-            if (changes.isNotEmpty()) {
+            if (changes.isNotEmpty() && notificationsEnabled()) {
                 notifier.notify(changes)
             }
             stamped

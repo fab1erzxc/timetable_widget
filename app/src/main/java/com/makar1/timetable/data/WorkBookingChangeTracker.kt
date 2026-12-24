@@ -124,7 +124,7 @@ class WorkBookingChangeTracker(
                         userId = prefs.userId
                     )
                 },
-                notificationsEnabled = { prefs.notifyWorkBookingChanges },
+                notificationsEnabled = { prefs.effectiveNotifyWorkBookingChanges },
                 notifier = AndroidWorkBookingNotifier(app)
             )
         }

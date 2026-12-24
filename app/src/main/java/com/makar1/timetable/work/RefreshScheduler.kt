@@ -14,11 +14,13 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.EveningSleepPreview
 import com.makar1.timetable.data.ScheduleNotificationPlanner
 import com.makar1.timetable.data.ScheduleRepository
+import com.makar1.timetable.data.SettingsPreferences
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
-import com.makar1.timetable.data.WorkDepartureSettings
+import com.makar1.timetable.data.WorkDepartureReminder
 import com.makar1.timetable.util.TimeUtils
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
@@ -101,6 +103,54 @@ object RefreshScheduler {
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
     }
 
+    internal data class AlarmSchedulePlan(
+        val midnightTriggerAtMillis: Long,
+        val workDeparture: WorkDepartureReminder?,
+        val eveningPreview: EveningSleepPreview?
+    )
+
+    internal fun planAllAlarms(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        lastWorkDepartureNotifiedKey: String = "",
+        lastEveningPreviewNotifiedDate: String = ""
+    ): AlarmSchedulePlan = AlarmSchedulePlan(
+        midnightTriggerAtMillis = nextMidnightMillis(now),
+        workDeparture = planWorkDeparture(snapshot, prefs, now, lastWorkDepartureNotifiedKey),
+        eveningPreview = planEveningPreview(snapshot, prefs, now, lastEveningPreviewNotifiedDate)
+    )
+
+    internal fun planWorkDeparture(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        lastNotifiedKey: String
+    ): WorkDepartureReminder? {
+        if (snapshot == null || !prefs.effectiveNotifyWorkDeparture) return null
+        return ScheduleNotificationPlanner.nextWorkDeparture(
+            snapshot = snapshot,
+            settings = prefs.workDepartureSettings(),
+            now = now,
+            lastNotifiedKey = lastNotifiedKey
+        )
+    }
+
+    internal fun planEveningPreview(
+        snapshot: WidgetSnapshot?,
+        prefs: SettingsPreferences,
+        now: ZonedDateTime,
+        lastNotifiedDate: String
+    ): EveningSleepPreview? {
+        if (snapshot == null || !prefs.effectiveNotifyEveningPreview) return null
+        return ScheduleNotificationPlanner.planEveningSleepPreview(
+            snapshot = snapshot,
+            settings = prefs.eveningPreviewSettings(),
+            now = now,
+            lastNotifiedDate = lastNotifiedDate
+        )
+    }
+
     /**
      * Arms (or cancels) the next upcoming work departure reminder alarm using
      * [ScheduleNotificationPlanner]. Uses exact alarms when permitted on Android 12+,
@@ -110,29 +160,19 @@ object RefreshScheduler {
         val app = context.applicationContext
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
         val prefs = AppPrefs(app)
-        val settings = WorkDepartureSettings(
-            enabled = prefs.notifyWorkDeparture,
-            leadMinutes = prefs.workDepartureLeadMinutes
-        )
-
         val baseIntent = Intent(app, WorkDepartureReceiver::class.java).setAction(ACTION_WORK_DEPARTURE)
-        if (!settings.enabled) {
+        if (!prefs.effectiveNotifyWorkDeparture) {
             cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
             return
         }
 
         val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-        if (effectiveSnapshot == null) {
-            cancelAlarm(alarmManager, app, WORK_DEPARTURE_REQUEST_CODE, baseIntent)
-            return
-        }
-
-        val tzId = effectiveSnapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
-        val zone = TimeUtils.zone(tzId)
-        val next = ScheduleNotificationPlanner.nextWorkDeparture(
+        val tzId = effectiveSnapshot?.timezone?.ifBlank { StudyScheduleRepository(app).load().timezone }
+            ?: StudyScheduleRepository(app).load().timezone
+        val next = planWorkDeparture(
             snapshot = effectiveSnapshot,
-            settings = settings,
-            now = ZonedDateTime.now(zone),
+            prefs = prefs,
+            now = ZonedDateTime.now(TimeUtils.zone(tzId)),
             lastNotifiedKey = prefs.lastWorkDepartureNotifiedKey
         )
         if (next == null) {
@@ -165,26 +205,19 @@ object RefreshScheduler {
         val app = context.applicationContext
         val alarmManager = app.getSystemService(AlarmManager::class.java) ?: return
         val prefs = AppPrefs(app)
-        val settings = prefs.eveningPreviewSettings()
-
         val baseIntent = Intent(app, EveningPreviewReceiver::class.java).setAction(ACTION_EVENING_PREVIEW)
-        if (!settings.enabled) {
+        if (!prefs.effectiveNotifyEveningPreview) {
             cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
             return
         }
 
         val effectiveSnapshot = snapshot ?: runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-        if (effectiveSnapshot == null) {
-            cancelAlarm(alarmManager, app, EVENING_PREVIEW_REQUEST_CODE, baseIntent)
-            return
-        }
-
-        val tzId = effectiveSnapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
-        val zone = TimeUtils.zone(tzId)
-        val preview = ScheduleNotificationPlanner.planEveningSleepPreview(
+        val tzId = effectiveSnapshot?.timezone?.ifBlank { StudyScheduleRepository(app).load().timezone }
+            ?: StudyScheduleRepository(app).load().timezone
+        val preview = planEveningPreview(
             snapshot = effectiveSnapshot,
-            settings = settings,
-            now = ZonedDateTime.now(zone),
+            prefs = prefs,
+            now = ZonedDateTime.now(TimeUtils.zone(tzId)),
             lastNotifiedDate = prefs.lastEveningPreviewNotifiedDate
         )
         if (preview == null) {

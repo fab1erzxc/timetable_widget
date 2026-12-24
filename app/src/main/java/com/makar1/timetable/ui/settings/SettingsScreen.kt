@@ -31,6 +31,8 @@ class SettingsScreen(
     private val onWidgetModeSelected: (WidgetMode) -> Unit,
     private val onIntervalSelected: (Long) -> Unit,
     private val onShowClientsChanged: (Boolean) -> Unit,
+    private val onNotificationsEnabledChanged: (Boolean) -> Unit,
+    private val onNotifyGradesChanged: (Boolean) -> Unit,
     private val onNotifyWorkBookingsChanged: (Boolean) -> Unit,
     private val onNotifyWorkDepartureChanged: (Boolean) -> Unit,
     private val onWorkDepartureLeadSaved: (String) -> Unit,
@@ -85,6 +87,14 @@ class SettingsScreen(
 
         binding.showClientsSwitch.setOnCheckedChangeListener { _, checked ->
             if (!rendering) onShowClientsChanged(checked)
+        }
+
+        binding.notificationsEnabledSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotificationsEnabledChanged(checked)
+        }
+
+        binding.notifyGradesSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotifyGradesChanged(checked)
         }
 
         binding.notifyWorkBookingsSwitch.setOnCheckedChangeListener { _, checked ->
@@ -207,6 +217,14 @@ class SettingsScreen(
             binding.showClientsSwitch.isChecked = state.showClientsInWidget
         }
 
+        if (binding.notificationsEnabledSwitch.isChecked != state.notificationsEnabled) {
+            binding.notificationsEnabledSwitch.isChecked = state.notificationsEnabled
+        }
+
+        if (binding.notifyGradesSwitch.isChecked != state.notifyGrades) {
+            binding.notifyGradesSwitch.isChecked = state.notifyGrades
+        }
+
         if (binding.notifyWorkBookingsSwitch.isChecked != state.notifyWorkBookingChanges) {
             binding.notifyWorkBookingsSwitch.isChecked = state.notifyWorkBookingChanges
         }
@@ -224,8 +242,24 @@ class SettingsScreen(
         binding.eveningPreviewOptionsGroup.visibility =
             if (state.notifyEveningPreview) View.VISIBLE else View.GONE
 
+        val channelsEnabled = state.notificationsEnabled
+        binding.notificationChannelsContainer.alpha = if (channelsEnabled) 1f else 0.5f
+        binding.notifyGradesSwitch.isEnabled = channelsEnabled
+        binding.notifyWorkBookingsSwitch.isEnabled = channelsEnabled
+        binding.notifyWorkDepartureSwitch.isEnabled = channelsEnabled
+        binding.workDepartureLeadInput.isEnabled = channelsEnabled
+        binding.workDepartureLeadSaveButton.isEnabled = channelsEnabled
+        binding.notifyEveningPreviewSwitch.isEnabled = channelsEnabled
+        binding.eveningSleepHoursInput.isEnabled = channelsEnabled
+        binding.eveningMorningPrepInput.isEnabled = channelsEnabled
+        binding.eveningWindDownInput.isEnabled = channelsEnabled
+        binding.eveningCutoffInput.isEnabled = channelsEnabled
+        binding.eveningPreviewSaveButton.isEnabled = channelsEnabled
+
         binding.exactAlarmPromptGroup.visibility =
-            if ((state.notifyWorkDeparture || state.notifyEveningPreview) && !state.canScheduleExactAlarms) {
+            if ((state.effectiveNotifyWorkDeparture || state.effectiveNotifyEveningPreview) &&
+                !state.canScheduleExactAlarms
+            ) {
                 View.VISIBLE
             } else {
                 View.GONE
