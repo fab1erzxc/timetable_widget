@@ -10,6 +10,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.makar1.timetable.R
 import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.IncomeEntry
+import com.makar1.timetable.data.IncomePeriodDelta
 import com.makar1.timetable.data.IncomePeriodMode
 import com.makar1.timetable.data.IncomeSummary
 import com.makar1.timetable.databinding.ItemIncomeDayBinding
@@ -82,7 +83,7 @@ class IncomeScreen(
 
             renderMeta(state)
             renderError(state.errorMessage, state.updatedAt > 0L)
-            renderSummary(state.summary, state.sharePercent)
+            renderSummary(state.summary, state.delta, state.sharePercent)
             renderEntries(state.summary, state.isLoading)
         } finally {
             rendering = false
@@ -116,12 +117,17 @@ class IncomeScreen(
         }
     }
 
-    private fun renderSummary(summary: IncomeSummary?, sharePercent: Int) {
+    private fun renderSummary(
+        summary: IncomeSummary?,
+        delta: IncomePeriodDelta?,
+        sharePercent: Int
+    ) {
         if (summary == null) {
             val zero = IncomeCalculator.formatMoney(0L, IncomeCalculator.DEFAULT_CURRENCY_SYMBOL)
             binding.incomeTotalValue.text = zero
             binding.incomeTotalMeta.text = "Нет данных"
             binding.incomeMetricsLine.visibility = View.GONE
+            binding.incomeDeltaLine.visibility = View.GONE
             binding.incomeActualValue.text = zero
             binding.incomeActualMeta.text = "0 записей"
             binding.incomeForecastValue.text = zero
@@ -141,6 +147,21 @@ class IncomeScreen(
         } else {
             binding.incomeMetricsLine.visibility = View.VISIBLE
             binding.incomeMetricsLine.text = metricsLine
+        }
+
+        if (delta == null) {
+            binding.incomeDeltaLine.visibility = View.GONE
+        } else {
+            val colorRes = when {
+                delta.percentChange > 0 -> R.color.sync
+                delta.percentChange < 0 -> R.color.error
+                else -> R.color.muted
+            }
+            binding.incomeDeltaLine.visibility = View.VISIBLE
+            binding.incomeDeltaLine.text = IncomeCalculator.formatDelta(delta)
+            binding.incomeDeltaLine.setTextColor(
+                ContextCompat.getColor(binding.root.context, colorRes)
+            )
         }
 
         binding.incomeActualValue.text = IncomeCalculator.formatMoney(summary.actualCents, currency)

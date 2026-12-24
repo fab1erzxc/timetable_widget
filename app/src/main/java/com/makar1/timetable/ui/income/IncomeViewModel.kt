@@ -8,6 +8,7 @@ import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.IncomePeriod
 import com.makar1.timetable.data.IncomePeriodData
+import com.makar1.timetable.data.IncomePeriodDelta
 import com.makar1.timetable.data.IncomePeriodMode
 import com.makar1.timetable.data.IncomePreferences
 import com.makar1.timetable.data.IncomeRepository
@@ -32,6 +33,7 @@ data class IncomeUiState(
     val sharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     val isLoading: Boolean = false,
     val summary: IncomeSummary? = null,
+    val delta: IncomePeriodDelta? = null,
     val updatedAt: Long = 0L,
     val isFromCache: Boolean = false,
     val errorMessage: String? = null
@@ -91,6 +93,7 @@ class IncomeViewModel(
                     isLoggedIn = false,
                     isLoading = false,
                     summary = null,
+                    delta = null,
                     errorMessage = null
                 )
             }
@@ -110,21 +113,23 @@ class IncomeViewModel(
 
         refreshJob = scope.launch {
             try {
+                val today = nowProvider().toLocalDate()
                 val data = withContext(ioDispatcher) {
-                    repository.refreshPeriod(targetPeriod)
+                    repository.refreshPeriod(targetPeriod, today = today)
                 }
                 if (token != refreshToken) return@launch
                 if (!data.fromCache) {
                     lastSyncedPeriod = targetPeriod
                 }
                 lastPeriodData = data
-                val (share, summary) = calculateSummary(targetPeriod, data)
+                val calculated = calculateSummary(targetPeriod, data)
                 _uiState.update {
                     it.copy(
                         isLoggedIn = true,
-                        sharePercent = share,
+                        sharePercent = calculated.sharePercent,
                         isLoading = false,
-                        summary = summary,
+                        summary = calculated.summary,
+                        delta = calculated.delta,
                         updatedAt = data.updatedAt,
                         isFromCache = data.fromCache,
                         errorMessage = data.errorMessage
@@ -136,13 +141,14 @@ class IncomeViewModel(
                 if (token != refreshToken) return@launch
                 val cached = repository.readCachedPeriod(targetPeriod)
                 lastPeriodData = cached
-                val (share, summary) = calculateSummary(targetPeriod, cached)
+                val calculated = calculateSummary(targetPeriod, cached)
                 _uiState.update {
                     it.copy(
                         isLoggedIn = true,
-                        sharePercent = share,
+                        sharePercent = calculated.sharePercent,
                         isLoading = false,
-                        summary = summary,
+                        summary = calculated.summary,
+                        delta = calculated.delta,
                         updatedAt = cached.updatedAt,
                         isFromCache = true,
                         errorMessage = e.message ?: "Не удалось загрузить доход"
@@ -166,6 +172,7 @@ class IncomeViewModel(
                     sharePercent = share,
                     isLoading = false,
                     summary = null,
+                    delta = null,
                     updatedAt = 0L,
                     isFromCache = false,
                     errorMessage = null
@@ -177,12 +184,13 @@ class IncomeViewModel(
         val current = _uiState.value
         val data = lastPeriodData ?: repository.readCachedPeriod(current.period)
         lastPeriodData = data
-        val (resolvedShare, summary) = calculateSummary(current.period, data)
+        val calculated = calculateSummary(current.period, data)
         _uiState.update {
             it.copy(
                 isLoggedIn = true,
-                sharePercent = resolvedShare,
-                summary = summary,
+                sharePercent = calculated.sharePercent,
+                summary = calculated.summary,
+                delta = calculated.delta,
                 updatedAt = data.updatedAt,
                 isFromCache = data.fromCache
             )
@@ -215,6 +223,7 @@ class IncomeViewModel(
                 sharePercent = share,
                 isLoading = false,
                 summary = summary,
+                delta = null,
                 updatedAt = 0L,
                 isFromCache = false,
                 errorMessage = null
@@ -227,13 +236,14 @@ class IncomeViewModel(
         val share = IncomeCalculator.clampSharePercent(prefs.masterSharePercent)
         val cached = if (loggedIn) repository.readCachedPeriod(newPeriod) else null
         lastPeriodData = cached
-        val summary = cached?.let { calculateSummary(newPeriod, it).second }
+        val calculated = cached?.let { calculateSummary(newPeriod, it) }
         _uiState.update {
             it.copy(
                 mode = newPeriod.mode,
                 period = newPeriod,
                 sharePercent = share,
-                summary = summary,
+                summary = calculated?.summary,
+                delta = calculated?.delta,
                 updatedAt = cached?.updatedAt ?: 0L,
                 isFromCache = cached != null,
                 errorMessage = null
@@ -252,23 +262,30 @@ class IncomeViewModel(
         val loggedIn = repository.isLoggedIn()
         val cached = if (loggedIn) repository.readCachedPeriod(period) else null
         lastPeriodData = cached
-        val summary = cached?.let { calculateSummary(period, it, now).second }
+        val calculated = cached?.let { calculateSummary(period, it, now) }
         return IncomeUiState(
             isLoggedIn = loggedIn,
             mode = mode,
             period = period,
             sharePercent = share,
-            summary = summary,
+            summary = calculated?.summary,
+            delta = calculated?.delta,
             updatedAt = cached?.updatedAt ?: 0L,
             isFromCache = cached != null
         )
     }
 
+    private data class CalculatedIncome(
+        val sharePercent: Int,
+        val summary: IncomeSummary,
+        val delta: IncomePeriodDelta?
+    )
+
     private fun calculateSummary(
         period: IncomePeriod,
         data: IncomePeriodData,
         now: LocalDateTime = nowProvider()
-    ): Pair<Int, IncomeSummary> {
+    ): CalculatedIncome {
         val share = IncomeCalculator.clampSharePercent(prefs.masterSharePercent)
         val summary = IncomeCalculator.calculate(
             events = data.events,
@@ -277,7 +294,27 @@ class IncomeViewModel(
             now = now,
             currencySymbol = data.currencySymbol
         )
-        return share to summary
+        val previousSummary = if (data.isPreviousPeriodFetched) {
+            IncomeCalculator.calculate(
+                events = data.previousPeriodEvents,
+                period = period.previous(),
+                sharePercent = share,
+                now = now,
+                currencySymbol = data.currencySymbol
+            )
+        } else {
+            null
+        }
+        val delta = IncomeCalculator.calculateDelta(
+            current = summary,
+            previous = previousSummary,
+            today = now.toLocalDate()
+        )
+        return CalculatedIncome(
+            sharePercent = share,
+            summary = summary,
+            delta = delta
+        )
     }
 
     companion object {

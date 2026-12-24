@@ -213,6 +213,129 @@ class IncomeCalculatorTest {
         assertEquals(6000L, IncomeCalculator.dayMasterIncomeCents(events, sharePercent = 50))
     }
 
+    @Test
+    fun `calculateDelta compares totals with forecast tag for in-progress period and actuals for completed period`() {
+        // In-progress half-month: 16-31 Dec 2026, today = 20 Dec 2026
+        val decSecondHalf = IncomePeriod.forDate(LocalDate.of(2026, 12, 20), IncomePeriodMode.HALF_MONTH)
+        val decFirstHalf = decSecondHalf.previous()
+        val nowDec20 = LocalDateTime.of(2026, 12, 20, 14, 0)
+
+        // Previous (1-15 Dec): 250 * 40% = 100 € actual (total = 100 €)
+        val prevHalfSummary = IncomeCalculator.calculate(
+            events = listOf(workEvent("p1", "2026-12-05T10:00", "2026-12-05T11:00", price = "250", status = 20)),
+            period = decFirstHalf,
+            sharePercent = 40,
+            now = nowDec20
+        )
+        // Current (16-31 Dec): 150 * 40% = 60 € actual + 130 * 40% = 52 € forecast -> total = 112 € (+12%)
+        val curHalfSummary = IncomeCalculator.calculate(
+            events = listOf(
+                workEvent("c1", "2026-12-18T10:00", "2026-12-18T11:00", price = "150", status = 20),
+                workEvent("c2", "2026-12-22T10:00", "2026-12-22T11:00", price = "130", status = 10)
+            ),
+            period = decSecondHalf,
+            sharePercent = 40,
+            now = nowDec20
+        )
+
+        val inProgressDelta = IncomeCalculator.calculateDelta(
+            current = curHalfSummary,
+            previous = prevHalfSummary,
+            today = nowDec20.toLocalDate()
+        )
+        assertEquals(
+            IncomePeriodDelta(
+                percentChange = 12,
+                previousPeriodLabel = "1–15 дек",
+                includesForecast = true
+            ),
+            inProgressDelta
+        )
+        assertEquals("+12% к 1–15 дек (с прогнозом)", IncomeCalculator.formatDelta(inProgressDelta!!))
+
+        // Completed month: Dec 2026 viewed from Jan 2027 -> compares actuals only
+        val decMonth = IncomePeriod.forDate(LocalDate.of(2026, 12, 10), IncomePeriodMode.MONTH)
+        val novMonth = decMonth.previous()
+        val nowJan5 = LocalDateTime.of(2027, 1, 5, 10, 0)
+
+        // Nov 2026: 250 * 40% = 100 € actual
+        val novSummary = IncomeCalculator.calculate(
+            events = listOf(workEvent("n1", "2026-11-15T10:00", "2026-11-15T11:00", price = "250", status = 20)),
+            period = novMonth,
+            sharePercent = 40,
+            now = nowJan5
+        )
+        // Dec 2026: 280 * 40% = 112 € actual (+12%)
+        val decSummary = IncomeCalculator.calculate(
+            events = listOf(workEvent("d1", "2026-12-15T10:00", "2026-12-15T11:00", price = "280", status = 20)),
+            period = decMonth,
+            sharePercent = 40,
+            now = nowJan5
+        )
+
+        val completedDelta = IncomeCalculator.calculateDelta(
+            current = decSummary,
+            previous = novSummary,
+            today = nowJan5.toLocalDate()
+        )
+        assertEquals(
+            IncomePeriodDelta(
+                percentChange = 12,
+                previousPeriodLabel = "ноябрю",
+                includesForecast = false
+            ),
+            completedDelta
+        )
+        assertEquals("+12% к ноябрю", IncomeCalculator.formatDelta(completedDelta!!))
+
+        // Negative delta & cross-year label (Jan 2027 vs Dec 2026)
+        val janMonth = decMonth.next()
+        val janSummary = IncomeCalculator.calculate(
+            events = listOf(workEvent("j1", "2027-01-03T10:00", "2027-01-03T11:00", price = "210", status = 20)),
+            period = janMonth,
+            sharePercent = 40,
+            now = nowJan5
+        )
+        // 84 vs 112 -> -25%
+        val crossYearDelta = IncomeCalculator.calculateDelta(
+            current = janSummary,
+            previous = decSummary,
+            today = nowJan5.toLocalDate()
+        )
+        assertEquals(
+            IncomePeriodDelta(
+                percentChange = -25,
+                previousPeriodLabel = "декабрю 2026",
+                includesForecast = true
+            ),
+            crossYearDelta
+        )
+        assertEquals("-25% к декабрю 2026 (с прогнозом)", IncomeCalculator.formatDelta(crossYearDelta!!))
+    }
+
+    @Test
+    fun `calculateDelta returns null when previous summary is null or previous base is zero`() {
+        val decSecondHalf = IncomePeriod.forDate(LocalDate.of(2026, 12, 20), IncomePeriodMode.HALF_MONTH)
+        val decFirstHalf = decSecondHalf.previous()
+        val now = LocalDateTime.of(2026, 12, 20, 14, 0)
+
+        val current = IncomeCalculator.calculate(
+            events = listOf(workEvent("c1", "2026-12-18T10:00", "2026-12-18T11:00", price = "100", status = 20)),
+            period = decSecondHalf,
+            sharePercent = 40,
+            now = now
+        )
+        val emptyPrevious = IncomeCalculator.calculate(
+            events = emptyList(),
+            period = decFirstHalf,
+            sharePercent = 40,
+            now = now
+        )
+
+        assertNull(IncomeCalculator.calculateDelta(current, previous = null, today = now.toLocalDate()))
+        assertNull(IncomeCalculator.calculateDelta(current, previous = emptyPrevious, today = now.toLocalDate()))
+    }
+
     private fun workEvent(
         id: String,
         start: String,
