@@ -108,10 +108,12 @@ class SettingsViewModelTest {
         override var finalLastSync: Long = 0L,
         override var intervalMinutes: Long = 30L,
         override var showClientsInWidget: Boolean = true,
+        override var notificationsEnabled: Boolean = true,
         override var notifyWorkBookingChanges: Boolean = true,
         override var notifyWorkDeparture: Boolean = true,
         override var workDepartureLeadMinutes: Int = 20,
         override var notifyEveningPreview: Boolean = true,
+        override var notifyGrades: Boolean = true,
         override var eveningSleepMinutes: Int = 480,
         override var eveningMorningPrepMinutes: Int = 60,
         override var eveningWindDownMinutes: Int = 120,
@@ -855,5 +857,117 @@ class SettingsViewModelTest {
         assertNull(gradesCache.load())
         assertNull(gradesBaseline.load())
         assertNull(attendanceCache.load())
+    }
+
+    @Test
+    fun `master notification toggle preserves child toggles, reschedules alarms, and gates permission prompts`() = runBlocking {
+        val prefs = FakeSettingsPreferences(
+            notificationsEnabled = true,
+            notifyWorkBookingChanges = true,
+            notifyWorkDeparture = true,
+            notifyEveningPreview = false,
+            notifyGrades = true
+        )
+        val scheduler = FakeScheduler()
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        val initial = vm.uiState.value
+        assertTrue(initial.notificationsEnabled)
+        assertTrue(initial.effectiveNotifyWorkBookingChanges)
+        assertTrue(initial.effectiveNotifyWorkDeparture)
+        assertFalse(initial.effectiveNotifyEveningPreview)
+        assertTrue(initial.effectiveNotifyGrades)
+
+        // Turning master OFF disables all effective channels, preserves child toggles, cancels notification alarms.
+        vm.setNotificationsEnabled(false)
+        val muted = vm.uiState.value
+        assertFalse(prefs.notificationsEnabled)
+        assertFalse(muted.notificationsEnabled)
+        assertTrue(prefs.notifyWorkBookingChanges)
+        assertTrue(prefs.notifyWorkDeparture)
+        assertFalse(prefs.notifyEveningPreview)
+        assertTrue(prefs.notifyGrades)
+        assertTrue(muted.notifyWorkBookingChanges)
+        assertTrue(muted.notifyWorkDeparture)
+        assertFalse(muted.notifyEveningPreview)
+        assertTrue(muted.notifyGrades)
+        assertFalse(muted.effectiveNotifyWorkBookingChanges)
+        assertFalse(muted.effectiveNotifyWorkDeparture)
+        assertFalse(muted.effectiveNotifyEveningPreview)
+        assertFalse(muted.effectiveNotifyGrades)
+        assertEquals(1, scheduler.workDepartureCalls)
+        assertEquals(1, scheduler.eveningPreviewCalls)
+        assertEquals(0, scheduler.midnightCalls)
+        assertTrue(events.isEmpty())
+
+        // Toggling a child while master is OFF must not request notification permission.
+        vm.setNotifyGrades(false)
+        vm.setNotifyGrades(true)
+        assertTrue(events.isEmpty())
+
+        // Turning master back ON restores preserved child states, re-arms alarms, and requests permission.
+        vm.setNotificationsEnabled(true)
+        val restored = vm.uiState.value
+        assertTrue(prefs.notificationsEnabled)
+        assertTrue(restored.notificationsEnabled)
+        assertTrue(restored.effectiveNotifyWorkBookingChanges)
+        assertTrue(restored.effectiveNotifyWorkDeparture)
+        assertFalse(restored.effectiveNotifyEveningPreview)
+        assertTrue(restored.effectiveNotifyGrades)
+        assertEquals(2, scheduler.workDepartureCalls)
+        assertEquals(2, scheduler.eveningPreviewCalls)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `grades notification toggle persists independently without affecting other channels`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notificationsEnabled = true, notifyGrades = true)
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyGrades)
+        assertTrue(vm.uiState.value.effectiveNotifyGrades)
+
+        vm.setNotifyGrades(false)
+        assertFalse(prefs.notifyGrades)
+        assertFalse(vm.uiState.value.notifyGrades)
+        assertFalse(vm.uiState.value.effectiveNotifyGrades)
+        assertTrue(vm.uiState.value.effectiveNotifyWorkBookingChanges)
+        assertTrue(vm.uiState.value.effectiveNotifyWorkDeparture)
+        assertTrue(vm.uiState.value.effectiveNotifyEveningPreview)
+        assertTrue(events.isEmpty())
+
+        vm.setNotifyGrades(true)
+        assertTrue(prefs.notifyGrades)
+        assertTrue(vm.uiState.value.notifyGrades)
+        assertTrue(vm.uiState.value.effectiveNotifyGrades)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
     }
 }

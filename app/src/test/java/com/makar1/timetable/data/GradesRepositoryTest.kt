@@ -138,4 +138,70 @@ class GradesRepositoryTest {
         assertEquals(0, notifiedBatches.size)
         assertEquals("1002", baseline.load()?.studentLogin)
     }
+
+    @Test
+    fun `disabled notifications still update cache and baseline silently without stale burst on re-enable`() = runBlocking {
+        val snap1 = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.50",
+            courses = listOf(
+                CourseGrades(101L, "AINE301", "SEARCH", items = listOf(GradeItem("Midterm", "70")))
+            )
+        )
+        val snap2 = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.60",
+            courses = listOf(
+                CourseGrades(101L, "AINE301", "SEARCH", items = listOf(GradeItem("Midterm", "70"), GradeItem("Final", "85")))
+            )
+        )
+        val snap3 = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.70",
+            courses = listOf(
+                CourseGrades(101L, "AINE301", "SEARCH", items = listOf(GradeItem("Midterm", "70"), GradeItem("Final", "90")))
+            )
+        )
+
+        var current = snap1
+        var notifyAllowed = true
+        val cache = InMemoryGradesCacheStore()
+        val baseline = InMemoryGradesBaselineStore()
+        val notifiedBatches = mutableListOf<List<GradeChange>>()
+        val repo = GradesRepository(
+            gradesClient = FinalGradesClient { _, _ -> current },
+            credentialsStore = InMemoryFinalCredentialsStore("2503070080", "pass123"),
+            cacheStore = cache,
+            baselineStore = baseline,
+            notifier = GradeNotifier { notifiedBatches += it },
+            notificationsEnabled = { notifyAllowed },
+            clockMillis = { 1_700_000_000_000L }
+        )
+
+        // Initial baseline captured silently
+        repo.sync()
+        assertEquals(0, notifiedBatches.size)
+
+        // Disable grade notifications (or master toggle) and sync new grade
+        notifyAllowed = false
+        current = snap2
+        repo.sync()
+        assertEquals(0, notifiedBatches.size)
+        assertEquals("85", cache.load()?.courses?.single()?.items?.last()?.score)
+        assertEquals("85", baseline.load()?.snapshot?.courses?.single()?.items?.last()?.score)
+
+        // Re-enable notifications and sync same snapshot -> no stale burst
+        notifyAllowed = true
+        repo.sync()
+        assertEquals(0, notifiedBatches.size)
+
+        // New change after re-enable -> notifies only the new delta (85 -> 90)
+        current = snap3
+        repo.sync()
+        assertEquals(1, notifiedBatches.size)
+        assertEquals(
+            listOf(GradeChange(101L, "AINE301", "SEARCH", "Final", "90", "85")),
+            notifiedBatches.single()
+        )
+    }
 }

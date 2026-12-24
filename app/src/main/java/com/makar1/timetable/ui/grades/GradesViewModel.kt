@@ -110,6 +110,7 @@ class GradesViewModel(
     private val cacheStore: GradesCacheStore = InMemoryGradesCacheStore(),
     private val baselineStore: GradesBaselineStore = InMemoryGradesBaselineStore(),
     private val gradeNotifier: GradeNotifier = GradeNotifier {},
+    private val gradeNotificationsEnabled: () -> Boolean = { true },
     private val weightsStore: CourseWeightsStore = InMemoryCourseWeightsStore(),
     private val attendanceClient: FinalAttendanceClient? = null,
     private val attendanceCacheStore: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
@@ -132,6 +133,7 @@ class GradesViewModel(
         cacheStore = cacheStore,
         baselineStore = baselineStore,
         notifier = gradeNotifier,
+        notificationsEnabled = gradeNotificationsEnabled,
         clockMillis = clockMillis
     )
 
@@ -644,6 +646,7 @@ class GradesViewModel(
                     cacheStore = PrefsGradesCacheStore(prefs),
                     baselineStore = PrefsGradesBaselineStore(prefs),
                     gradeNotifier = AndroidGradeNotifier(app),
+                    gradeNotificationsEnabled = { prefs.effectiveNotifyGrades },
                     weightsStore = PrefsCourseWeightsStore(prefs),
                     attendanceClient = finalApi,
                     attendanceCacheStore = PrefsAttendanceCacheStore(prefs),

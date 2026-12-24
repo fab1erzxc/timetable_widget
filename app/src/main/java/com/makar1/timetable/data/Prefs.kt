@@ -32,10 +32,12 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     override var masterSharePercent: Int
     var intervalMinutes: Long
     var showClientsInWidget: Boolean
+    var notificationsEnabled: Boolean
     var notifyWorkBookingChanges: Boolean
     var notifyWorkDeparture: Boolean
     var workDepartureLeadMinutes: Int
     var notifyEveningPreview: Boolean
+    var notifyGrades: Boolean
     var eveningSleepMinutes: Int
     var eveningMorningPrepMinutes: Int
     var eveningWindDownMinutes: Int
@@ -45,6 +47,31 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var semesterEnd: String
     val userName: String
     val userLogin: String
+
+    val effectiveNotifyWorkBookingChanges: Boolean
+        get() = notificationsEnabled && notifyWorkBookingChanges
+
+    val effectiveNotifyWorkDeparture: Boolean
+        get() = notificationsEnabled && notifyWorkDeparture
+
+    val effectiveNotifyEveningPreview: Boolean
+        get() = notificationsEnabled && notifyEveningPreview
+
+    val effectiveNotifyGrades: Boolean
+        get() = notificationsEnabled && notifyGrades
+
+    fun workDepartureSettings(): WorkDepartureSettings = WorkDepartureSettings(
+        enabled = effectiveNotifyWorkDeparture,
+        leadMinutes = workDepartureLeadMinutes
+    )
+
+    fun eveningPreviewSettings(): EveningPreviewSettings = EveningPreviewSettings(
+        enabled = effectiveNotifyEveningPreview,
+        sleepMinutes = eveningSleepMinutes,
+        morningPrepMinutes = eveningMorningPrepMinutes,
+        windDownMinutes = eveningWindDownMinutes,
+        cutoffMinutesOfDay = eveningCutoffMinutes
+    )
 }
 
 /** Non-sensitive settings and cached widget state. */
@@ -101,6 +128,10 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
         get() = p.getBoolean("show_clients_in_widget", true)
         set(value) = p.edit().putBoolean("show_clients_in_widget", value).apply()
 
+    override var notificationsEnabled: Boolean
+        get() = p.getBoolean("notifications_enabled", true)
+        set(value) = p.edit().putBoolean("notifications_enabled", value).apply()
+
     override var notifyWorkBookingChanges: Boolean
         get() = p.getBoolean("notify_work_booking_changes", true)
         set(value) = p.edit().putBoolean("notify_work_booking_changes", value).apply()
@@ -121,6 +152,10 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
     override var notifyEveningPreview: Boolean
         get() = p.getBoolean("notify_evening_preview", true)
         set(value) = p.edit().putBoolean("notify_evening_preview", value).apply()
+
+    override var notifyGrades: Boolean
+        get() = p.getBoolean("notify_grades", true)
+        set(value) = p.edit().putBoolean("notify_grades", value).apply()
 
     override var eveningSleepMinutes: Int
         get() = EveningPreviewSettings.clampSleepMinutes(
@@ -157,14 +192,6 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
             "evening_cutoff_minutes",
             EveningPreviewSettings.clampCutoffMinutes(value)
         ).apply()
-
-    fun eveningPreviewSettings(): EveningPreviewSettings = EveningPreviewSettings(
-        enabled = notifyEveningPreview,
-        sleepMinutes = eveningSleepMinutes,
-        morningPrepMinutes = eveningMorningPrepMinutes,
-        windDownMinutes = eveningWindDownMinutes,
-        cutoffMinutesOfDay = eveningCutoffMinutes
-    )
 
     override var finalStudent: String
         get() = p.getString("final_student", "") ?: ""

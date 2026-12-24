@@ -35,7 +35,7 @@ class EveningPreviewReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(8_000L) {
                     val prefs = AppPrefs(app)
                     val snapshot = runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-                    if (prefs.notifyEveningPreview && snapshot != null) {
+                    if (prefs.effectiveNotifyEveningPreview && snapshot != null) {
                         val tzId = snapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
                         val zone = TimeUtils.zone(tzId)
                         val expectedTargetDate = targetDateRaw

@@ -42,7 +42,7 @@ class WorkDepartureReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(8_000L) {
                     val prefs = AppPrefs(app)
                     val snapshot = runCatching { ScheduleRepository(app).snapshotForToday() }.getOrNull()
-                    if (prefs.notifyWorkDeparture && snapshot != null) {
+                    if (prefs.effectiveNotifyWorkDeparture && snapshot != null) {
                         val tzId = snapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
                         val now = ZonedDateTime.now(TimeUtils.zone(tzId))
                         val active = ScheduleNotificationPlanner.resolveDueWorkDeparture(

@@ -42,6 +42,10 @@
     <string name="evening_preview_notification_channel_name">Вечернее превью и сон</string>
     <string name="evening_preview_notification_channel_desc">Вечерний план на завтра и рекомендация времени отбоя</string>
     <string name="section_notifications">Уведомления</string>
+    <string name="option_notifications_master">Все уведомления</string>
+    <string name="hint_notifications_master">Отключите на планшете, чтобы выключить все пуши, будильники и запросы разрешений. Данные продолжат обновляться тихо.</string>
+    <string name="option_notify_grades">Новые и изменённые оценки</string>
+    <string name="hint_notify_grades">Уведомления о новых баллах и итоговых оценках из Final SIS.</string>
     <string name="option_notify_work_bookings">Изменения рабочих записей Sonline</string>
     <string name="hint_notify_work_bookings">Новые, перенесённые и отменённые предстоящие записи на ближайшие 7 дней.</string>
     <string name="option_notify_work_departure">Напоминать о выходе на работу</string>
