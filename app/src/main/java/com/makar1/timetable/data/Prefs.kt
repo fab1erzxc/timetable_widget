@@ -9,6 +9,7 @@ import androidx.security.crypto.MasterKey
 interface SchedulePreferences {
     val widgetMode: String
     val finalLastSync: Long
+    val masterSharePercent: Int get() = IncomeCalculator.DEFAULT_SHARE_PERCENT
 }
 
 /** Preferences read by the Income ViewModel without requiring Android Context in JVM tests. */

@@ -362,8 +362,8 @@ object EventFormat {
         val work = events.count { !it.isStudy && !isCanceled(it) }
         val parts = ArrayList<String>(3)
         if (exams > 0) parts += "$exams ${plural(exams, "экзамен", "экзамена", "экзаменов")}"
-        if (study > 0) parts += "$study ${plural(study, "пара", "пары", "пар")}"
-        if (work > 0) parts += "$work ${plural(work, "смена", "смены", "смен")}"
+        if (study > 0) parts += "$study ${plural(study, "занятие", "занятия", "занятий")}"
+        if (work > 0) parts += "$work ${plural(work, "запись", "записи", "записей")}"
         if (parts.isEmpty()) return "${events.size} отм."
         return parts.joinToString(" · ")
     }

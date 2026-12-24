@@ -146,6 +146,14 @@ class IncomeViewModelTest {
         assertEquals(4000L, firstSummary!!.actualCents)   // 100 * 40%
         assertEquals(2000L, firstSummary.forecastCents)   // 50 * 40%
         assertEquals(2, firstSummary.totalCount)
+        assertEquals(2, firstSummary.dayGroups.size)
+        assertEquals(LocalDate.of(2026, 12, 5), firstSummary.dayGroups[0].date)
+        assertEquals(4000L, firstSummary.dayGroups[0].totalCents)
+        assertEquals(LocalDate.of(2026, 12, 12), firstSummary.dayGroups[1].date)
+        assertEquals(2000L, firstSummary.dayGroups[1].totalCents)
+        assertEquals(120L, firstSummary.totalDurationMinutes)
+        assertEquals(3000L, firstSummary.hourlyRateCents) // 60 € / 2 h = 30 €/ч
+        assertEquals(3000L, firstSummary.averageMasterShareCents) // 60 € / 2 = 30 €
 
         // Switch to MONTH -> fetches 1-31 Dec 2026
         vm.selectMode(IncomePeriodMode.MONTH)
@@ -170,7 +178,11 @@ class IncomeViewModelTest {
         prefs.masterSharePercent = 50
         vm.reload()
         assertEquals(callsBeforeReload, work.requestedRanges.size)
-        assertEquals(5000L, vm.uiState.value.summary!!.actualCents)
+        val reloadedSummary = vm.uiState.value.summary!!
+        assertEquals(5000L, reloadedSummary.actualCents)
+        assertEquals(3750L, reloadedSummary.hourlyRateCents) // 75 € / 2 h = 37.50 €/ч
+        assertEquals(3750L, reloadedSummary.averageMasterShareCents)
+        assertEquals(5000L, reloadedSummary.dayGroups[0].totalCents)
 
         // Account/place reset clears cached history
         vm.onAccountOrPlaceChanged()

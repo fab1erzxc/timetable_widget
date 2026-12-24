@@ -2,6 +2,7 @@ package com.makar1.timetable.data
 
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 
@@ -80,6 +81,14 @@ data class IncomeEntry(
     val isForecast: Boolean
 )
 
+data class IncomeDayGroup(
+    val date: LocalDate,
+    val items: List<IncomeEntry>,
+    val actualCents: Long,
+    val forecastCents: Long,
+    val totalCents: Long = actualCents + forecastCents
+)
+
 data class IncomeSummary(
     val period: IncomePeriod,
     val sharePercent: Int,
@@ -90,11 +99,30 @@ data class IncomeSummary(
     val forecastGrossCents: Long,
     val actualCount: Int,
     val forecastCount: Int,
-    val items: List<IncomeEntry>
+    val items: List<IncomeEntry>,
+    val totalDurationMinutes: Long = 0L,
+    val dayGroups: List<IncomeDayGroup> = emptyList()
 ) {
     val totalCents: Long get() = actualCents + forecastCents
     val totalGrossCents: Long get() = actualGrossCents + forecastGrossCents
     val totalCount: Int get() = actualCount + forecastCount
+    val hourlyRateCents: Long?
+        get() = if (totalDurationMinutes > 0L) {
+            BigDecimal.valueOf(totalCents)
+                .multiply(BigDecimal.valueOf(60L))
+                .divide(BigDecimal.valueOf(totalDurationMinutes), 0, RoundingMode.HALF_UP)
+                .toLong()
+        } else {
+            null
+        }
+    val averageMasterShareCents: Long?
+        get() = if (totalCount > 0) {
+            BigDecimal.valueOf(totalCents)
+                .divide(BigDecimal.valueOf(totalCount.toLong()), 0, RoundingMode.HALF_UP)
+                .toLong()
+        } else {
+            null
+        }
 }
 
 /**
@@ -111,9 +139,37 @@ object IncomeCalculator {
     const val DEFAULT_CURRENCY_SYMBOL = "€"
 
     private val HUNDRED = BigDecimal(100)
+    private val SIXTY = BigDecimal(60)
+    private val MONTHS_SHORT = arrayOf(
+        "янв", "фев", "мар", "апр", "мая", "июн",
+        "июл", "авг", "сен", "окт", "ноя", "дек"
+    )
+    private val WEEKDAYS_SHORT_LOWER = arrayOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 
     fun clampSharePercent(percent: Int): Int =
         percent.coerceIn(MIN_SHARE_PERCENT, MAX_SHARE_PERCENT)
+
+    fun masterShareCents(clientPriceCents: Long, sharePercent: Int): Long {
+        val share = clampSharePercent(sharePercent)
+        return BigDecimal.valueOf(clientPriceCents)
+            .multiply(BigDecimal(share))
+            .divide(HUNDRED, 0, RoundingMode.HALF_UP)
+            .toLong()
+    }
+
+    fun dayMasterIncomeCents(
+        events: List<ScheduleEvent>,
+        sharePercent: Int = DEFAULT_SHARE_PERCENT
+    ): Long {
+        val share = clampSharePercent(sharePercent)
+        var sum = 0L
+        for (event in events) {
+            if (event.isStudy || event.isCanceled) continue
+            val clientCents = parsePositiveCents(event.price) ?: continue
+            sum += masterShareCents(clientCents, share)
+        }
+        return sum
+    }
 
     fun calculate(
         events: List<ScheduleEvent>,
@@ -124,7 +180,6 @@ object IncomeCalculator {
     ): IncomeSummary {
         val share = clampSharePercent(sharePercent)
         val currency = currencySymbol.trim().ifBlank { DEFAULT_CURRENCY_SYMBOL }
-        val shareFactor = BigDecimal(share)
 
         var actualCents = 0L
         var forecastCents = 0L
@@ -132,6 +187,7 @@ object IncomeCalculator {
         var forecastGrossCents = 0L
         var actualCount = 0
         var forecastCount = 0
+        var totalDurationMinutes = 0L
 
         val items = events.asSequence()
             .filter { !it.isStudy }
@@ -143,11 +199,12 @@ object IncomeCalculator {
                     return@mapNotNull null
                 }
                 val clientCents = parsePositiveCents(event.price) ?: return@mapNotNull null
-                val masterCents = BigDecimal.valueOf(clientCents)
-                    .multiply(shareFactor)
-                    .divide(HUNDRED, 0, RoundingMode.HALF_UP)
-                    .toLong()
-                val endDt = event.endDateTime() ?: startDt
+                val masterCents = masterShareCents(clientCents, share)
+                val parsedEnd = event.endDateTime()
+                if (parsedEnd != null && parsedEnd.isAfter(startDt)) {
+                    totalDurationMinutes += Duration.between(startDt, parsedEnd).toMinutes()
+                }
+                val endDt = parsedEnd ?: startDt
                 val isForecast = endDt.isAfter(now)
                 if (isForecast) {
                     forecastCents += masterCents
@@ -168,6 +225,26 @@ object IncomeCalculator {
             .sortedBy { it.event.start }
             .toList()
 
+        val dayGroups = items
+            .groupBy { it.event.startDateTime()!!.toLocalDate() }
+            .map { (date, dayItems) ->
+                var dayActual = 0L
+                var dayForecast = 0L
+                for (entry in dayItems) {
+                    if (entry.isForecast) {
+                        dayForecast += entry.masterShareCents
+                    } else {
+                        dayActual += entry.masterShareCents
+                    }
+                }
+                IncomeDayGroup(
+                    date = date,
+                    items = dayItems,
+                    actualCents = dayActual,
+                    forecastCents = dayForecast
+                )
+            }
+
         return IncomeSummary(
             period = period,
             sharePercent = share,
@@ -178,7 +255,9 @@ object IncomeCalculator {
             forecastGrossCents = forecastGrossCents,
             actualCount = actualCount,
             forecastCount = forecastCount,
-            items = items
+            items = items,
+            totalDurationMinutes = totalDurationMinutes,
+            dayGroups = dayGroups
         )
     }
 
@@ -198,5 +277,47 @@ object IncomeCalculator {
             "$whole.${frac.toString().padStart(2, '0')}"
         }
         return "$number ${currencySymbol.ifBlank { DEFAULT_CURRENCY_SYMBOL }}"
+    }
+
+    fun formatHours(totalDurationMinutes: Long): String {
+        val hours = BigDecimal.valueOf(totalDurationMinutes.coerceAtLeast(0L))
+            .divide(SIXTY, 1, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+        return "$hours ч"
+    }
+
+    fun formatVisitsCount(count: Int): String {
+        val mod100 = count % 100
+        val mod10 = count % 10
+        val word = when {
+            mod100 in 11..14 -> "записей"
+            mod10 == 1 -> "запись"
+            mod10 in 2..4 -> "записи"
+            else -> "записей"
+        }
+        return "$count $word"
+    }
+
+    fun formatDayGroupDate(date: LocalDate): String =
+        "${date.dayOfMonth} ${MONTHS_SHORT[date.monthValue - 1]}, ${WEEKDAYS_SHORT_LOWER[date.dayOfWeek.value - 1]}"
+
+    fun formatDayGroupSubtotal(group: IncomeDayGroup, currencySymbol: String = DEFAULT_CURRENCY_SYMBOL): String =
+        "${formatVisitsCount(group.items.size)} · +${formatMoney(group.totalCents, currencySymbol)}"
+
+    fun formatMetricsLine(summary: IncomeSummary): String? {
+        if (summary.totalCount <= 0) return null
+        val parts = ArrayList<String>(4)
+        parts += formatVisitsCount(summary.totalCount)
+        if (summary.totalDurationMinutes > 0L) {
+            parts += formatHours(summary.totalDurationMinutes)
+        }
+        summary.hourlyRateCents?.let { rate ->
+            parts += "${formatMoney(rate, summary.currencySymbol)}/ч"
+        }
+        summary.averageMasterShareCents?.let { avg ->
+            parts += "ср. ${formatMoney(avg, summary.currencySymbol)}"
+        }
+        return parts.joinToString(" · ")
     }
 }
