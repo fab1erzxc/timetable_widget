@@ -246,6 +246,45 @@ object ScheduleNotificationPlanner {
     }
 
     /**
+     * Computes the evening bedtime cue for the large home screen widget (`4x3+`).
+     * Ignores notification toggles ([EveningPreviewSettings.enabled]) so the visual cue still
+     * works on tablets or with evening pushes muted.
+     *
+     * Returns `null` when today still has active upcoming/ongoing events, tomorrow has no active
+     * events, the floating trigger exceeds [EveningPreviewSettings.cutoffTime], or [now] is
+     * already past the computed bedtime.
+     */
+    fun resolveWidgetEveningBedtime(
+        snapshot: WidgetSnapshot,
+        settings: EveningPreviewSettings,
+        now: ZonedDateTime
+    ): LocalTime? {
+        val today = now.toLocalDate()
+        val nowLocal = now.toLocalDateTime()
+        val hasTodayUpcoming = resolveEventsForDate(snapshot, today).any { event ->
+            !event.isCanceled && (event.endDateTime() ?: event.startDateTime())?.isAfter(nowLocal) == true
+        }
+        if (hasTodayUpcoming) return null
+
+        val tomorrow = today.plusDays(1)
+        val preview = buildEveningSleepPreviewForDate(
+            snapshot = snapshot,
+            settings = settings.copy(enabled = true),
+            targetDate = tomorrow,
+            zone = now.zone
+        ) ?: return null
+
+        val bedtime = preview.bedtime ?: return null
+        val firstStart = preview.firstEvent.startDateTime() ?: return null
+        val bedtimeDateTime = firstStart
+            .minusMinutes(settings.effectiveMorningPrepMinutes.toLong())
+            .minusMinutes(settings.effectiveSleepMinutes.toLong())
+            .atZone(now.zone)
+        if (now.isAfter(bedtimeDateTime)) return null
+        return bedtime
+    }
+
+    /**
      * Verifies that the scheduled work booking is still present, non-canceled, and unchanged
      * in [snapshot] (handling both 7-day `week` and legacy `events`/`tomorrow` layouts).
      */
