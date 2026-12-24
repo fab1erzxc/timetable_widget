@@ -516,4 +516,174 @@ class ScheduleNotificationPlannerTest {
             ScheduleNotificationPlanner.resolveDueWorkDeparture(snapshot, "w1", expectedStart, afterStart)
         )
     }
+
+    @Test
+    fun `resolveWidgetEveningBedtime returns bedtime after today finishes even when evening notifications are disabled`() {
+        val tomorrow = today.plusDays(1)
+        val snapshot = snapshotOf(
+            mapOf(
+                0L to listOf(work("w-today", date = today, startHm = "16:00", endHm = "17:00")),
+                1L to listOf(study("s-tomorrow", date = tomorrow, startHm = "08:30", endHm = "10:00"))
+            )
+        )
+        val now = ZonedDateTime.of(2026, 12, 18, 19, 30, 0, 0, zone)
+
+        val bedtime = ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+            snapshot = snapshot,
+            settings = EveningPreviewSettings(enabled = false),
+            now = now
+        )
+
+        assertEquals(LocalTime.of(23, 30), bedtime)
+    }
+
+    @Test
+    fun `resolveWidgetEveningBedtime hides while today still has active upcoming or ongoing events and ignores canceled today events`() {
+        val tomorrow = today.plusDays(1)
+        val snapshotWithUpcoming = snapshotOf(
+            mapOf(
+                0L to listOf(work("w-today", date = today, startHm = "18:00", endHm = "19:00")),
+                1L to listOf(study("s-tomorrow", date = tomorrow, startHm = "08:30", endHm = "10:00"))
+            )
+        )
+        val settings = EveningPreviewSettings(enabled = false)
+
+        // Before today's event starts -> hidden
+        assertNull(
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                snapshotWithUpcoming,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 17, 30, 0, 0, zone)
+            )
+        )
+        // While today's event is ongoing -> hidden
+        assertNull(
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                snapshotWithUpcoming,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 18, 30, 0, 0, zone)
+            )
+        )
+        // Right when today's event ends -> visible
+        assertEquals(
+            LocalTime.of(23, 30),
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                snapshotWithUpcoming,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 19, 0, 0, 0, zone)
+            )
+        )
+
+        // Remaining today event is canceled -> treated as finished, bedtime visible
+        val snapshotWithCanceledToday = snapshotOf(
+            mapOf(
+                0L to listOf(
+                    work(
+                        "w-canceled",
+                        date = today,
+                        startHm = "20:00",
+                        endHm = "21:00",
+                        statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT
+                    )
+                ),
+                1L to listOf(study("s-tomorrow", date = tomorrow, startHm = "08:30", endHm = "10:00"))
+            )
+        )
+        assertEquals(
+            LocalTime.of(23, 30),
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                snapshotWithCanceledToday,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 19, 0, 0, 0, zone)
+            )
+        )
+    }
+
+    @Test
+    fun `resolveWidgetEveningBedtime hides when tomorrow is empty, past cutoff, or bedtime has already passed`() {
+        val tomorrow = today.plusDays(1)
+        val dayAfterTomorrow = today.plusDays(2)
+        val settings = EveningPreviewSettings(enabled = false)
+        val evening = ZonedDateTime.of(2026, 12, 18, 20, 0, 0, 0, zone)
+
+        // Tomorrow empty (even if day after tomorrow has an early event) -> hidden
+        val emptyTomorrow = snapshotOf(
+            mapOf(2L to listOf(study("s-later", date = dayAfterTomorrow, startHm = "08:00", endHm = "09:30")))
+        )
+        assertNull(ScheduleNotificationPlanner.resolveWidgetEveningBedtime(emptyTomorrow, settings, evening))
+
+        // Tomorrow only canceled -> hidden
+        val canceledTomorrow = snapshotOf(
+            mapOf(
+                1L to listOf(
+                    work("w-c", date = tomorrow, startHm = "08:00", endHm = "09:00", statusCode = ScheduleEvent.STATUS_CANCELED_SALON)
+                )
+            )
+        )
+        assertNull(ScheduleNotificationPlanner.resolveWidgetEveningBedtime(canceledTomorrow, settings, evening))
+
+        // 09:00 start -> floating trigger 22:00 == cutoff, bedtime 00:00 -> visible at 22:30
+        val exactCutoff = snapshotOf(
+            mapOf(1L to listOf(study("s-exact", date = tomorrow, startHm = "09:00", endHm = "10:30")))
+        )
+        assertEquals(
+            LocalTime.of(0, 0),
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                exactCutoff,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 22, 30, 0, 0, zone)
+            )
+        )
+
+        // 09:01 start -> floating trigger 22:01 > cutoff -> hidden
+        val pastCutoff = snapshotOf(
+            mapOf(1L to listOf(study("s-late", date = tomorrow, startHm = "09:01", endHm = "10:30")))
+        )
+        assertNull(ScheduleNotificationPlanner.resolveWidgetEveningBedtime(pastCutoff, settings, evening))
+
+        // 08:30 start -> bedtime 23:30: still visible at 23:30, hidden at 23:31
+        val earlyTomorrow = snapshotOf(
+            mapOf(1L to listOf(study("s-early", date = tomorrow, startHm = "08:30", endHm = "10:00")))
+        )
+        assertEquals(
+            LocalTime.of(23, 30),
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                earlyTomorrow,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 23, 30, 0, 0, zone)
+            )
+        )
+        assertNull(
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(
+                earlyTomorrow,
+                settings,
+                ZonedDateTime.of(2026, 12, 18, 23, 31, 0, 0, zone)
+            )
+        )
+    }
+
+    @Test
+    fun `resolveWidgetEveningBedtime applies custom sleep settings and supports legacy snapshot layout`() {
+        val tomorrow = today.plusDays(1)
+        val customSettings = EveningPreviewSettings(
+            enabled = false,
+            sleepMinutes = 7 * 60 + 30,
+            morningPrepMinutes = 45,
+            windDownMinutes = 90,
+            cutoffMinutesOfDay = 23 * 60
+        )
+        val legacySnapshot = WidgetSnapshot(
+            date = today.toString(),
+            events = listOf(work("w-done", date = today, startHm = "12:00", endHm = "13:00")),
+            tomorrow = listOf(study("s-early", date = tomorrow, startHm = "08:00", endHm = "09:30")),
+            week = emptyList()
+        )
+        // 08:00 - 45m = 07:15; - 7h30m = 23:45 bedtime; - 1h30m = 22:15 <= 23:00 cutoff -> 23:45
+        val now = ZonedDateTime.of(2026, 12, 18, 21, 0, 0, 0, zone)
+
+        assertEquals(
+            LocalTime.of(23, 45),
+            ScheduleNotificationPlanner.resolveWidgetEveningBedtime(legacySnapshot, customSettings, now)
+        )
+    }
 }

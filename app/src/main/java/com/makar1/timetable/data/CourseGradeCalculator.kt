@@ -66,6 +66,18 @@ sealed interface CourseCalculationResult {
     ) : CourseCalculationResult
 }
 
+enum class CourseCardGoalTone {
+    SECURED,
+    ACHIEVABLE,
+    UNREACHABLE,
+    COMPLETED
+}
+
+data class CourseCardGoalSummary(
+    val text: String,
+    val tone: CourseCardGoalTone
+)
+
 /**
  * Pure domain calculator for per-course target scores on the official FIU grading scale.
  */
@@ -227,6 +239,78 @@ object CourseGradeCalculator {
             targets = letterTargets,
             customTarget = customRequirement
         )
+    }
+
+    /**
+     * Produces a compact one-line goal summary for a course card strictly from explicitly saved
+     * weights (Развесовка). Returns null if the user has not saved weights or they do not sum to 100%.
+     */
+    fun cardGoalSummary(
+        course: CourseGrades,
+        savedWeights: CourseWeightsConfig?
+    ): CourseCardGoalSummary? {
+        if (savedWeights == null || savedWeights.components.isEmpty() || course.items.isEmpty()) {
+            return null
+        }
+        val inputs = buildInputs(course, savedWeights)
+        return when (val result = calculate(inputs, savedWeights.customTargetScore)) {
+            is CourseCalculationResult.InvalidWeights -> null
+            is CourseCalculationResult.Completed -> CourseCardGoalSummary(
+                text = "Итог: ${formatScore(result.finalScore)} (${result.letterGrade.letter})",
+                tone = CourseCardGoalTone.COMPLETED
+            )
+            is CourseCalculationResult.InProgress -> formatInProgressGoalSummary(result)
+        }
+    }
+
+    private fun formatInProgressGoalSummary(
+        result: CourseCalculationResult.InProgress
+    ): CourseCardGoalSummary {
+        val remainingSuffix = if (result.remainingComponentNames.size == 1) {
+            "на ${result.remainingComponentNames.first()}"
+        } else {
+            "в среднем по оставшимся"
+        }
+
+        val custom = result.customTarget
+        if (custom != null) {
+            val targetText = formatScore(custom.targetScore)
+            return when (custom.status) {
+                TargetStatus.ALREADY_SECURED -> CourseCardGoalSummary(
+                    text = "Цель $targetText (${custom.label}) гарантирована",
+                    tone = CourseCardGoalTone.SECURED
+                )
+                TargetStatus.ACHIEVABLE -> CourseCardGoalSummary(
+                    text = "Для цели $targetText нужно ${formatScore(custom.roundedRequiredAverage)} $remainingSuffix",
+                    tone = CourseCardGoalTone.ACHIEVABLE
+                )
+                TargetStatus.UNREACHABLE -> CourseCardGoalSummary(
+                    text = "Цель $targetText недостижима",
+                    tone = CourseCardGoalTone.UNREACHABLE
+                )
+            }
+        }
+
+        val bestTarget = result.targets.firstOrNull {
+            it.status == TargetStatus.ALREADY_SECURED || it.status == TargetStatus.ACHIEVABLE
+        }
+        return when (bestTarget?.status) {
+            TargetStatus.ALREADY_SECURED -> CourseCardGoalSummary(
+                text = "${bestTarget.label} гарантирована",
+                tone = CourseCardGoalTone.SECURED
+            )
+            TargetStatus.ACHIEVABLE -> CourseCardGoalSummary(
+                text = "Для ${bestTarget.label} нужно ${formatScore(bestTarget.roundedRequiredAverage)} $remainingSuffix",
+                tone = CourseCardGoalTone.ACHIEVABLE
+            )
+            TargetStatus.UNREACHABLE, null -> {
+                val lowestLetter = result.targets.lastOrNull()?.label ?: FiuGradeScale.D.letter
+                CourseCardGoalSummary(
+                    text = "Цель $lowestLetter недостижима",
+                    tone = CourseCardGoalTone.UNREACHABLE
+                )
+            }
+        }
     }
 
     private fun evaluateTarget(

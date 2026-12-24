@@ -287,6 +287,46 @@
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
+    <!-- Attendance risk summary & sort chip -->
+    <LinearLayout
+        android:id="@+id/gradesRiskToolbar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/gradesRiskSummaryBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_badge_soft"
+            android:fontFeatureSettings="tnum"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="5dp"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/gradesSortRiskChip"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checkable="true"
+            android:text="@string/grades_sort_risk_first"
+            android:textSize="12sp"
+            android:visibility="gone"
+            app:chipMinHeight="34dp"
+            app:ensureMinTouchTargetSize="false" />
+    </LinearLayout>
+
     <!-- Courses list -->
     <LinearLayout
         android:id="@+id/gradesCoursesContainer"
