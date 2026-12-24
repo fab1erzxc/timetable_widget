@@ -89,6 +89,12 @@ data class IncomeDayGroup(
     val totalCents: Long = actualCents + forecastCents
 )
 
+data class IncomePeriodDelta(
+    val percentChange: Int,
+    val previousPeriodLabel: String,
+    val includesForecast: Boolean
+)
+
 data class IncomeSummary(
     val period: IncomePeriod,
     val sharePercent: Int,
@@ -143,6 +149,10 @@ object IncomeCalculator {
     private val MONTHS_SHORT = arrayOf(
         "янв", "фев", "мар", "апр", "мая", "июн",
         "июл", "авг", "сен", "окт", "ноя", "дек"
+    )
+    private val MONTHS_DATIVE = arrayOf(
+        "январю", "февралю", "марту", "апрелю", "маю", "июню",
+        "июлю", "августу", "сентябрю", "октябрю", "ноябрю", "декабрю"
     )
     private val WEEKDAYS_SHORT_LOWER = arrayOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 
@@ -319,5 +329,48 @@ object IncomeCalculator {
             parts += "ср. ${formatMoney(avg, summary.currencySymbol)}"
         }
         return parts.joinToString(" · ")
+    }
+
+    fun calculateDelta(
+        current: IncomeSummary,
+        previous: IncomeSummary?,
+        today: LocalDate
+    ): IncomePeriodDelta? {
+        if (previous == null) return null
+        val includesForecast = !current.period.to.isBefore(today)
+        val currentBase = if (includesForecast) current.totalCents else current.actualCents
+        val previousBase = if (includesForecast) previous.totalCents else previous.actualCents
+        if (previousBase <= 0L) return null
+
+        val percentChange = BigDecimal.valueOf(currentBase - previousBase)
+            .multiply(HUNDRED)
+            .divide(BigDecimal.valueOf(previousBase), 0, RoundingMode.HALF_UP)
+            .toInt()
+
+        return IncomePeriodDelta(
+            percentChange = percentChange,
+            previousPeriodLabel = formatPreviousPeriodLabel(current.period, previous.period),
+            includesForecast = includesForecast
+        )
+    }
+
+    fun formatDelta(delta: IncomePeriodDelta): String {
+        val sign = when {
+            delta.percentChange > 0 -> "+${delta.percentChange}%"
+            delta.percentChange < 0 -> "${delta.percentChange}%"
+            else -> "0%"
+        }
+        val suffix = if (delta.includesForecast) " (с прогнозом)" else ""
+        return "$sign к ${delta.previousPeriodLabel}$suffix"
+    }
+
+    private fun formatPreviousPeriodLabel(current: IncomePeriod, previous: IncomePeriod): String {
+        val yearSuffix = if (previous.from.year != current.from.year) " ${previous.from.year}" else ""
+        return when (previous.mode) {
+            IncomePeriodMode.MONTH ->
+                "${MONTHS_DATIVE[previous.from.monthValue - 1]}$yearSuffix"
+            IncomePeriodMode.HALF_MONTH ->
+                "${previous.from.dayOfMonth}–${previous.to.dayOfMonth} ${MONTHS_SHORT[previous.from.monthValue - 1]}$yearSuffix"
+        }
     }
 }
