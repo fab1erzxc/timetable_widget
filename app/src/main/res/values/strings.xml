@@ -35,6 +35,8 @@
     <string name="grades_error_title">Не удалось загрузить оценки</string>
     <string name="grades_notification_channel_name">Оценки Final SIS</string>
     <string name="grades_notification_channel_desc">Уведомления о новых и изменённых оценках по курсам</string>
+    <string name="attendance_notification_channel_name">Пропуски в зоне риска</string>
+    <string name="attendance_notification_channel_desc">Уведомления о приближении к лимиту пропусков и статусе Absent</string>
     <string name="work_booking_notification_channel_name">Изменения рабочих записей</string>
     <string name="work_booking_notification_channel_desc">Уведомления о новых, перенесённых и отменённых записях Sonline</string>
     <string name="work_departure_notification_channel_name">Выход на работу</string>
@@ -48,6 +50,8 @@
     <string name="hint_notifications_master">Отключите на планшете, чтобы выключить все пуши, будильники и запросы разрешений. Данные продолжат обновляться тихо.</string>
     <string name="option_notify_grades">Новые и изменённые оценки</string>
     <string name="hint_notify_grades">Уведомления о новых баллах и итоговых оценках из Final SIS.</string>
+    <string name="option_notify_attendance_risk">Пропуски в зоне риска</string>
+    <string name="hint_notify_attendance_risk" formatted="false">Уведомления при переходе курса в зону риска (20%/30%) или статусе Absent.</string>
     <string name="option_notify_work_bookings">Изменения рабочих записей Sonline</string>
     <string name="hint_notify_work_bookings">Новые, перенесённые и отменённые предстоящие записи на ближайшие 7 дней.</string>
     <string name="option_notify_work_departure">Напоминать о выходе на работу</string>

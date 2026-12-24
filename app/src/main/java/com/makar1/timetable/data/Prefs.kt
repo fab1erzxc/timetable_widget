@@ -39,6 +39,7 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var workDepartureLeadMinutes: Int
     var notifyEveningPreview: Boolean
     var notifyGrades: Boolean
+    var notifyAttendanceRisk: Boolean
     var notifyExamReminders: Boolean
     var examReminderLeadMinutes: Int
     var eveningSleepMinutes: Int
@@ -62,6 +63,9 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
 
     val effectiveNotifyGrades: Boolean
         get() = notificationsEnabled && notifyGrades
+
+    val effectiveNotifyAttendanceRisk: Boolean
+        get() = notificationsEnabled && notifyAttendanceRisk
 
     val effectiveNotifyExamReminders: Boolean
         get() = notificationsEnabled && notifyExamReminders
@@ -168,6 +172,10 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
         get() = p.getBoolean("notify_grades", true)
         set(value) = p.edit().putBoolean("notify_grades", value).apply()
 
+    override var notifyAttendanceRisk: Boolean
+        get() = p.getBoolean("notify_attendance_risk", true)
+        set(value) = p.edit().putBoolean("notify_attendance_risk", value).apply()
+
     override var notifyExamReminders: Boolean
         get() = p.getBoolean("notify_exam_reminders", true)
         set(value) = p.edit().putBoolean("notify_exam_reminders", value).apply()
@@ -244,6 +252,10 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
     var attendanceCacheJson: String
         get() = p.getString("attendance_cache_json", "") ?: ""
         set(value) = p.edit().putString("attendance_cache_json", value).apply()
+
+    var attendanceBaselineJson: String
+        get() = p.getString("attendance_baseline_json", "") ?: ""
+        set(value) = p.edit().putString("attendance_baseline_json", value).apply()
 
     var courseWeightsJson: String
         get() = p.getString("course_weights_json", "") ?: ""
