@@ -7,7 +7,9 @@
 * [specs/0001-architecture-cleanup.md](specs/0001-architecture-cleanup.md) — спека подготовительного рефакторинга (разделение экранов/`ViewModel`/источников, нарезка виджета, удаление `TWO_DAYS`).
 * [specs/0002-exams-grades-income.md](specs/0002-exams-grades-income.md) — спека новых фич: исследование и реализация «Экзаменов», вкладки «Оценки» с уведомлениями и раздела «Доход».
 * [specs/0003-stability-notifications-sleep-grade-calc.md](specs/0003-stability-notifications-sleep-grade-calc.md) — спека этапа `v2.2.0`: CI и багфиксы, уведомления о Записях/выходе на работу/сне и калькулятор баллов по курсу (FIU).
-* [specs/0004-rooms-grades-cleanup-attendance.md](specs/0004-rooms-grades-cleanup-attendance.md) — спека этапа (`done`): полировка Аудиторий, англификация и очистка «Оценок», сводка Пропусков из СИС Final (`std18`).
+* [specs/0004-rooms-grades-cleanup-attendance.md](specs/0004-rooms-grades-cleanup-attendance.md) — спека этапа `v2.3.0` (`done`): полировка Аудиторий, англификация и очистка «Оценок», сводка Пропусков из СИС Final (`std18`).
+* [specs/0005-notifications-grades-income-bedtime-widget.md](specs/0005-notifications-grades-income-bedtime-widget.md) — спека этапа `v2.4.0` (`done`): мастер-тумблер уведомлений (режим планшета), пуш рисков Пропусков, напоминания и редактирование Экзаменов, сортировка/цель на «Оценках», группировка/метрики/`Δ` в «Доходе» и время отбоя в вечернем виджете `4×3+`.
+* [specs/0006-interactive-schedule-and-privacy.md](specs/0006-interactive-schedule-and-privacy.md) — спека этапа `v2.5.0` (`ready-for-agent`): бейдж Пропусков на Занятии, шторка деталей События, быстрая отмена/перенос Занятия, Swipe-to-Refresh + авто-синк, живой прогресс-бар, баннер конца семестра и режим приватности.
 * [HANDOFF.md](HANDOFF.md) — **главный документ для новой сессии**: состояние, архитектура, API, тулчейн, ограничения, следующие шаги.
 * [final-university.md](final-university.md) — API Final University, снимок недели, реальные 10 занятий, ограничения.
 * [reverse-engineering.md](reverse-engineering.md) — разбор Sonline Pro APK, blutter, эндпоинты, TLS-перехват.
