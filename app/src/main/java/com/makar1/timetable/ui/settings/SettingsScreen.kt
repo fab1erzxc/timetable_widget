@@ -33,6 +33,7 @@ class SettingsScreen(
     private val onShowClientsChanged: (Boolean) -> Unit,
     private val onNotificationsEnabledChanged: (Boolean) -> Unit,
     private val onNotifyGradesChanged: (Boolean) -> Unit,
+    private val onNotifyAttendanceRiskChanged: (Boolean) -> Unit,
     private val onNotifyWorkBookingsChanged: (Boolean) -> Unit,
     private val onNotifyWorkDepartureChanged: (Boolean) -> Unit,
     private val onWorkDepartureLeadSaved: (String) -> Unit,
@@ -95,6 +96,10 @@ class SettingsScreen(
 
         binding.notifyGradesSwitch.setOnCheckedChangeListener { _, checked ->
             if (!rendering) onNotifyGradesChanged(checked)
+        }
+
+        binding.notifyAttendanceRiskSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotifyAttendanceRiskChanged(checked)
         }
 
         binding.notifyWorkBookingsSwitch.setOnCheckedChangeListener { _, checked ->
@@ -225,6 +230,10 @@ class SettingsScreen(
             binding.notifyGradesSwitch.isChecked = state.notifyGrades
         }
 
+        if (binding.notifyAttendanceRiskSwitch.isChecked != state.notifyAttendanceRisk) {
+            binding.notifyAttendanceRiskSwitch.isChecked = state.notifyAttendanceRisk
+        }
+
         if (binding.notifyWorkBookingsSwitch.isChecked != state.notifyWorkBookingChanges) {
             binding.notifyWorkBookingsSwitch.isChecked = state.notifyWorkBookingChanges
         }
@@ -245,6 +254,7 @@ class SettingsScreen(
         val channelsEnabled = state.notificationsEnabled
         binding.notificationChannelsContainer.alpha = if (channelsEnabled) 1f else 0.5f
         binding.notifyGradesSwitch.isEnabled = channelsEnabled
+        binding.notifyAttendanceRiskSwitch.isEnabled = channelsEnabled
         binding.notifyWorkBookingsSwitch.isEnabled = channelsEnabled
         binding.notifyWorkDepartureSwitch.isEnabled = channelsEnabled
         binding.workDepartureLeadInput.isEnabled = channelsEnabled

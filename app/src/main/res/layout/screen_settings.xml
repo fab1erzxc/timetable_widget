@@ -243,6 +243,24 @@
                     android:textSize="11sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/notifyAttendanceRiskSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:checked="true"
+                    android:text="@string/option_notify_attendance_risk"
+                    android:textColor="@color/text"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/hint_notify_attendance_risk"
+                    android:textColor="@color/muted"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/notifyWorkBookingsSwitch"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

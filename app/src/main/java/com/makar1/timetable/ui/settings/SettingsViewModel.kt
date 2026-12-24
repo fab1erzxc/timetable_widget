@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.AttendanceBaselineStore
 import com.makar1.timetable.data.AttendanceCacheStore
 import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ExamEntry
@@ -14,12 +15,14 @@ import com.makar1.timetable.data.FinalCredentialsStore
 import com.makar1.timetable.data.FinalSyncResult
 import com.makar1.timetable.data.GradesBaselineStore
 import com.makar1.timetable.data.GradesCacheStore
+import com.makar1.timetable.data.InMemoryAttendanceBaselineStore
 import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryExamFileStorage
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.IncomeCalculator
+import com.makar1.timetable.data.PrefsAttendanceBaselineStore
 import com.makar1.timetable.data.PrefsAttendanceCacheStore
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.PrefsGradesBaselineStore
@@ -96,6 +99,7 @@ data class SettingsUiState(
     val workDepartureLeadMinutes: Int = WorkDepartureSettings.DEFAULT_LEAD_MINUTES,
     val notifyEveningPreview: Boolean = true,
     val notifyGrades: Boolean = true,
+    val notifyAttendanceRisk: Boolean = true,
     val eveningSleepMinutes: Int = EveningPreviewSettings.DEFAULT_SLEEP_MINUTES,
     val eveningMorningPrepMinutes: Int = EveningPreviewSettings.DEFAULT_MORNING_PREP_MINUTES,
     val eveningWindDownMinutes: Int = EveningPreviewSettings.DEFAULT_WIND_DOWN_MINUTES,
@@ -130,6 +134,9 @@ data class SettingsUiState(
 
     val effectiveNotifyGrades: Boolean
         get() = notificationsEnabled && notifyGrades
+
+    val effectiveNotifyAttendanceRisk: Boolean
+        get() = notificationsEnabled && notifyAttendanceRisk
 }
 
 /**
@@ -145,6 +152,7 @@ class SettingsViewModel(
     private val gradesCacheStore: GradesCacheStore = InMemoryGradesCacheStore(),
     private val gradesBaselineStore: GradesBaselineStore = InMemoryGradesBaselineStore(),
     private val attendanceCacheStore: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
+    private val attendanceBaselineStore: AttendanceBaselineStore = InMemoryAttendanceBaselineStore(),
     private val examStore: ExamStore = ExamRepository(InMemoryExamFileStorage()),
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val canScheduleExactAlarms: () -> Boolean = { true },
@@ -210,7 +218,8 @@ class SettingsViewModel(
             val hasActiveChannel = settings.notifyWorkBookingChanges ||
                 settings.notifyWorkDeparture ||
                 settings.notifyEveningPreview ||
-                settings.notifyGrades
+                settings.notifyGrades ||
+                settings.notifyAttendanceRisk
             if (checked && hasActiveChannel) {
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
@@ -221,6 +230,16 @@ class SettingsViewModel(
         if (settings.notifyGrades != checked) {
             settings.notifyGrades = checked
             _uiState.update { it.copy(notifyGrades = checked) }
+            if (checked && settings.notificationsEnabled) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
+        }
+    }
+
+    fun setNotifyAttendanceRisk(checked: Boolean) {
+        if (settings.notifyAttendanceRisk != checked) {
+            settings.notifyAttendanceRisk = checked
+            _uiState.update { it.copy(notifyAttendanceRisk = checked) }
             if (checked && settings.notificationsEnabled) {
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
@@ -561,6 +580,7 @@ class SettingsViewModel(
         gradesCacheStore.clear()
         gradesBaselineStore.clear()
         attendanceCacheStore.clear()
+        attendanceBaselineStore.clear()
     }
 
     fun importStudyJson(jsonText: String) {
@@ -676,6 +696,7 @@ class SettingsViewModel(
                 workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
                 notifyEveningPreview = settings.notifyEveningPreview,
                 notifyGrades = settings.notifyGrades,
+                notifyAttendanceRisk = settings.notifyAttendanceRisk,
                 eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
                 eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
                 eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
@@ -750,6 +771,7 @@ class SettingsViewModel(
             workDepartureLeadMinutes = WorkDepartureSettings.clampLeadMinutes(settings.workDepartureLeadMinutes),
             notifyEveningPreview = settings.notifyEveningPreview,
             notifyGrades = settings.notifyGrades,
+            notifyAttendanceRisk = settings.notifyAttendanceRisk,
             eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
             eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
             eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
@@ -820,6 +842,7 @@ class SettingsViewModel(
                     gradesCacheStore = PrefsGradesCacheStore(prefs),
                     gradesBaselineStore = PrefsGradesBaselineStore(prefs),
                     attendanceCacheStore = PrefsAttendanceCacheStore(prefs),
+                    attendanceBaselineStore = PrefsAttendanceBaselineStore(prefs),
                     examStore = ExamRepository(app),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
                     canScheduleExactAlarms = { RefreshScheduler.canScheduleExactAlarms(app) }
