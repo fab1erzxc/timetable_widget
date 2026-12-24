@@ -881,4 +881,96 @@ class ScheduleNotificationPlannerTest {
             )
         )
     }
+
+    @Test
+    fun `resolveDueExamReminders returns all simultaneous active exams due at now without dropping any`() {
+        val examA = ScheduleEvent(
+            id = "exam-a",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS201 Algorithms",
+            start = "${today}T14:00",
+            end = "${today}T16:00",
+            location = "CR120",
+            isExam = true
+        )
+        val examB = ScheduleEvent(
+            id = "exam-b",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "MATH201 Linear Algebra",
+            start = "${today}T14:00",
+            end = "${today}T16:00",
+            location = "B204",
+            isExam = true
+        )
+        val canceledSimultaneous = ScheduleEvent(
+            id = "exam-canceled",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "PHYS101",
+            start = "${today}T14:00",
+            end = "${today}T16:00",
+            statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT,
+            isExam = true
+        )
+        val laterExam = ScheduleEvent(
+            id = "exam-later",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "ENG102",
+            start = "${today}T17:00",
+            end = "${today}T19:00",
+            location = "A101",
+            isExam = true
+        )
+        val snapshot = snapshotOf(
+            mapOf(0L to listOf(examB, canceledSimultaneous, examA, laterExam))
+        )
+        val settings = ExamReminderSettings(enabled = true, leadMinutes = 60)
+        val triggerNow = ZonedDateTime.of(2026, 12, 18, 13, 0, 0, 0, zone)
+
+        val due = ScheduleNotificationPlanner.resolveDueExamReminders(
+            snapshot = snapshot,
+            settings = settings,
+            now = triggerNow,
+            notifiedKeys = emptySet()
+        )
+
+        assertEquals(listOf("exam-a", "exam-b"), due.map { it.eventId })
+        assertEquals(listOf("CR120", "B204"), due.map { it.room })
+        assertEquals(listOf(60, 60), due.map { it.leadMinutes })
+
+        // Recording exam-a as notified leaves only exam-b due; recording both leaves none due.
+        val afterFirstNotified = ScheduleNotificationPlanner.resolveDueExamReminders(
+            snapshot = snapshot,
+            settings = settings,
+            now = triggerNow,
+            notifiedKeys = setOf(due[0].dedupKey)
+        )
+        assertEquals(listOf("exam-b"), afterFirstNotified.map { it.eventId })
+
+        assertTrue(
+            ScheduleNotificationPlanner.resolveDueExamReminders(
+                snapshot = snapshot,
+                settings = settings,
+                now = triggerNow,
+                notifiedKeys = due.map { it.dedupKey }.toSet()
+            ).isEmpty()
+        )
+
+        // After exams have started (14:00) or when disabled -> empty.
+        assertTrue(
+            ScheduleNotificationPlanner.resolveDueExamReminders(
+                snapshot = snapshot,
+                settings = settings,
+                now = ZonedDateTime.of(2026, 12, 18, 14, 0, 0, 0, zone),
+                notifiedKeys = emptySet()
+            ).isEmpty()
+        )
+        assertTrue(
+            ScheduleNotificationPlanner.resolveDueExamReminders(
+                snapshot = snapshot,
+                settings = settings.copy(enabled = false),
+                now = triggerNow,
+                notifiedKeys = emptySet()
+            ).isEmpty()
+        )
+    }
 }

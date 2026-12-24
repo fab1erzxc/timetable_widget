@@ -58,8 +58,9 @@ class AndroidExamReminderNotifier(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "exam_reminders"
-        private const val REQUEST_CODE_OPEN_SCHEDULE = 2005
-        private val notificationCounter = AtomicInteger(50_000)
+        internal const val REQUEST_CODE_OPEN_SCHEDULE = 2006
+        internal const val NOTIFICATION_ID_BASE = 70_000
+        private val notificationCounter = AtomicInteger(NOTIFICATION_ID_BASE)
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
 
         private fun nextNotificationId(): Int = notificationCounter.incrementAndGet()

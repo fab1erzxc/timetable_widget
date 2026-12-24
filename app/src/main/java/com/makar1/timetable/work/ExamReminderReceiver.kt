@@ -27,14 +27,6 @@ class ExamReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != RefreshScheduler.ACTION_EXAM_REMINDER) return
         val app = context.applicationContext
-        val eventId = intent.getStringExtra(RefreshScheduler.EXTRA_EVENT_ID).orEmpty()
-        val title = intent.getStringExtra(RefreshScheduler.EXTRA_TITLE).orEmpty()
-        val room = intent.getStringExtra(RefreshScheduler.EXTRA_ROOM)
-        val start = intent.getStringExtra(RefreshScheduler.EXTRA_START).orEmpty()
-        val leadMinutes = intent.getIntExtra(
-            RefreshScheduler.EXTRA_LEAD_MINUTES,
-            ExamReminderSettings.DEFAULT_LEAD_MINUTES
-        )
 
         val pendingResult = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
@@ -45,24 +37,27 @@ class ExamReminderReceiver : BroadcastReceiver() {
                     if (prefs.effectiveNotifyExamReminders && snapshot != null) {
                         val tzId = snapshot.timezone.ifBlank { StudyScheduleRepository(app).load().timezone }
                         val now = ZonedDateTime.now(TimeUtils.zone(tzId))
-                        val active = ScheduleNotificationPlanner.resolveDueExamReminder(
+                        val settings = ExamReminderSettings(
+                            enabled = true,
+                            leadMinutes = prefs.examReminderLeadMinutes
+                        )
+                        val dueReminders = ScheduleNotificationPlanner.resolveDueExamReminders(
                             snapshot = snapshot,
-                            eventId = eventId,
-                            expectedStart = start,
+                            settings = settings,
                             now = now,
                             notifiedKeys = prefs.notifiedExamReminderKeys
                         )
-                        if (active != null) {
-                            val key = active.startDateTime()
-                                ?.let { ScheduleNotificationPlanner.examReminderKey(active.id, it) }
-                                ?: ScheduleNotificationPlanner.examReminderKey(active.id, active.start)
-                            prefs.recordNotifiedExamReminderKey(key, now.toLocalDate())
-                            AndroidExamReminderNotifier(app).notify(
-                                title = active.title.ifBlank { title },
-                                room = active.location ?: room,
-                                start = active.start,
-                                leadMinutes = leadMinutes
-                            )
+                        if (dueReminders.isNotEmpty()) {
+                            val notifier = AndroidExamReminderNotifier(app)
+                            for (reminder in dueReminders) {
+                                prefs.recordNotifiedExamReminderKey(reminder.dedupKey, now.toLocalDate())
+                                notifier.notify(
+                                    title = reminder.title,
+                                    room = reminder.room,
+                                    start = reminder.eventStart.toString(),
+                                    leadMinutes = reminder.leadMinutes
+                                )
+                            }
                         }
                     }
                     RefreshScheduler.scheduleExamReminder(app, snapshot)

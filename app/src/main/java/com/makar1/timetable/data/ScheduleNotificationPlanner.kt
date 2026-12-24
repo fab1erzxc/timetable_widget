@@ -279,6 +279,61 @@ object ScheduleNotificationPlanner {
         return active
     }
 
+    private const val EXAM_EARLY_FIRE_TOLERANCE_MINUTES = 2L
+
+    /**
+     * Resolves all unnotified active exams whose reminder trigger has arrived at [now]
+     * (within a small early-fire tolerance) and whose exam start is still in the future.
+     * Ensures simultaneous exams starting at the same time are all notified without drops.
+     */
+    fun resolveDueExamReminders(
+        snapshot: WidgetSnapshot,
+        settings: ExamReminderSettings,
+        now: ZonedDateTime,
+        notifiedKeys: Set<String> = emptySet()
+    ): List<ExamReminder> {
+        if (!settings.enabled) return emptyList()
+        val leadMinutes = settings.effectiveLeadMinutes
+        val seenKeys = HashSet<String>()
+        val due = ArrayList<ExamReminder>()
+
+        for (dayEvents in resolveDays(snapshot)) {
+            val activeExams = dayEvents
+                .filter { it.isExam && !it.isCanceled && it.startDateTime() != null }
+                .sortedWith(
+                    compareBy<ScheduleEvent> { it.startDateTime() }
+                        .thenBy { it.endDateTime() ?: it.startDateTime() }
+                        .thenBy { it.id }
+                )
+            for (exam in activeExams) {
+                val start = exam.startDateTime()!!
+                val key = examReminderKey(exam.id, start)
+                if (!seenKeys.add(key)) continue
+                if (key in notifiedKeys) continue
+                val eventStartZoned = start.atZone(now.zone)
+                if (!eventStartZoned.isAfter(now)) continue
+                val triggerAt = start.minusMinutes(leadMinutes.toLong()).atZone(now.zone)
+                val earliestAllowed = triggerAt.minusMinutes(EXAM_EARLY_FIRE_TOLERANCE_MINUTES)
+                if (!now.isBefore(earliestAllowed)) {
+                    due += ExamReminder(
+                        eventId = exam.id,
+                        title = exam.title,
+                        room = exam.location?.trim()?.ifBlank { null },
+                        eventStart = start,
+                        triggerAt = triggerAt,
+                        leadMinutes = leadMinutes
+                    )
+                }
+            }
+        }
+
+        return due.sortedWith(
+            compareBy<ExamReminder> { it.triggerAt }
+                .thenBy { it.eventStart }
+                .thenBy { it.eventId }
+        )
+    }
+
     private const val EVENING_EARLY_FIRE_TOLERANCE_MINUTES = 2L
 
     /**

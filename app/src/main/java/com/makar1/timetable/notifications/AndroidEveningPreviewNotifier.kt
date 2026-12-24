@@ -58,8 +58,8 @@ class AndroidEveningPreviewNotifier(private val context: Context) {
 
     companion object {
         const val CHANNEL_ID = "evening_preview"
-        private const val REQUEST_CODE_OPEN_SCHEDULE = 2004
-        private const val NOTIFICATION_ID = 50_001
+        internal const val REQUEST_CODE_OPEN_SCHEDULE = 2004
+        internal const val NOTIFICATION_ID = 50_001
         private const val MAX_PREVIEW_LINES = 4
         private val TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
 

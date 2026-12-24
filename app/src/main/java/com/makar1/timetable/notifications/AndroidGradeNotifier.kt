@@ -99,9 +99,10 @@ class AndroidGradeNotifier(private val context: Context) : GradeNotifier {
 
     companion object {
         const val CHANNEL_ID = "grade_updates"
-        private const val REQUEST_CODE_OPEN_GRADES = 2001
+        internal const val REQUEST_CODE_OPEN_GRADES = 2001
+        internal const val NOTIFICATION_ID_BASE = 20_000
         private const val MAX_INBOX_LINES = 6
-        private val notificationCounter = AtomicInteger(20_000)
+        private val notificationCounter = AtomicInteger(NOTIFICATION_ID_BASE)
 
         private fun nextNotificationId(): Int = notificationCounter.incrementAndGet()
 

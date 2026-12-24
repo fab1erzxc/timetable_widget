@@ -1177,4 +1177,31 @@ class SettingsViewModelTest {
 
         collector.cancel()
     }
+
+    @Test
+    fun `updateEveningPreviewSettings publishes widget on valid save and skips publish on invalid input`() = runBlocking {
+        val prefs = FakeSettingsPreferences()
+        val scheduler = FakeScheduler()
+        var publishCalls = 0
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            widgetPublisher = WidgetPublisher { publishCalls++ },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Invalid sleep settings must not publish widget.
+        vm.updateEveningPreviewSettings("2", "60", "2", "22:00")
+        assertEquals(0, publishCalls)
+
+        // Valid sleep settings save, reschedule evening preview, and immediately publish widget.
+        vm.updateEveningPreviewSettings("7.5", "45", "1.5", "22:30")
+        assertEquals(1, scheduler.eveningPreviewCalls)
+        assertEquals(1, publishCalls)
+    }
 }

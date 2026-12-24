@@ -391,6 +391,7 @@ class SettingsViewModel(
             )
         }
         refreshScheduler.scheduleEveningPreview()
+        scope.launch { runCatching { widgetPublisher.publish() } }
         _events.trySend(SettingsUiEvent.ShowToast("Настройки вечернего уведомления сохранены"))
     }
 

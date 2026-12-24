@@ -81,9 +81,10 @@ class AndroidAttendanceNotifier(private val context: Context) : AttendanceRiskNo
 
     companion object {
         const val CHANNEL_ID = "attendance_risk"
-        private const val REQUEST_CODE_OPEN_GRADES = 2005
+        internal const val REQUEST_CODE_OPEN_GRADES = 2005
+        internal const val NOTIFICATION_ID_BASE = 60_000
         private const val MAX_INBOX_LINES = 6
-        private val notificationCounter = AtomicInteger(50_000)
+        private val notificationCounter = AtomicInteger(NOTIFICATION_ID_BASE)
 
         private fun nextNotificationId(): Int = notificationCounter.incrementAndGet()
 
