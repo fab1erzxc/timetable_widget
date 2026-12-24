@@ -124,6 +124,8 @@ class ScheduleRepository(
 
     fun currentPlaceId(): Long = workSource.currentPlaceId()
 
+    fun currencySymbol(): String = workSource.currencySymbol()
+
     // -----------------------------------------------------------------------
     // Refresh
     // -----------------------------------------------------------------------

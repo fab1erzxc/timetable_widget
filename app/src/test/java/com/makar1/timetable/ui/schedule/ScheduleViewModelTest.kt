@@ -51,6 +51,7 @@ class ScheduleViewModelTest {
     }
 
     private class FakeWorkSource(var loggedIn: Boolean = true) : WorkSource {
+        var currency: String = "€"
         var fetchHandler: suspend (LocalDate, LocalDate) -> WorkFetchResult = { _, _ ->
             WorkFetchResult.Success(emptyMap())
         }
@@ -68,6 +69,7 @@ class ScheduleViewModelTest {
         override suspend fun loadPlaces(): List<SonlinePlace> = emptyList()
         override fun selectPlace(id: Long, title: String) {}
         override fun currentPlaceId(): Long = 10L
+        override fun currencySymbol(): String = currency
         override suspend fun fetchRange(from: LocalDate, to: LocalDate): WorkFetchResult =
             fetchHandler(from, to)
     }
@@ -81,7 +83,8 @@ class ScheduleViewModelTest {
 
     private class FakePreferences(
         override var widgetMode: String = "TODAY",
-        override var finalLastSync: Long = 1L
+        override var finalLastSync: Long = 1L,
+        override var masterSharePercent: Int = 40
     ) : SchedulePreferences
 
     private fun testScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -499,5 +502,45 @@ class ScheduleViewModelTest {
         assertFalse(vm.uiState.value.isRefreshing)
         assertEquals(1, events.size)
         collector.cancel()
+    }
+
+    @Test
+    fun `day header reflects masterSharePercent and currencySymbol and updates on reload`() {
+        val today = LocalDate.of(2026, 12, 9)
+        val work = FakeWorkSource(loggedIn = true).apply { currency = "$" }
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                week = listOf(
+                    com.makar1.timetable.data.DayEvents(
+                        date = today.toString(),
+                        events = listOf(
+                            ScheduleEvent(
+                                id = "w1",
+                                kind = ScheduleEvent.KIND_WORK,
+                                title = "Стрижка",
+                                start = "${today}T14:00",
+                                end = "${today}T15:00",
+                                price = "100"
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val prefs = FakePreferences(masterSharePercent = 40)
+        val repo = ScheduleRepository(FakeStudySource(), work, store) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = prefs,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertEquals("1 запись · +40 $", vm.uiState.value.projection.sections[0].countText)
+
+        prefs.masterSharePercent = 55
+        vm.reload()
+        assertEquals("1 запись · +55 $", vm.uiState.value.projection.sections[0].countText)
     }
 }

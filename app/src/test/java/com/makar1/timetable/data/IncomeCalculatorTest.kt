@@ -1,6 +1,7 @@
 package com.makar1.timetable.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -99,6 +100,117 @@ class IncomeCalculatorTest {
         assertEquals(4285L, customSummary.actualCents)
         assertEquals(1788L, customSummary.forecastCents)
         assertEquals("42.85 $", IncomeCalculator.formatMoney(customSummary.actualCents, customSummary.currencySymbol))
+    }
+
+    @Test
+    fun `calculate groups entries by day chronologically with per-day subtotals and computes period metrics`() {
+        val period = IncomePeriod.forDate(LocalDate.of(2026, 12, 24), IncomePeriodMode.HALF_MONTH)
+        val now = LocalDateTime.of(2026, 12, 24, 14, 0)
+
+        // Intentionally passed out of chronological order
+        val events = listOf(
+            // Dec 25 forecast: 1.5h, 100 * 40% = 40 €
+            workEvent("3", "2026-12-25T10:00", "2026-12-25T11:30", price = "100", status = 10),
+            // Dec 24 forecast: 1h, 50 * 40% = 20 €
+            workEvent("2", "2026-12-24T15:00", "2026-12-24T16:00", price = "50", status = 10),
+            // Dec 24 actual: 1.5h, 70 * 40% = 28 €
+            workEvent("1", "2026-12-24T10:00", "2026-12-24T11:30", price = "70", status = 20)
+        )
+
+        val summary = IncomeCalculator.calculate(
+            events = events,
+            period = period,
+            sharePercent = 40,
+            now = now,
+            currencySymbol = "€"
+        )
+
+        // Day groups in chronological order
+        assertEquals(2, summary.dayGroups.size)
+
+        val dec24 = summary.dayGroups[0]
+        assertEquals(LocalDate.of(2026, 12, 24), dec24.date)
+        assertEquals(listOf("w-1", "w-2"), dec24.items.map { it.event.id })
+        assertEquals(2800L, dec24.actualCents)
+        assertEquals(2000L, dec24.forecastCents)
+        assertEquals(4800L, dec24.totalCents)
+        assertEquals("24 дек, чт", IncomeCalculator.formatDayGroupDate(dec24.date))
+        assertEquals("2 записи · +48 €", IncomeCalculator.formatDayGroupSubtotal(dec24, "€"))
+
+        val dec25 = summary.dayGroups[1]
+        assertEquals(LocalDate.of(2026, 12, 25), dec25.date)
+        assertEquals(listOf("w-3"), dec25.items.map { it.event.id })
+        assertEquals(0L, dec25.actualCents)
+        assertEquals(4000L, dec25.forecastCents)
+        assertEquals(4000L, dec25.totalCents)
+        assertEquals("25 дек, пт", IncomeCalculator.formatDayGroupDate(dec25.date))
+        assertEquals("1 запись · +40 €", IncomeCalculator.formatDayGroupSubtotal(dec25, "€"))
+
+        // Total duration: 90 + 60 + 90 = 240 min (4h); totalCents = 8800 (88 €)
+        // hourlyRate = 8800 * 60 / 240 = 2200 (22 €/ч); avg = 8800 / 3 = 2933 (29.33 €)
+        assertEquals(240L, summary.totalDurationMinutes)
+        assertEquals(2200L, summary.hourlyRateCents)
+        assertEquals(2933L, summary.averageMasterShareCents)
+        assertEquals("4 ч", IncomeCalculator.formatHours(240L))
+        assertEquals("18.5 ч", IncomeCalculator.formatHours(1110L))
+        assertEquals(
+            "3 записи · 4 ч · 22 €/ч · ср. 29.33 €",
+            IncomeCalculator.formatMetricsLine(summary)
+        )
+    }
+
+    @Test
+    fun `calculate skips invalid durations and hides hourly rate when total duration is zero`() {
+        val period = IncomePeriod.forDate(LocalDate.of(2026, 12, 10), IncomePeriodMode.HALF_MONTH)
+        val now = LocalDateTime.of(2026, 12, 10, 18, 0)
+
+        val invalidDurationEvents = listOf(
+            // end == start -> ignored for duration
+            workEvent("1", "2026-12-10T10:00", "2026-12-10T10:00", price = "50", status = 20),
+            // end < start -> ignored for duration
+            workEvent("2", "2026-12-10T14:00", "2026-12-10T13:00", price = "50", status = 20),
+            // malformed end -> ignored for duration
+            workEvent("3", "2026-12-10T15:00", "", price = "50", status = 20)
+        )
+
+        val zeroDurationSummary = IncomeCalculator.calculate(
+            events = invalidDurationEvents,
+            period = period,
+            sharePercent = 40,
+            now = now
+        )
+
+        assertEquals(3, zeroDurationSummary.totalCount)
+        assertEquals(6000L, zeroDurationSummary.totalCents)
+        assertEquals(0L, zeroDurationSummary.totalDurationMinutes)
+        assertNull(zeroDurationSummary.hourlyRateCents)
+        assertEquals(2000L, zeroDurationSummary.averageMasterShareCents)
+        assertEquals("3 записи · ср. 20 €", IncomeCalculator.formatMetricsLine(zeroDurationSummary))
+
+        val emptySummary = IncomeCalculator.calculate(
+            events = emptyList(),
+            period = period,
+            sharePercent = 40,
+            now = now
+        )
+        assertEquals(0L, emptySummary.totalDurationMinutes)
+        assertNull(emptySummary.hourlyRateCents)
+        assertNull(emptySummary.averageMasterShareCents)
+        assertNull(IncomeCalculator.formatMetricsLine(emptySummary))
+    }
+
+    @Test
+    fun `dayMasterIncomeCents sums only non-canceled priced work events using share percent`() {
+        val events = listOf(
+            ScheduleEvent("s1", ScheduleEvent.KIND_STUDY, "CS101", start = "2026-12-24T09:00", end = "2026-12-24T10:30", price = "99"),
+            workEvent("1", "2026-12-24T11:00", "2026-12-24T12:00", price = "70", status = 20),
+            workEvent("2", "2026-12-24T13:00", "2026-12-24T14:00", price = "50", status = 10),
+            workEvent("3", "2026-12-24T15:00", "2026-12-24T16:00", price = "40", status = 25),
+            workEvent("4", "2026-12-24T17:00", "2026-12-24T18:00", price = null, status = 10)
+        )
+
+        assertEquals(4800L, IncomeCalculator.dayMasterIncomeCents(events, sharePercent = 40))
+        assertEquals(6000L, IncomeCalculator.dayMasterIncomeCents(events, sharePercent = 50))
     }
 
     private fun workEvent(

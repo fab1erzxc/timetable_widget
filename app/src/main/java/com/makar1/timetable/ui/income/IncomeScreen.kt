@@ -12,6 +12,7 @@ import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.IncomeEntry
 import com.makar1.timetable.data.IncomePeriodMode
 import com.makar1.timetable.data.IncomeSummary
+import com.makar1.timetable.databinding.ItemIncomeDayBinding
 import com.makar1.timetable.databinding.ItemIncomeEntryBinding
 import com.makar1.timetable.databinding.ScreenIncomeBinding
 import com.makar1.timetable.util.EventFormat
@@ -120,6 +121,7 @@ class IncomeScreen(
             val zero = IncomeCalculator.formatMoney(0L, IncomeCalculator.DEFAULT_CURRENCY_SYMBOL)
             binding.incomeTotalValue.text = zero
             binding.incomeTotalMeta.text = "Нет данных"
+            binding.incomeMetricsLine.visibility = View.GONE
             binding.incomeActualValue.text = zero
             binding.incomeActualMeta.text = "0 записей"
             binding.incomeForecastValue.text = zero
@@ -131,30 +133,46 @@ class IncomeScreen(
         binding.incomeTotalValue.text = IncomeCalculator.formatMoney(summary.totalCents, currency)
         val totalGross = IncomeCalculator.formatMoney(summary.totalGrossCents, currency)
         binding.incomeTotalMeta.text =
-            "выручка $totalGross · ${formatVisitsCount(summary.totalCount)} · доля $sharePercent%"
+            "выручка $totalGross · доля $sharePercent%"
+
+        val metricsLine = IncomeCalculator.formatMetricsLine(summary)
+        if (metricsLine.isNullOrBlank()) {
+            binding.incomeMetricsLine.visibility = View.GONE
+        } else {
+            binding.incomeMetricsLine.visibility = View.VISIBLE
+            binding.incomeMetricsLine.text = metricsLine
+        }
 
         binding.incomeActualValue.text = IncomeCalculator.formatMoney(summary.actualCents, currency)
-        binding.incomeActualMeta.text = formatVisitsCount(summary.actualCount)
+        binding.incomeActualMeta.text = IncomeCalculator.formatVisitsCount(summary.actualCount)
 
         binding.incomeForecastValue.text = IncomeCalculator.formatMoney(summary.forecastCents, currency)
-        binding.incomeForecastMeta.text = formatVisitsCount(summary.forecastCount)
+        binding.incomeForecastMeta.text = IncomeCalculator.formatVisitsCount(summary.forecastCount)
     }
 
     private fun renderEntries(summary: IncomeSummary?, isLoading: Boolean) {
         val container = binding.incomeEntriesContainer
         container.removeAllViews()
 
-        val items = summary?.items.orEmpty()
+        val groups = summary?.dayGroups.orEmpty()
         binding.incomeEmptyText.visibility =
-            if (items.isEmpty() && !isLoading) View.VISIBLE else View.GONE
+            if (groups.isEmpty() && !isLoading) View.VISIBLE else View.GONE
 
-        if (items.isEmpty() || summary == null) return
+        if (groups.isEmpty() || summary == null) return
 
         val inflater = LayoutInflater.from(container.context)
-        for (entry in items) {
-            val card = ItemIncomeEntryBinding.inflate(inflater, container, false)
-            bindEntry(card, entry, summary.currencySymbol)
-            container.addView(card.root)
+        for (group in groups) {
+            val header = ItemIncomeDayBinding.inflate(inflater, container, false)
+            header.incomeDayDate.text = IncomeCalculator.formatDayGroupDate(group.date)
+            header.incomeDaySubtotal.text =
+                IncomeCalculator.formatDayGroupSubtotal(group, summary.currencySymbol)
+            container.addView(header.root)
+
+            for (entry in group.items) {
+                val card = ItemIncomeEntryBinding.inflate(inflater, container, false)
+                bindEntry(card, entry, summary.currencySymbol)
+                container.addView(card.root)
+            }
         }
     }
 
@@ -220,18 +238,6 @@ class IncomeScreen(
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
-    }
-
-    private fun formatVisitsCount(count: Int): String {
-        val mod100 = count % 100
-        val mod10 = count % 10
-        val word = when {
-            mod100 in 11..14 -> "записей"
-            mod10 == 1 -> "запись"
-            mod10 in 2..4 -> "записи"
-            else -> "записей"
-        }
-        return "$count $word"
     }
 
     private companion object {

@@ -76,7 +76,7 @@ class ScheduleViewModel(
             if (current.mode == mode) return@update current
             current.copy(
                 mode = mode,
-                projection = projectSchedule(current.snapshot, mode, current.filter)
+                projection = project(current.snapshot, mode, current.filter)
             )
         }
     }
@@ -86,7 +86,7 @@ class ScheduleViewModel(
             if (current.filter == filter) return@update current
             current.copy(
                 filter = filter,
-                projection = projectSchedule(current.snapshot, current.mode, filter)
+                projection = project(current.snapshot, current.mode, filter)
             )
         }
     }
@@ -97,7 +97,7 @@ class ScheduleViewModel(
         _uiState.update { current ->
             current.copy(
                 snapshot = snapshot,
-                projection = projectSchedule(snapshot, current.mode, current.filter),
+                projection = project(snapshot, current.mode, current.filter),
                 setupBannerText = banner
             )
         }
@@ -128,7 +128,7 @@ class ScheduleViewModel(
                 _uiState.update { current ->
                     current.copy(
                         snapshot = snapshot,
-                        projection = projectSchedule(snapshot, current.mode, current.filter),
+                        projection = project(snapshot, current.mode, current.filter),
                         setupBannerText = banner,
                         isRefreshing = false
                     )
@@ -152,10 +152,22 @@ class ScheduleViewModel(
             mode = mode,
             filter = filter,
             snapshot = snapshot,
-            projection = projectSchedule(snapshot, mode, filter),
+            projection = project(snapshot, mode, filter),
             setupBannerText = resolveSetupBannerText()
         )
     }
+
+    private fun project(
+        snapshot: WidgetSnapshot,
+        mode: WidgetMode,
+        filter: EventFilter
+    ): ScheduleProjection = projectSchedule(
+        snapshot = snapshot,
+        mode = mode,
+        filter = filter,
+        masterSharePercent = settings.masterSharePercent,
+        currencySymbol = scheduleRepo.currencySymbol()
+    )
 
     private fun resolveSetupBannerText(): String? {
         val missingSonline = !scheduleRepo.isLoggedIn()

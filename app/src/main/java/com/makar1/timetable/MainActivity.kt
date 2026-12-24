@@ -351,7 +351,10 @@ class MainActivity : AppCompatActivity() {
                     gradesViewModel.refreshIfNeeded()
                 }
             }
-            SettingsUiEvent.MasterShareChanged -> incomeViewModel.reload()
+            SettingsUiEvent.MasterShareChanged -> {
+                incomeViewModel.reload()
+                scheduleViewModel.reload()
+            }
             SettingsUiEvent.ExamsChanged -> scheduleViewModel.reload(publishWidget = true)
             SettingsUiEvent.ScheduleNeedsRefresh -> {
                 scheduleViewModel.refresh()
