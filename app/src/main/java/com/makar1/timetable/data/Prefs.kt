@@ -17,6 +17,15 @@ interface IncomePreferences {
     var masterSharePercent: Int
 }
 
+/** Preferences read and updated by the Grades ViewModel without requiring Android Context in JVM tests. */
+interface GradesPreferences {
+    var gradesSortByRisk: Boolean
+}
+
+class InMemoryGradesPreferences(
+    override var gradesSortByRisk: Boolean = false
+) : GradesPreferences
+
 /** Preferences read and updated by the Settings ViewModel without requiring Android Context in JVM tests. */
 interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     override var widgetMode: String
@@ -40,7 +49,7 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
 }
 
 /** Non-sensitive settings and cached widget state. */
-class AppPrefs(context: Context) : SettingsPreferences {
+class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
     private val p: SharedPreferences =
         context.applicationContext.getSharedPreferences("timetable_prefs", Context.MODE_PRIVATE)
 
@@ -189,6 +198,10 @@ class AppPrefs(context: Context) : SettingsPreferences {
     var courseWeightsJson: String
         get() = p.getString("course_weights_json", "") ?: ""
         set(value) = p.edit().putString("course_weights_json", value).apply()
+
+    override var gradesSortByRisk: Boolean
+        get() = p.getBoolean("grades_sort_by_risk", false)
+        set(value) = p.edit().putBoolean("grades_sort_by_risk", value).apply()
 
     var workBookingsBaselineJson: String
         get() = p.getString("work_bookings_baseline_json", "") ?: ""
