@@ -18,6 +18,7 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.ContentScale
 import androidx.glance.layout.fillMaxSize
 import com.makar1.timetable.R
+import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
 import java.time.LocalDateTime
@@ -38,7 +39,8 @@ class TimetableWidget : GlanceAppWidget(R.layout.widget_error) {
             val snapshot = freshestSnapshot(state.toWidgetSnapshot(), seeded.snapshot)
             val mode = state?.get(WidgetState.MODE)?.let(WidgetMode::from) ?: seeded.mode
             val showClients = state?.get(WidgetState.SHOW_CLIENTS) ?: seeded.showClients
-            TimetableContent(snapshot, mode, showClients)
+            val eveningSettings = state.toEveningPreviewSettings() ?: seeded.eveningSettings
+            TimetableContent(snapshot, mode, showClients, eveningSettings)
         }
     }
 }
@@ -61,7 +63,8 @@ enum class WidgetMode(val label: String, val chipLabel: String) {
 private fun TimetableContent(
     snapshot: WidgetSnapshot,
     mode: WidgetMode,
-    showClients: Boolean
+    showClients: Boolean,
+    eveningSettings: EveningPreviewSettings
 ) {
     val zone = runCatching { ZoneId.of(snapshot.timezone) }.getOrDefault(ZoneId.systemDefault())
     val now = LocalDateTime.now(zone)
@@ -80,7 +83,7 @@ private fun TimetableContent(
             size.width < 210.dp || size.height < 92.dp ->
                 CompactCard(snapshot, nearest, now, size)
             size.height < 150.dp -> Wide4x2(snapshot, nearest, now, showClients)
-            else -> FullContent(snapshot, mode, now, size, showClients)
+            else -> FullContent(snapshot, mode, now, zone, size, showClients, eveningSettings)
         }
     }
 }
