@@ -5,6 +5,8 @@ import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.AttendanceStatus
 import com.makar1.timetable.data.CourseAttendance
 import com.makar1.timetable.data.CourseCalculationResult
+import com.makar1.timetable.data.CourseCardGoalSummary
+import com.makar1.timetable.data.CourseCardGoalTone
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.FinalAttendanceClient
 import com.makar1.timetable.data.FinalAttendanceParser
@@ -20,6 +22,7 @@ import com.makar1.timetable.data.InMemoryCourseWeightsStore
 import com.makar1.timetable.data.InMemoryFinalCredentialsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
+import com.makar1.timetable.data.InMemoryGradesPreferences
 import com.makar1.timetable.data.TargetStatus
 import com.makar1.timetable.data.WeightPreset
 import java.io.IOException
@@ -634,5 +637,189 @@ class GradesViewModelTest {
         assertEquals(1, failingCalls)
         assertNull(failingVm.uiState.value.errorMessage)
         assertNull(failingVm.uiState.value.attendanceSnapshot)
+    }
+
+    @Test
+    fun `computes attendance risk counts, sorts by risk preserving SIS order within groups, and persists sort choice`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val gradesCache = InMemoryGradesCacheStore()
+        val attendanceCache = InMemoryAttendanceCacheStore()
+        val prefs = InMemoryGradesPreferences()
+
+        // SIS order: NORMAL1, NO_DATA1, WARNING1, ALERT1, NORMAL2, WARNING2, ALERT2, NO_DATA2
+        val courses = listOf(
+            CourseGrades(1L, "NORM1", "Normal 1"),
+            CourseGrades(2L, "NONE1", "No Data 1"),
+            CourseGrades(3L, "WARN1", "Warning 1"),
+            CourseGrades(4L, "ALRT1", "Alert 1"),
+            CourseGrades(5L, "NORM2", "Normal 2"),
+            CourseGrades(6L, "WARN2", "Warning 2"),
+            CourseGrades(7L, "ALRT2", "Alert 2"),
+            CourseGrades(8L, "NONE2", "No Data 2")
+        )
+        var attendanceResponse = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("NORM1", "Normal 1", 10, AttendanceStatus.PRESENT),
+                CourseAttendance("NORM2", "Normal 2", 5, AttendanceStatus.PRESENT)
+            ),
+            updatedAt = 1_700_000_000_000L
+        )
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ -> FinalGradesSnapshot(studentName = "ALI VELI", courses = courses) },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            attendanceClient = FinalAttendanceClient { _, _ -> attendanceResponse },
+            attendanceCacheStore = attendanceCache,
+            gradesPreferences = prefs,
+            clockMillis = { 1_700_000_000_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // All NORMAL -> no risk summary counts, SIS order preserved
+        vm.refresh()
+        assertEquals(0, vm.uiState.value.alertCount)
+        assertEquals(0, vm.uiState.value.warningCount)
+        assertFalse(vm.uiState.value.hasAttendanceRisks)
+        assertFalse(vm.uiState.value.sortByRisk)
+        assertEquals(courses.map { it.code }, vm.uiState.value.displayedCourses.map { it.code })
+
+        // Mixed risks -> accurate counts, default still SIS order
+        attendanceResponse = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("NORM1", "Normal 1", 10, AttendanceStatus.PRESENT),
+                CourseAttendance("WARN1", "Warning 1", 22, AttendanceStatus.PRESENT),
+                CourseAttendance("ALRT1", "Alert 1", 35, AttendanceStatus.ABSENT),
+                CourseAttendance("NORM2", "Normal 2", 5, AttendanceStatus.PRESENT),
+                CourseAttendance("WARN2", "Warning 2", 28, AttendanceStatus.PRESENT),
+                CourseAttendance("ALRT2", "Alert 2", 31, AttendanceStatus.PRESENT)
+            ),
+            updatedAt = 1_700_000_100_000L
+        )
+        vm.refresh()
+        assertEquals(2, vm.uiState.value.alertCount)
+        assertEquals(2, vm.uiState.value.warningCount)
+        assertTrue(vm.uiState.value.hasAttendanceRisks)
+        assertEquals(courses.map { it.code }, vm.uiState.value.displayedCourses.map { it.code })
+
+        // Enable "Сначала риск": ALERT -> WARNING -> NORMAL -> no data, preserving SIS order within each tier
+        vm.setSortByRisk(true)
+        assertTrue(vm.uiState.value.sortByRisk)
+        assertTrue(prefs.gradesSortByRisk)
+        assertEquals(
+            listOf("ALRT1", "ALRT2", "WARN1", "WARN2", "NORM1", "NORM2", "NONE1", "NONE2"),
+            vm.uiState.value.displayedCourses.map { it.code }
+        )
+
+        // Persisted across ViewModel restart
+        val restartedVm = GradesViewModel(
+            gradesClient = { _, _ -> FinalGradesSnapshot(studentName = "ALI VELI", courses = courses) },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            attendanceClient = FinalAttendanceClient { _, _ -> attendanceResponse },
+            attendanceCacheStore = attendanceCache,
+            gradesPreferences = prefs,
+            clockMillis = { 1_700_000_200_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        assertTrue(restartedVm.uiState.value.sortByRisk)
+        assertEquals(
+            listOf("ALRT1", "ALRT2", "WARN1", "WARN2", "NORM1", "NORM2", "NONE1", "NONE2"),
+            restartedVm.uiState.value.displayedCourses.map { it.code }
+        )
+
+        // Disable "Сначала риск" -> returns to original SIS order and persists false
+        restartedVm.setSortByRisk(false)
+        assertFalse(restartedVm.uiState.value.sortByRisk)
+        assertFalse(prefs.gradesSortByRisk)
+        assertEquals(courses.map { it.code }, restartedVm.uiState.value.displayedCourses.map { it.code })
+    }
+
+    @Test
+    fun `exposes card goal summary only for courses with explicitly saved weights and updates immediately from calculator and SIS sync`() = runBlocking {
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val gradesCache = InMemoryGradesCacheStore()
+        val weightsStore = InMemoryCourseWeightsStore()
+
+        val courseA = CourseGrades(
+            id = 101L,
+            code = "AINE301",
+            title = "AI",
+            items = listOf(GradeItem("Midterm", "99"), GradeItem("Final", null))
+        )
+        val courseB = CourseGrades(
+            id = 102L,
+            code = "CS102",
+            title = "Algorithms",
+            items = listOf(GradeItem("Midterm", "60"), GradeItem("Final", null))
+        )
+        var snapshot = FinalGradesSnapshot(studentName = "ALI VELI", courses = listOf(courseA, courseB))
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ -> snapshot },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            weightsStore = weightsStore,
+            clockMillis = { 1_700_000_000_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.refresh()
+        // Neither course has saved weights yet -> no auto-preset goal shown on cards
+        assertNull(vm.uiState.value.goalFor(courseA))
+        assertNull(vm.uiState.value.goalFor(courseB))
+
+        // Opening and closing calculator without changes still does not save weights or show a goal
+        vm.openCourseCalculator(courseA)
+        vm.closeCourseCalculator()
+        assertNull(vm.uiState.value.goalFor(courseA))
+
+        // Applying preset in calculator persists weights and immediately updates the card goal
+        vm.openCourseCalculator(courseA)
+        vm.applyCalculatorPreset(WeightPreset.SPLIT_40_60)
+        assertEquals(
+            CourseCardGoalSummary("Для A нужно 84 на Final", CourseCardGoalTone.ACHIEVABLE),
+            vm.uiState.value.goalFor(courseA)
+        )
+        assertNull(vm.uiState.value.goalFor(courseB))
+
+        // Updating custom target immediately updates the card goal
+        vm.updateCalculatorCustomTarget("85")
+        // (85 - 39.6) / 0.6 = 75.666 -> 75.7
+        assertEquals(
+            CourseCardGoalSummary("Для цели 85 нужно 75.7 на Final", CourseCardGoalTone.ACHIEVABLE),
+            vm.uiState.value.goalFor(courseA)
+        )
+        vm.closeCourseCalculator()
+
+        // Persisted across restart
+        val restartedVm = GradesViewModel(
+            gradesClient = { _, _ -> snapshot },
+            credentialsStore = creds,
+            cacheStore = gradesCache,
+            weightsStore = weightsStore,
+            clockMillis = { 1_700_000_100_000L },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        assertEquals(
+            CourseCardGoalSummary("Для цели 85 нужно 75.7 на Final", CourseCardGoalTone.ACHIEVABLE),
+            restartedVm.uiState.value.goalFor(courseA)
+        )
+
+        // When SIS posts Final score, card goal transitions to Completed summary
+        val completedCourseA = courseA.copy(
+            items = listOf(GradeItem("Midterm", "99"), GradeItem("Final", "85"))
+        )
+        snapshot = snapshot.copy(courses = listOf(completedCourseA, courseB))
+        restartedVm.refresh()
+        // 99*0.4 + 85*0.6 = 39.6 + 51.0 = 90.6 (A)
+        assertEquals(
+            CourseCardGoalSummary("Итог: 90.6 (A)", CourseCardGoalTone.COMPLETED),
+            restartedVm.uiState.value.goalFor(completedCourseA)
+        )
     }
 }
