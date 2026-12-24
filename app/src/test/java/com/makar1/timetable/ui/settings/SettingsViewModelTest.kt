@@ -115,6 +115,8 @@ class SettingsViewModelTest {
         override var notifyEveningPreview: Boolean = true,
         override var notifyGrades: Boolean = true,
         override var notifyAttendanceRisk: Boolean = true,
+        override var notifyExamReminders: Boolean = true,
+        override var examReminderLeadMinutes: Int = 60,
         override var eveningSleepMinutes: Int = 480,
         override var eveningMorningPrepMinutes: Int = 60,
         override var eveningWindDownMinutes: Int = 120,
@@ -132,6 +134,7 @@ class SettingsViewModelTest {
         var midnightCalls = 0
         var workDepartureCalls = 0
         var eveningPreviewCalls = 0
+        var examReminderCalls = 0
         override fun scheduleInterval(minutes: Long) {
             scheduledIntervals += minutes
         }
@@ -143,6 +146,9 @@ class SettingsViewModelTest {
         }
         override fun scheduleEveningPreview() {
             eveningPreviewCalls++
+        }
+        override fun scheduleExamReminder() {
+            examReminderCalls++
         }
     }
 
@@ -968,6 +974,152 @@ class SettingsViewModelTest {
         assertTrue(vm.uiState.value.notifyGrades)
         assertTrue(vm.uiState.value.effectiveNotifyGrades)
         assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `exam reminder toggle and lead minutes validate, persist, respect master toggle, and reschedule`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notifyExamReminders = true, examReminderLeadMinutes = 60)
+        val scheduler = FakeScheduler()
+        var exactGranted = false
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            canScheduleExactAlarms = { exactGranted },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyExamReminders)
+        assertTrue(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(60, vm.uiState.value.examReminderLeadMinutes)
+
+        // Invalid lead times rejected without saving or rescheduling.
+        vm.updateExamReminderLeadMinutes("10")
+        vm.updateExamReminderLeadMinutes("200")
+        vm.updateExamReminderLeadMinutes("abc")
+        assertEquals(60, prefs.examReminderLeadMinutes)
+        assertEquals(0, scheduler.examReminderCalls)
+
+        // Valid lead time persisted and reschedules exam reminder alarm.
+        vm.updateExamReminderLeadMinutes("90")
+        assertEquals(90, prefs.examReminderLeadMinutes)
+        assertEquals(90, vm.uiState.value.examReminderLeadMinutes)
+        assertEquals(1, scheduler.examReminderCalls)
+
+        // Toggling off cancels/reschedules without permission prompt; toggling on prompts.
+        vm.setNotifyExamReminders(false)
+        assertFalse(prefs.notifyExamReminders)
+        assertFalse(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(2, scheduler.examReminderCalls)
+        assertFalse(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        vm.setNotifyExamReminders(true)
+        assertTrue(prefs.notifyExamReminders)
+        assertTrue(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(3, scheduler.examReminderCalls)
+        assertTrue(events.contains(SettingsUiEvent.RequestNotificationPermission))
+
+        // Master OFF silences effective exam reminders while preserving toggle and rescheduling.
+        vm.setNotificationsEnabled(false)
+        assertTrue(prefs.notifyExamReminders)
+        assertFalse(vm.uiState.value.effectiveNotifyExamReminders)
+        assertEquals(4, scheduler.examReminderCalls)
+
+        // Granting exact alarm permission and resuming re-arms exam reminder alarm.
+        exactGranted = true
+        vm.onResume()
+        assertEquals(5, scheduler.examReminderCalls)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `updateExam edits exam in place preserving id, reschedules alarms, and emits ExamsChanged`() = runBlocking {
+        val prefs = FakeSettingsPreferences()
+        val scheduler = FakeScheduler()
+        val examStore = ExamRepository(InMemoryExamFileStorage())
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = scheduler,
+            examStore = examStore,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        val added = vm.addExam(
+            ExamDraft(
+                date = "2027-01-20",
+                start = "14:00",
+                end = "16:00",
+                courseCode = "CS201",
+                title = "Algorithms",
+                room = "CR120"
+            )
+        )
+        assertTrue(added)
+        val originalId = vm.uiState.value.exams.single().id
+        assertEquals(1, scheduler.examReminderCalls)
+
+        // Invalid edit rejected without mutating exam or rescheduling.
+        val invalidEdit = vm.updateExam(
+            originalId,
+            ExamDraft(
+                date = "bad-date",
+                start = "15:00",
+                end = "17:00",
+                courseCode = "CS201",
+                title = "Algorithms",
+                room = "B105"
+            )
+        )
+        assertFalse(invalidEdit)
+        assertEquals("2027-01-20", vm.uiState.value.exams.single().date)
+        assertEquals(1, scheduler.examReminderCalls)
+
+        // Valid edit updates in place with same id and reschedules alarms.
+        events.clear()
+        val edited = vm.updateExam(
+            originalId,
+            ExamDraft(
+                date = "2027-01-22",
+                start = "10:30",
+                end = "12:30",
+                courseCode = "CS201",
+                title = "Algorithms Final",
+                room = "A301"
+            )
+        )
+        assertTrue(edited)
+        val updatedExam = vm.uiState.value.exams.single()
+        assertEquals(originalId, updatedExam.id)
+        assertEquals("2027-01-22", updatedExam.date)
+        assertEquals("10:30", updatedExam.start)
+        assertEquals("12:30", updatedExam.end)
+        assertEquals("Algorithms Final", updatedExam.title)
+        assertEquals("A301", updatedExam.room)
+        assertEquals(2, scheduler.examReminderCalls)
+        assertTrue(events.contains(SettingsUiEvent.ExamsChanged))
+
+        // Delete cancels/reschedules exam reminder alarm.
+        vm.deleteExam(originalId)
+        assertTrue(vm.uiState.value.exams.isEmpty())
+        assertEquals(3, scheduler.examReminderCalls)
 
         collector.cancel()
     }

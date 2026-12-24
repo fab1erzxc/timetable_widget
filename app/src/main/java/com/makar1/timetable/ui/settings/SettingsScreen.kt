@@ -39,6 +39,8 @@ class SettingsScreen(
     private val onWorkDepartureLeadSaved: (String) -> Unit,
     private val onNotifyEveningPreviewChanged: (Boolean) -> Unit,
     private val onEveningPreviewSaved: (sleepHours: String, morningPrepMinutes: String, windDownHours: String, cutoff: String) -> Unit,
+    private val onNotifyExamRemindersChanged: (Boolean) -> Unit,
+    private val onExamReminderLeadSaved: (String) -> Unit,
     private val onEnableExactAlarmsClicked: () -> Unit,
     private val onWidgetHelpClicked: () -> Unit,
     private val onPlaceSelected: (SonlinePlace) -> Unit,
@@ -53,6 +55,7 @@ class SettingsScreen(
     private val onFinalSaveClicked: (student: String, password: String) -> Unit,
     private val onFinalLogoutClicked: () -> Unit,
     private val onAddExam: (ExamDraft) -> Boolean,
+    private val onUpdateExam: (id: String, draft: ExamDraft) -> Boolean,
     private val onDeleteExamClicked: (id: String) -> Unit,
     private val onImportExamsClicked: () -> Unit,
     private val onImportClicked: () -> Unit,
@@ -68,6 +71,7 @@ class SettingsScreen(
     private var lastSyncedFinalStudent: String? = null
     private var lastSyncedMasterShare: Int = -1
     private var lastSyncedWorkDepartureLead: Int = -1
+    private var lastSyncedExamReminderLead: Int = -1
     private var lastSyncedEveningSleep: Int = -1
     private var lastSyncedEveningMorningPrep: Int = -1
     private var lastSyncedEveningWindDown: Int = -1
@@ -127,6 +131,14 @@ class SettingsScreen(
             )
         }
 
+        binding.notifyExamRemindersSwitch.setOnCheckedChangeListener { _, checked ->
+            if (!rendering) onNotifyExamRemindersChanged(checked)
+        }
+
+        binding.examReminderLeadSaveButton.setOnClickListener {
+            onExamReminderLeadSaved(binding.examReminderLeadInput.text?.toString().orEmpty())
+        }
+
         binding.enableExactAlarmsButton.setOnClickListener { onEnableExactAlarmsClicked() }
 
         binding.widgetHelpButton.setOnClickListener { onWidgetHelpClicked() }
@@ -168,7 +180,7 @@ class SettingsScreen(
         }
         binding.finalLogoutButton.setOnClickListener { onFinalLogoutClicked() }
 
-        binding.addExamButton.setOnClickListener { showAddExamDialog() }
+        binding.addExamButton.setOnClickListener { showExamDialog() }
         binding.importExamsButton.setOnClickListener { onImportExamsClicked() }
 
         binding.importButton.setOnClickListener { onImportClicked() }
@@ -251,6 +263,12 @@ class SettingsScreen(
         binding.eveningPreviewOptionsGroup.visibility =
             if (state.notifyEveningPreview) View.VISIBLE else View.GONE
 
+        if (binding.notifyExamRemindersSwitch.isChecked != state.notifyExamReminders) {
+            binding.notifyExamRemindersSwitch.isChecked = state.notifyExamReminders
+        }
+        binding.examReminderOptionsGroup.visibility =
+            if (state.notifyExamReminders) View.VISIBLE else View.GONE
+
         val channelsEnabled = state.notificationsEnabled
         binding.notificationChannelsContainer.alpha = if (channelsEnabled) 1f else 0.5f
         binding.notifyGradesSwitch.isEnabled = channelsEnabled
@@ -265,9 +283,12 @@ class SettingsScreen(
         binding.eveningWindDownInput.isEnabled = channelsEnabled
         binding.eveningCutoffInput.isEnabled = channelsEnabled
         binding.eveningPreviewSaveButton.isEnabled = channelsEnabled
+        binding.notifyExamRemindersSwitch.isEnabled = channelsEnabled
+        binding.examReminderLeadInput.isEnabled = channelsEnabled
+        binding.examReminderLeadSaveButton.isEnabled = channelsEnabled
 
         binding.exactAlarmPromptGroup.visibility =
-            if ((state.effectiveNotifyWorkDeparture || state.effectiveNotifyEveningPreview) &&
+            if ((state.effectiveNotifyWorkDeparture || state.effectiveNotifyEveningPreview || state.effectiveNotifyExamReminders) &&
                 !state.canScheduleExactAlarms
             ) {
                 View.VISIBLE
@@ -280,6 +301,13 @@ class SettingsScreen(
         ) {
             binding.workDepartureLeadInput.setText(state.workDepartureLeadMinutes.toString())
             lastSyncedWorkDepartureLead = state.workDepartureLeadMinutes
+        }
+
+        if (lastSyncedExamReminderLead != state.examReminderLeadMinutes &&
+            !binding.examReminderLeadInput.hasFocus()
+        ) {
+            binding.examReminderLeadInput.setText(state.examReminderLeadMinutes.toString())
+            lastSyncedExamReminderLead = state.examReminderLeadMinutes
         }
 
         if (lastSyncedEveningSleep != state.eveningSleepMinutes &&
@@ -406,15 +434,25 @@ class SettingsScreen(
             } else {
                 row.examRoom.visibility = View.GONE
             }
+            row.root.setOnClickListener { showExamDialog(existing = exam) }
             row.examDeleteButton.setOnClickListener { onDeleteExamClicked(exam.id) }
             container.addView(row.root)
         }
     }
 
-    private fun showAddExamDialog() {
+    private fun showExamDialog(existing: ExamEntry? = null) {
         val context = binding.root.context
         val dialogBinding = DialogAddExamBinding.inflate(LayoutInflater.from(context))
-        dialogBinding.examDateInput.setText(LocalDate.now().toString())
+        if (existing != null) {
+            dialogBinding.examDateInput.setText(existing.date)
+            dialogBinding.examStartInput.setText(existing.start)
+            dialogBinding.examEndInput.setText(existing.end)
+            dialogBinding.examCourseCodeInput.setText(existing.courseCode)
+            dialogBinding.examTitleInput.setText(existing.title)
+            dialogBinding.examRoomInput.setText(existing.room)
+        } else {
+            dialogBinding.examDateInput.setText(LocalDate.now().toString())
+        }
         dialogBinding.examDateInput.setOnClickListener {
             pickDate(
                 title = "Дата экзамена",
@@ -424,26 +462,31 @@ class SettingsScreen(
             }
         }
 
+        val titleRes = if (existing != null) R.string.dialog_edit_exam_title else R.string.dialog_add_exam_title
+        val positiveRes = if (existing != null) R.string.action_save else R.string.action_add_exam
         val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.dialog_add_exam_title)
+            .setTitle(titleRes)
             .setView(dialogBinding.root)
-            .setPositiveButton(R.string.action_add_exam, null)
+            .setPositiveButton(positiveRes, null)
             .setNegativeButton(android.R.string.cancel, null)
             .create()
 
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val added = onAddExam(
-                ExamDraft(
-                    date = dialogBinding.examDateInput.text?.toString().orEmpty(),
-                    start = dialogBinding.examStartInput.text?.toString().orEmpty(),
-                    end = dialogBinding.examEndInput.text?.toString().orEmpty(),
-                    courseCode = dialogBinding.examCourseCodeInput.text?.toString().orEmpty(),
-                    title = dialogBinding.examTitleInput.text?.toString().orEmpty(),
-                    room = dialogBinding.examRoomInput.text?.toString().orEmpty()
-                )
+            val draft = ExamDraft(
+                date = dialogBinding.examDateInput.text?.toString().orEmpty(),
+                start = dialogBinding.examStartInput.text?.toString().orEmpty(),
+                end = dialogBinding.examEndInput.text?.toString().orEmpty(),
+                courseCode = dialogBinding.examCourseCodeInput.text?.toString().orEmpty(),
+                title = dialogBinding.examTitleInput.text?.toString().orEmpty(),
+                room = dialogBinding.examRoomInput.text?.toString().orEmpty()
             )
-            if (added) {
+            val saved = if (existing != null) {
+                onUpdateExam(existing.id, draft)
+            } else {
+                onAddExam(draft)
+            }
+            if (saved) {
                 dialog.dismiss()
             }
         }

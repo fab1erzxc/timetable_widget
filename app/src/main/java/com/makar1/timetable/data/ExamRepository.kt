@@ -21,6 +21,7 @@ interface ExamSource {
 
 interface ExamStore : ExamSource {
     fun add(entry: ExamEntry): List<ExamEntry>
+    fun update(entry: ExamEntry): List<ExamEntry>
     fun delete(id: String): List<ExamEntry>
     fun importJson(rawJson: String): ExamImportResult
 }
@@ -91,6 +92,20 @@ class ExamRepository(
         val merged = mergeExams(load(), listOf(normalized))
         saveAll(merged)
         return merged
+    }
+
+    override fun update(entry: ExamEntry): List<ExamEntry> {
+        val targetId = entry.id.trim()
+        require(targetId.isNotBlank()) { "Экзамен не найден" }
+        val existing = load().toMutableList()
+        val index = existing.indexOfFirst { it.id == targetId }
+        require(index >= 0) { "Экзамен не найден" }
+        val fallbackSource = existing[index].source.ifBlank { ExamEntry.SOURCE_MANUAL }
+        val normalized = normalize(entry.copy(id = targetId), fallbackSource)
+        existing[index] = normalized
+        val sorted = sortExams(existing)
+        saveAll(sorted)
+        return sorted
     }
 
     override fun delete(id: String): List<ExamEntry> {

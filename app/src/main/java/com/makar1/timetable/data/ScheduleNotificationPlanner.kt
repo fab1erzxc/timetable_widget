@@ -6,6 +6,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 data class WorkDepartureSettings(
@@ -35,6 +36,35 @@ data class WorkDepartureReminder(
     val leadMinutes: Int
 ) {
     val triggerAtMillis: Long get() = triggerAt.toInstant().toEpochMilli()
+}
+
+data class ExamReminderSettings(
+    val enabled: Boolean = true,
+    val leadMinutes: Int = DEFAULT_LEAD_MINUTES
+) {
+    val effectiveLeadMinutes: Int
+        get() = clampLeadMinutes(leadMinutes)
+
+    companion object {
+        const val DEFAULT_LEAD_MINUTES = 60
+        const val MIN_LEAD_MINUTES = 15
+        const val MAX_LEAD_MINUTES = 180
+
+        fun clampLeadMinutes(value: Int): Int =
+            value.coerceIn(MIN_LEAD_MINUTES, MAX_LEAD_MINUTES)
+    }
+}
+
+data class ExamReminder(
+    val eventId: String,
+    val title: String,
+    val room: String?,
+    val eventStart: LocalDateTime,
+    val triggerAt: ZonedDateTime,
+    val leadMinutes: Int
+) {
+    val triggerAtMillis: Long get() = triggerAt.toInstant().toEpochMilli()
+    val dedupKey: String get() = ScheduleNotificationPlanner.examReminderKey(eventId, eventStart)
 }
 
 data class EveningPreviewSettings(
@@ -151,6 +181,102 @@ object ScheduleNotificationPlanner {
     fun workDepartureKey(eventId: String, rawStart: String): String {
         val parsed = runCatching { LocalDateTime.parse(rawStart.trim()) }.getOrNull()
         return if (parsed != null) "$eventId|$parsed" else "$eventId|${rawStart.trim()}"
+    }
+
+    private val EXAM_KEY_TIME_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+
+    fun examReminderKey(eventId: String, start: LocalDateTime): String =
+        "$eventId|${start.toLocalDate()}|${start.toLocalTime().format(EXAM_KEY_TIME_FMT)}"
+
+    fun examReminderKey(eventId: String, rawStart: String): String {
+        val parsed = runCatching { LocalDateTime.parse(rawStart.trim()) }.getOrNull()
+        return if (parsed != null) examReminderKey(eventId, parsed) else "$eventId|${rawStart.trim()}"
+    }
+
+    fun nextExamReminder(
+        snapshot: WidgetSnapshot,
+        settings: ExamReminderSettings,
+        now: ZonedDateTime,
+        notifiedKeys: Set<String> = emptySet()
+    ): ExamReminder? =
+        planExamReminders(snapshot, settings, now)
+            .firstOrNull { it.dedupKey !in notifiedKeys }
+
+    fun planExamReminders(
+        snapshot: WidgetSnapshot,
+        settings: ExamReminderSettings,
+        now: ZonedDateTime
+    ): List<ExamReminder> {
+        if (!settings.enabled) return emptyList()
+        val leadMinutes = settings.effectiveLeadMinutes
+        val seenKeys = HashSet<String>()
+        val reminders = ArrayList<ExamReminder>()
+
+        for (dayEvents in resolveDays(snapshot)) {
+            val activeExams = dayEvents
+                .filter { it.isExam && !it.isCanceled && it.startDateTime() != null }
+                .sortedWith(
+                    compareBy<ScheduleEvent> { it.startDateTime() }
+                        .thenBy { it.endDateTime() ?: it.startDateTime() }
+                        .thenBy { it.id }
+                )
+            for (exam in activeExams) {
+                val start = exam.startDateTime()!!
+                val key = examReminderKey(exam.id, start)
+                if (!seenKeys.add(key)) continue
+                val triggerAt = start.minusMinutes(leadMinutes.toLong()).atZone(now.zone)
+                if (triggerAt.isAfter(now)) {
+                    reminders += ExamReminder(
+                        eventId = exam.id,
+                        title = exam.title,
+                        room = exam.location?.trim()?.ifBlank { null },
+                        eventStart = start,
+                        triggerAt = triggerAt,
+                        leadMinutes = leadMinutes
+                    )
+                }
+            }
+        }
+
+        return reminders.sortedWith(
+            compareBy<ExamReminder> { it.triggerAt }
+                .thenBy { it.eventStart }
+                .thenBy { it.eventId }
+        )
+    }
+
+    fun findActiveExam(
+        snapshot: WidgetSnapshot,
+        eventId: String,
+        expectedStart: String
+    ): ScheduleEvent? {
+        if (eventId.isBlank()) return null
+        val parsedExpected = expectedStart.trim().takeIf { it.isNotBlank() }?.let {
+            runCatching { LocalDateTime.parse(it) }.getOrNull()
+        }
+        return resolveDays(snapshot)
+            .asSequence()
+            .flatten()
+            .firstOrNull { event ->
+                event.isExam &&
+                    !event.isCanceled &&
+                    event.id == eventId &&
+                    matchesStart(event, expectedStart, parsedExpected)
+            }
+    }
+
+    fun resolveDueExamReminder(
+        snapshot: WidgetSnapshot,
+        eventId: String,
+        expectedStart: String,
+        now: ZonedDateTime,
+        notifiedKeys: Set<String> = emptySet()
+    ): ScheduleEvent? {
+        val active = findActiveExam(snapshot, eventId, expectedStart) ?: return null
+        val eventStart = active.startDateTime() ?: return null
+        if (!eventStart.atZone(now.zone).isAfter(now)) return null
+        if (examReminderKey(active.id, eventStart) in notifiedKeys) return null
+        return active
     }
 
     private const val EVENING_EARLY_FIRE_TOLERANCE_MINUTES = 2L

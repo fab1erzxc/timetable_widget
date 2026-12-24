@@ -40,6 +40,8 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     var notifyEveningPreview: Boolean
     var notifyGrades: Boolean
     var notifyAttendanceRisk: Boolean
+    var notifyExamReminders: Boolean
+    var examReminderLeadMinutes: Int
     var eveningSleepMinutes: Int
     var eveningMorningPrepMinutes: Int
     var eveningWindDownMinutes: Int
@@ -65,9 +67,17 @@ interface SettingsPreferences : SchedulePreferences, IncomePreferences {
     val effectiveNotifyAttendanceRisk: Boolean
         get() = notificationsEnabled && notifyAttendanceRisk
 
+    val effectiveNotifyExamReminders: Boolean
+        get() = notificationsEnabled && notifyExamReminders
+
     fun workDepartureSettings(): WorkDepartureSettings = WorkDepartureSettings(
         enabled = effectiveNotifyWorkDeparture,
         leadMinutes = workDepartureLeadMinutes
+    )
+
+    fun examReminderSettings(): ExamReminderSettings = ExamReminderSettings(
+        enabled = effectiveNotifyExamReminders,
+        leadMinutes = examReminderLeadMinutes
     )
 
     fun eveningPreviewSettings(): EveningPreviewSettings = EveningPreviewSettings(
@@ -166,6 +176,19 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
         get() = p.getBoolean("notify_attendance_risk", true)
         set(value) = p.edit().putBoolean("notify_attendance_risk", value).apply()
 
+    override var notifyExamReminders: Boolean
+        get() = p.getBoolean("notify_exam_reminders", true)
+        set(value) = p.edit().putBoolean("notify_exam_reminders", value).apply()
+
+    override var examReminderLeadMinutes: Int
+        get() = ExamReminderSettings.clampLeadMinutes(
+            p.getInt("exam_reminder_lead_minutes", ExamReminderSettings.DEFAULT_LEAD_MINUTES)
+        )
+        set(value) = p.edit().putInt(
+            "exam_reminder_lead_minutes",
+            ExamReminderSettings.clampLeadMinutes(value)
+        ).apply()
+
     override var eveningSleepMinutes: Int
         get() = EveningPreviewSettings.clampSleepMinutes(
             p.getInt("evening_sleep_minutes", EveningPreviewSettings.DEFAULT_SLEEP_MINUTES)
@@ -253,6 +276,21 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
     var lastWorkDepartureNotifiedKey: String
         get() = p.getString("last_work_departure_notified_key", "") ?: ""
         set(value) = p.edit().putString("last_work_departure_notified_key", value).apply()
+
+    var notifiedExamReminderKeys: Set<String>
+        get() = p.getStringSet("notified_exam_reminder_keys", emptySet())?.toSet().orEmpty()
+        set(value) = p.edit().putStringSet("notified_exam_reminder_keys", HashSet(value)).apply()
+
+    fun recordNotifiedExamReminderKey(key: String, today: java.time.LocalDate) {
+        val cutoff = today.minusDays(1)
+        val retained = notifiedExamReminderKeys.filterTo(HashSet()) { existing ->
+            val datePart = existing.split('|').getOrNull(1)
+            val parsed = datePart?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+            parsed == null || !parsed.isBefore(cutoff)
+        }
+        retained += key
+        notifiedExamReminderKeys = retained
+    }
 
     var notificationPermissionPrompted: Boolean
         get() = p.getBoolean("notification_permission_prompted", false)

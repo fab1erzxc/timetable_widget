@@ -58,6 +58,83 @@ class ExamRepositoryTest {
     }
 
     @Test
+    fun `updates existing exam in place keeping id and source and re-sorting by new date and time`() {
+        val repo = ExamRepository(InMemoryExamFileStorage())
+        val initial = repo.add(
+            ExamEntry(
+                id = "exam-keep-id",
+                date = "2027-01-20",
+                start = "14:00",
+                end = "16:00",
+                courseCode = "MATH201",
+                title = "Linear Algebra",
+                room = "B105",
+                source = ExamEntry.SOURCE_MANUAL
+            )
+        )
+        repo.add(
+            ExamEntry(
+                id = "exam-other",
+                date = "2027-01-19",
+                start = "10:00",
+                end = "12:00",
+                courseCode = "CS101",
+                title = "Algorithms",
+                room = "CR120"
+            )
+        )
+
+        val updated = repo.update(
+            ExamEntry(
+                id = initial[0].id,
+                date = "2027-01-18",
+                start = "9:15",
+                end = "11:00",
+                courseCode = "MATH201",
+                title = "Linear Algebra Final",
+                room = "A202"
+            )
+        )
+
+        assertEquals(2, updated.size)
+        assertEquals(listOf("exam-keep-id", "exam-other"), updated.map { it.id })
+        val edited = updated[0]
+        assertEquals("exam-keep-id", edited.id)
+        assertEquals("2027-01-18", edited.date)
+        assertEquals("09:15", edited.start)
+        assertEquals("11:00", edited.end)
+        assertEquals("Linear Algebra Final", edited.title)
+        assertEquals("A202", edited.room)
+        assertEquals(ExamEntry.SOURCE_MANUAL, edited.source)
+    }
+
+    @Test
+    fun `update rejects unknown or blank id without modifying stored exams`() {
+        val repo = ExamRepository(InMemoryExamFileStorage())
+        repo.add(
+            ExamEntry(
+                id = "exam-1",
+                date = "2027-01-20",
+                start = "14:00",
+                end = "16:00",
+                title = "Linear Algebra"
+            )
+        )
+
+        val missingId = runCatching {
+            repo.update(ExamEntry(id = "exam-unknown", date = "2027-01-21", start = "10:00", title = "Other"))
+        }
+        val blankId = runCatching {
+            repo.update(ExamEntry(id = "  ", date = "2027-01-21", start = "10:00", title = "Other"))
+        }
+
+        assertTrue(missingId.isFailure)
+        assertTrue(blankId.isFailure)
+        assertEquals(1, repo.load().size)
+        assertEquals("exam-1", repo.load()[0].id)
+    }
+
+    @Test
     fun `rejects invalid exam date, time, range, or empty subject`() {
         val repo = ExamRepository(InMemoryExamFileStorage())
 

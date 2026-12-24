@@ -9,6 +9,7 @@ import com.makar1.timetable.data.AttendanceBaselineStore
 import com.makar1.timetable.data.AttendanceCacheStore
 import com.makar1.timetable.data.EveningPreviewSettings
 import com.makar1.timetable.data.ExamEntry
+import com.makar1.timetable.data.ExamReminderSettings
 import com.makar1.timetable.data.ExamRepository
 import com.makar1.timetable.data.ExamStore
 import com.makar1.timetable.data.FinalCredentialsStore
@@ -66,6 +67,7 @@ interface RefreshSchedulerClient {
     fun scheduleMidnight()
     fun scheduleWorkDeparture() {}
     fun scheduleEveningPreview() {}
+    fun scheduleExamReminder() {}
 }
 
 data class ExamDraft(
@@ -100,6 +102,8 @@ data class SettingsUiState(
     val notifyEveningPreview: Boolean = true,
     val notifyGrades: Boolean = true,
     val notifyAttendanceRisk: Boolean = true,
+    val notifyExamReminders: Boolean = true,
+    val examReminderLeadMinutes: Int = ExamReminderSettings.DEFAULT_LEAD_MINUTES,
     val eveningSleepMinutes: Int = EveningPreviewSettings.DEFAULT_SLEEP_MINUTES,
     val eveningMorningPrepMinutes: Int = EveningPreviewSettings.DEFAULT_MORNING_PREP_MINUTES,
     val eveningWindDownMinutes: Int = EveningPreviewSettings.DEFAULT_WIND_DOWN_MINUTES,
@@ -137,6 +141,9 @@ data class SettingsUiState(
 
     val effectiveNotifyAttendanceRisk: Boolean
         get() = notificationsEnabled && notifyAttendanceRisk
+
+    val effectiveNotifyExamReminders: Boolean
+        get() = notificationsEnabled && notifyExamReminders
 }
 
 /**
@@ -215,15 +222,47 @@ class SettingsViewModel(
             }
             refreshScheduler.scheduleWorkDeparture()
             refreshScheduler.scheduleEveningPreview()
+            refreshScheduler.scheduleExamReminder()
             val hasActiveChannel = settings.notifyWorkBookingChanges ||
                 settings.notifyWorkDeparture ||
                 settings.notifyEveningPreview ||
                 settings.notifyGrades ||
-                settings.notifyAttendanceRisk
+                settings.notifyAttendanceRisk ||
+                settings.notifyExamReminders
             if (checked && hasActiveChannel) {
                 _events.trySend(SettingsUiEvent.RequestNotificationPermission)
             }
         }
+    }
+
+    fun setNotifyExamReminders(checked: Boolean) {
+        if (settings.notifyExamReminders != checked) {
+            settings.notifyExamReminders = checked
+            _uiState.update {
+                it.copy(
+                    notifyExamReminders = checked,
+                    canScheduleExactAlarms = canScheduleExactAlarms()
+                )
+            }
+            refreshScheduler.scheduleExamReminder()
+            if (checked && settings.notificationsEnabled) {
+                _events.trySend(SettingsUiEvent.RequestNotificationPermission)
+            }
+        }
+    }
+
+    fun updateExamReminderLeadMinutes(raw: String) {
+        val parsed = raw.trim().toIntOrNull()
+        val min = ExamReminderSettings.MIN_LEAD_MINUTES
+        val max = ExamReminderSettings.MAX_LEAD_MINUTES
+        if (parsed == null || parsed !in min..max) {
+            _events.trySend(SettingsUiEvent.ShowToast("Укажите от $min до $max минут"))
+            return
+        }
+        settings.examReminderLeadMinutes = parsed
+        _uiState.update { it.copy(examReminderLeadMinutes = parsed) }
+        refreshScheduler.scheduleExamReminder()
+        _events.trySend(SettingsUiEvent.ShowToast("Напоминание за $parsed мин до экзамена"))
     }
 
     fun setNotifyGrades(checked: Boolean) {
@@ -635,6 +674,7 @@ class SettingsViewModel(
     }.fold(
         onSuccess = { updated ->
             refreshScheduler.scheduleMidnight()
+            refreshScheduler.scheduleExamReminder()
             _uiState.update { it.copy(exams = updated) }
             _events.trySend(SettingsUiEvent.ExamsChanged)
             _events.trySend(SettingsUiEvent.ShowToast("Экзамен добавлен"))
@@ -646,9 +686,40 @@ class SettingsViewModel(
         }
     )
 
+    fun updateExam(id: String, draft: ExamDraft): Boolean = runCatching {
+        val existingSource = _uiState.value.exams.firstOrNull { it.id == id }?.source
+            ?: ExamEntry.SOURCE_MANUAL
+        examStore.update(
+            ExamEntry(
+                id = id,
+                date = draft.date,
+                start = draft.start,
+                end = draft.end,
+                courseCode = draft.courseCode,
+                title = draft.title,
+                room = draft.room,
+                source = existingSource
+            )
+        )
+    }.fold(
+        onSuccess = { updated ->
+            refreshScheduler.scheduleMidnight()
+            refreshScheduler.scheduleExamReminder()
+            _uiState.update { it.copy(exams = updated) }
+            _events.trySend(SettingsUiEvent.ExamsChanged)
+            _events.trySend(SettingsUiEvent.ShowToast("Экзамен обновлён"))
+            true
+        },
+        onFailure = { error ->
+            _events.trySend(SettingsUiEvent.ShowToast(error.message ?: "Не удалось обновить экзамен"))
+            false
+        }
+    )
+
     fun deleteExam(id: String) {
         val updated = examStore.delete(id)
         refreshScheduler.scheduleMidnight()
+        refreshScheduler.scheduleExamReminder()
         _uiState.update { it.copy(exams = updated) }
         _events.trySend(SettingsUiEvent.ExamsChanged)
         _events.trySend(SettingsUiEvent.ShowToast("Экзамен удалён"))
@@ -658,6 +729,7 @@ class SettingsViewModel(
         runCatching {
             val result = examStore.importJson(jsonText)
             refreshScheduler.scheduleMidnight()
+            refreshScheduler.scheduleExamReminder()
             _uiState.update { it.copy(exams = result.exams) }
             _events.trySend(SettingsUiEvent.ExamsChanged)
             _events.trySend(SettingsUiEvent.ShowToast("Импортировано экзаменов: ${result.importedCount}"))
@@ -697,6 +769,8 @@ class SettingsViewModel(
                 notifyEveningPreview = settings.notifyEveningPreview,
                 notifyGrades = settings.notifyGrades,
                 notifyAttendanceRisk = settings.notifyAttendanceRisk,
+                notifyExamReminders = settings.notifyExamReminders,
+                examReminderLeadMinutes = ExamReminderSettings.clampLeadMinutes(settings.examReminderLeadMinutes),
                 eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
                 eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
                 eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
@@ -713,6 +787,7 @@ class SettingsViewModel(
         if (prevExact != nowExact) {
             refreshScheduler.scheduleWorkDeparture()
             refreshScheduler.scheduleEveningPreview()
+            refreshScheduler.scheduleExamReminder()
         }
         val state = _uiState.value
         if (state.isLoggedIn && state.places.isEmpty()) {
@@ -772,6 +847,8 @@ class SettingsViewModel(
             notifyEveningPreview = settings.notifyEveningPreview,
             notifyGrades = settings.notifyGrades,
             notifyAttendanceRisk = settings.notifyAttendanceRisk,
+            notifyExamReminders = settings.notifyExamReminders,
+            examReminderLeadMinutes = ExamReminderSettings.clampLeadMinutes(settings.examReminderLeadMinutes),
             eveningSleepMinutes = EveningPreviewSettings.clampSleepMinutes(settings.eveningSleepMinutes),
             eveningMorningPrepMinutes = EveningPreviewSettings.clampMorningPrepMinutes(settings.eveningMorningPrepMinutes),
             eveningWindDownMinutes = EveningPreviewSettings.clampWindDownMinutes(settings.eveningWindDownMinutes),
@@ -832,6 +909,7 @@ class SettingsViewModel(
                     override fun scheduleMidnight() = RefreshScheduler.rescheduleAllAlarms(app)
                     override fun scheduleWorkDeparture() = RefreshScheduler.scheduleWorkDeparture(app)
                     override fun scheduleEveningPreview() = RefreshScheduler.scheduleEveningPreview(app)
+                    override fun scheduleExamReminder() = RefreshScheduler.scheduleExamReminder(app)
                 }
                 return SettingsViewModel(
                     scheduleRepo = ScheduleRepository(app),
