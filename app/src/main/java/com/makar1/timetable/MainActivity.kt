@@ -141,6 +141,7 @@ class MainActivity : AppCompatActivity() {
                 appPrefs.notificationPromptDismissed = true
                 updateNotificationBanner()
             },
+            onSortByRiskChanged = gradesViewModel::setSortByRisk,
             onCourseClicked = gradesViewModel::openCourseCalculator,
             calculatorCallbacks = CourseCalculatorCallbacks(
                 onDismissed = gradesViewModel::closeCourseCalculator,

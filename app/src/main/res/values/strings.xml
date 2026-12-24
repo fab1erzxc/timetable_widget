@@ -19,6 +19,7 @@
     <string name="grades_attendance_updated">Пропуски: обновлено %1$s</string>
     <string name="grades_attendance_updated_auth_required">Пропуски: обновлено %1$s · требуется вход в СИС</string>
     <string name="grades_attendance_auth_required">Пропуски: требуется вход в СИС</string>
+    <string name="grades_sort_risk_first">Сначала риск</string>
     <string name="grades_course_calc_hint">Калькулятор баллов →</string>
     <string name="calc_title_kicker">Калькулятор FIU</string>
     <string name="calc_presets_label">Быстрая развесовка</string>
