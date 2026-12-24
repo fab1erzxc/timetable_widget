@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.ApiException
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.AttendanceBaselineStore
 import com.makar1.timetable.data.AttendanceCacheStore
 import com.makar1.timetable.data.AttendanceRepository
 import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceRiskNotifier
 import com.makar1.timetable.data.AttendanceStatus
 import com.makar1.timetable.data.ComponentWeightConfig
 import com.makar1.timetable.data.CourseCalculationResult
@@ -31,17 +33,20 @@ import com.makar1.timetable.data.GradesBaselineStore
 import com.makar1.timetable.data.GradesCacheStore
 import com.makar1.timetable.data.GradesPreferences
 import com.makar1.timetable.data.GradesRepository
+import com.makar1.timetable.data.InMemoryAttendanceBaselineStore
 import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.InMemoryCourseWeightsStore
 import com.makar1.timetable.data.InMemoryGradesBaselineStore
 import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.InMemoryGradesPreferences
+import com.makar1.timetable.data.PrefsAttendanceBaselineStore
 import com.makar1.timetable.data.PrefsAttendanceCacheStore
 import com.makar1.timetable.data.PrefsCourseWeightsStore
 import com.makar1.timetable.data.PrefsFinalCredentialsStore
 import com.makar1.timetable.data.PrefsGradesBaselineStore
 import com.makar1.timetable.data.PrefsGradesCacheStore
 import com.makar1.timetable.data.WeightPreset
+import com.makar1.timetable.notifications.AndroidAttendanceNotifier
 import com.makar1.timetable.notifications.AndroidGradeNotifier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -114,6 +119,9 @@ class GradesViewModel(
     private val weightsStore: CourseWeightsStore = InMemoryCourseWeightsStore(),
     private val attendanceClient: FinalAttendanceClient? = null,
     private val attendanceCacheStore: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
+    private val attendanceBaselineStore: AttendanceBaselineStore = InMemoryAttendanceBaselineStore(),
+    private val attendanceNotifier: AttendanceRiskNotifier = AttendanceRiskNotifier {},
+    private val attendanceNotificationsEnabled: () -> Boolean = { true },
     private val gradesPreferences: GradesPreferences = InMemoryGradesPreferences(),
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
@@ -142,6 +150,9 @@ class GradesViewModel(
             attendanceClient = client,
             credentialsStore = credentialsStore,
             cacheStore = attendanceCacheStore,
+            baselineStore = attendanceBaselineStore,
+            notifier = attendanceNotifier,
+            notificationsEnabled = attendanceNotificationsEnabled,
             clockMillis = clockMillis
         )
     }
@@ -167,6 +178,7 @@ class GradesViewModel(
             silentJob?.cancel()
             gradesRepository.clearLocalData()
             attendanceCacheStore.clear()
+            attendanceBaselineStore.clear()
             _uiState.value = GradesUiState(
                 hasCredentials = false,
                 studentLogin = login,
@@ -183,6 +195,7 @@ class GradesViewModel(
             silentJob?.cancel()
             gradesRepository.clearLocalData()
             attendanceCacheStore.clear()
+            attendanceBaselineStore.clear()
             _uiState.value = GradesUiState(
                 hasCredentials = true,
                 studentLogin = login,
@@ -650,6 +663,9 @@ class GradesViewModel(
                     weightsStore = PrefsCourseWeightsStore(prefs),
                     attendanceClient = finalApi,
                     attendanceCacheStore = PrefsAttendanceCacheStore(prefs),
+                    attendanceBaselineStore = PrefsAttendanceBaselineStore(prefs),
+                    attendanceNotifier = AndroidAttendanceNotifier(app),
+                    attendanceNotificationsEnabled = { prefs.effectiveNotifyAttendanceRisk },
                     gradesPreferences = prefs
                 ) as T
             }

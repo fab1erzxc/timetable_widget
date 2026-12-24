@@ -114,6 +114,7 @@ class SettingsViewModelTest {
         override var workDepartureLeadMinutes: Int = 20,
         override var notifyEveningPreview: Boolean = true,
         override var notifyGrades: Boolean = true,
+        override var notifyAttendanceRisk: Boolean = true,
         override var eveningSleepMinutes: Int = 480,
         override var eveningMorningPrepMinutes: Int = 60,
         override var eveningWindDownMinutes: Int = 120,
@@ -967,6 +968,60 @@ class SettingsViewModelTest {
         assertTrue(vm.uiState.value.notifyGrades)
         assertTrue(vm.uiState.value.effectiveNotifyGrades)
         assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `attendance risk notification toggle persists independently, is governed by master toggle, and logout clears attendance baseline`() = runBlocking {
+        val prefs = FakeSettingsPreferences(notificationsEnabled = true, notifyAttendanceRisk = true)
+        val finalCreds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val attendanceBaseline = com.makar1.timetable.data.InMemoryAttendanceBaselineStore(
+            com.makar1.timetable.data.AttendanceBaseline(
+                studentLogin = "2503070080",
+                snapshot = com.makar1.timetable.data.FinalAttendanceSnapshot(updatedAt = 123L)
+            )
+        )
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { LocalDate.of(2026, 12, 18) }
+        val scope = testScope()
+        val vm = SettingsViewModel(
+            scheduleRepo = repo,
+            studySource = FakeStudySource(),
+            settings = prefs,
+            refreshScheduler = FakeScheduler(),
+            finalCredentials = finalCreds,
+            attendanceBaselineStore = attendanceBaseline,
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val events = mutableListOf<SettingsUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) { vm.events.collect { events += it } }
+
+        assertTrue(vm.uiState.value.notifyAttendanceRisk)
+        assertTrue(vm.uiState.value.effectiveNotifyAttendanceRisk)
+
+        vm.setNotifyAttendanceRisk(false)
+        assertFalse(prefs.notifyAttendanceRisk)
+        assertFalse(vm.uiState.value.notifyAttendanceRisk)
+        assertFalse(vm.uiState.value.effectiveNotifyAttendanceRisk)
+        assertTrue(vm.uiState.value.effectiveNotifyGrades)
+        assertTrue(events.isEmpty())
+
+        vm.setNotifyAttendanceRisk(true)
+        assertTrue(prefs.notifyAttendanceRisk)
+        assertTrue(vm.uiState.value.notifyAttendanceRisk)
+        assertTrue(vm.uiState.value.effectiveNotifyAttendanceRisk)
+        assertEquals(listOf(SettingsUiEvent.RequestNotificationPermission), events)
+
+        // Master OFF overrides effective state while preserving child value
+        vm.setNotificationsEnabled(false)
+        assertTrue(vm.uiState.value.notifyAttendanceRisk)
+        assertFalse(vm.uiState.value.effectiveNotifyAttendanceRisk)
+
+        // Final logout clears attendance baseline too
+        vm.logoutFinal()
+        assertNull(attendanceBaseline.load())
 
         collector.cancel()
     }

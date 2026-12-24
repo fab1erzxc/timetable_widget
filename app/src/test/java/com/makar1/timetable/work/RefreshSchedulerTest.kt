@@ -21,6 +21,7 @@ class RefreshSchedulerTest {
         override var workDepartureLeadMinutes: Int = 20,
         override var notifyEveningPreview: Boolean = true,
         override var notifyGrades: Boolean = true,
+        override var notifyAttendanceRisk: Boolean = true,
         override var eveningSleepMinutes: Int = 480,
         override var eveningMorningPrepMinutes: Int = 60,
         override var eveningWindDownMinutes: Int = 120,

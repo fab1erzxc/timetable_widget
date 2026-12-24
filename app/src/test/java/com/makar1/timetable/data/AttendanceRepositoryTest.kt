@@ -177,4 +177,158 @@ class AttendanceRepositoryTest {
         assertEquals(existing, result)
         assertEquals(existing, cache.load())
     }
+
+    @Test
+    fun `first sync is silent, subsequent risk deterioration and Absent transition emit grouped notification, same-band growth and improvement stay silent`() = runBlocking {
+        var response = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("CMPE321", "MICROPROCESSORS", 10, AttendanceStatus.PRESENT),
+                CourseAttendance("MATH101", "CALCULUS", 22, AttendanceStatus.PRESENT),
+                CourseAttendance("PHYS122", "PHYSICS-II", 30, AttendanceStatus.PRESENT),
+                CourseAttendance("ENG101", "ENGLISH", 35, AttendanceStatus.ABSENT)
+            )
+        )
+        val creds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val cache = InMemoryAttendanceCacheStore()
+        val baseline = InMemoryAttendanceBaselineStore()
+        val notifications = mutableListOf<List<AttendanceRiskChange>>()
+        val repo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ -> response },
+            credentialsStore = creds,
+            cacheStore = cache,
+            baselineStore = baseline,
+            notifier = AttendanceRiskNotifier { notifications += it },
+            notificationsEnabled = { true },
+            clockMillis = { 1_700_000_000_000L }
+        )
+
+        // First sync: silent baseline even though some courses are already WARNING/ALERT/ABSENT
+        repo.sync()
+        assertTrue(notifications.isEmpty())
+        assertEquals("2503070080", baseline.load()?.studentLogin)
+
+        // Same-band percentage growth (MATH101 22% -> 27% still WARNING; CMPE321 10% -> 18% still NORMAL;
+        // ENG101 35% -> 39% still ABSENT) and improvement (PHYS122 30% -> 25% ALERT -> WARNING) -> silent
+        response = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("CMPE321", "MICROPROCESSORS", 18, AttendanceStatus.PRESENT),
+                CourseAttendance("MATH101", "CALCULUS", 27, AttendanceStatus.PRESENT),
+                CourseAttendance("PHYS122", "PHYSICS-II", 25, AttendanceStatus.PRESENT),
+                CourseAttendance("ENG101", "ENGLISH", 39, AttendanceStatus.ABSENT)
+            )
+        )
+        repo.sync()
+        assertTrue(notifications.isEmpty())
+
+        // Deterioration across multiple courses in one sync -> grouped into a single notification:
+        // CMPE321: NORMAL (18%) -> WARNING (21%)
+        // MATH101: WARNING (27%) -> ALERT (30%)
+        // PHYS122: WARNING (25%, PRESENT) -> ALERT (32%, ABSENT)
+        response = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("cmpe 321", "MICROPROCESSORS", 21, AttendanceStatus.PRESENT),
+                CourseAttendance("MATH101", "CALCULUS", 30, AttendanceStatus.PRESENT),
+                CourseAttendance("PHYS122", "PHYSICS-II", 32, AttendanceStatus.ABSENT),
+                CourseAttendance("ENG101", "ENGLISH", 39, AttendanceStatus.ABSENT)
+            )
+        )
+        repo.sync()
+        assertEquals(1, notifications.size)
+        val batch = notifications.single()
+        assertEquals(listOf("cmpe 321", "MATH101", "PHYS122"), batch.map { it.courseCode })
+        assertEquals(AttendanceRisk.NORMAL, batch[0].previousRisk)
+        assertEquals(AttendanceRisk.WARNING, batch[0].newRisk)
+        assertEquals(AttendanceRisk.WARNING, batch[1].previousRisk)
+        assertEquals(AttendanceRisk.ALERT, batch[1].newRisk)
+        assertEquals(AttendanceStatus.ABSENT, batch[2].newStatus)
+
+        // Formal transition PRESENT -> ABSENT while already in ALERT (MATH101 30% PRESENT -> 32% ABSENT) -> notifies
+        response = FinalAttendanceSnapshot(
+            items = listOf(
+                CourseAttendance("CMPE321", "MICROPROCESSORS", 21, AttendanceStatus.PRESENT),
+                CourseAttendance("MATH101", "CALCULUS", 32, AttendanceStatus.ABSENT),
+                CourseAttendance("PHYS122", "PHYSICS-II", 32, AttendanceStatus.ABSENT),
+                CourseAttendance("ENG101", "ENGLISH", 39, AttendanceStatus.ABSENT)
+            )
+        )
+        repo.sync()
+        assertEquals(2, notifications.size)
+        val absentChange = notifications.last().single()
+        assertEquals("MATH101", absentChange.courseCode)
+        assertEquals(AttendanceStatus.PRESENT, absentChange.previousStatus)
+        assertEquals(AttendanceStatus.ABSENT, absentChange.newStatus)
+    }
+
+    @Test
+    fun `switching student establishes silent baseline and clearLocalData wipes baseline`() = runBlocking {
+        var response = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 10, AttendanceStatus.PRESENT))
+        )
+        val creds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val cache = InMemoryAttendanceCacheStore()
+        val baseline = InMemoryAttendanceBaselineStore()
+        val notifications = mutableListOf<List<AttendanceRiskChange>>()
+        val repo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ -> response },
+            credentialsStore = creds,
+            cacheStore = cache,
+            baselineStore = baseline,
+            notifier = AttendanceRiskNotifier { notifications += it }
+        )
+
+        repo.sync()
+        assertTrue(notifications.isEmpty())
+
+        // Switch student: new student already has ALERT/ABSENT -> silent baseline, no alert
+        creds.finalStudent = "2503079999"
+        response = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 35, AttendanceStatus.ABSENT))
+        )
+        repo.sync()
+        assertTrue(notifications.isEmpty())
+        assertEquals("2503079999", baseline.load()?.studentLogin)
+
+        // clearLocalData clears both cache and baseline
+        repo.clearLocalData()
+        assertNull(cache.load())
+        assertNull(baseline.load())
+    }
+
+    @Test
+    fun `disabled notifications suppress alert while silently updating baseline so re-enabling does not burst`() = runBlocking {
+        var response = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 10, AttendanceStatus.PRESENT))
+        )
+        var enabled = true
+        val creds = InMemoryFinalCredentialsStore("2503070080", "secret")
+        val cache = InMemoryAttendanceCacheStore()
+        val baseline = InMemoryAttendanceBaselineStore()
+        val notifications = mutableListOf<List<AttendanceRiskChange>>()
+        val repo = AttendanceRepository(
+            attendanceClient = FinalAttendanceClient { _, _ -> response },
+            credentialsStore = creds,
+            cacheStore = cache,
+            baselineStore = baseline,
+            notifier = AttendanceRiskNotifier { notifications += it },
+            notificationsEnabled = { enabled }
+        )
+
+        // Initial baseline
+        repo.sync()
+        assertTrue(notifications.isEmpty())
+
+        // Disable notifications and deteriorate to ALERT
+        enabled = false
+        response = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("CS101", "INTRO", 34, AttendanceStatus.ABSENT))
+        )
+        repo.syncSilently()
+        assertTrue(notifications.isEmpty())
+        assertEquals(34, baseline.load()?.snapshot?.items?.single()?.absenteeismPercent)
+
+        // Re-enable notifications with same data -> no stale burst
+        enabled = true
+        repo.syncSilently()
+        assertTrue(notifications.isEmpty())
+    }
 }
