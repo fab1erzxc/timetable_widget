@@ -55,6 +55,7 @@ class ScheduleViewModel(
     private val settings: SchedulePreferences,
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val onSnapshotRefreshed: suspend (WidgetSnapshot) -> Unit = {},
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
@@ -69,7 +70,9 @@ class ScheduleViewModel(
     val events: Flow<ScheduleUiEvent> = _events.receiveAsFlow()
 
     private var refreshJob: Job? = null
+    private var autoSyncJob: Job? = null
     private var refreshToken = 0L
+    private var lastAttemptMillis = 0L
 
     fun selectMode(mode: WidgetMode) {
         _uiState.update { current ->
@@ -106,9 +109,60 @@ class ScheduleViewModel(
         }
     }
 
+    fun autoSyncIfStale(): Boolean {
+        val state = _uiState.value
+        val now = clockMillis()
+        val effectiveLastAttempt = maxOf(lastAttemptMillis, state.snapshot.updatedAt)
+        val shouldSync = shouldAutoSync(
+            isLoggedIn = scheduleRepo.isLoggedIn(),
+            isBusy = state.isRefreshing || refreshJob?.isActive == true || autoSyncJob?.isActive == true,
+            nowMillis = now,
+            lastSuccessfulSyncMillis = state.snapshot.effectiveLastSync,
+            lastAttemptMillis = effectiveLastAttempt
+        )
+        if (!shouldSync) return false
+
+        lastAttemptMillis = now
+        val token = refreshToken
+        autoSyncJob = scope.launch {
+            try {
+                val snapshot = withContext(ioDispatcher) {
+                    scheduleRepo.refresh().also { fresh ->
+                        try {
+                            onSnapshotRefreshed(fresh)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // Non-fatal notification hook; silent auto-sync still succeeds.
+                        }
+                    }
+                }
+                if (token != refreshToken) return@launch
+                if (snapshot.sonlineOk) {
+                    val banner = resolveSetupBannerText()
+                    _uiState.update { current ->
+                        current.copy(
+                            snapshot = snapshot,
+                            projection = project(snapshot, current.mode, current.filter),
+                            setupBannerText = banner
+                        )
+                    }
+                    runCatching { widgetPublisher.publish() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Silent auto-sync swallows offline/transient errors; cooldown prevents retry loops.
+            }
+        }
+        return true
+    }
+
     fun refresh() {
         val token = ++refreshToken
+        lastAttemptMillis = clockMillis()
         refreshJob?.cancel()
+        autoSyncJob?.cancel()
         _uiState.update { it.copy(isRefreshing = true) }
         refreshJob = scope.launch {
             try {
@@ -180,6 +234,26 @@ class ScheduleViewModel(
     }
 
     companion object {
+        const val AUTO_SYNC_COOLDOWN_MS: Long = 15L * 60L * 1000L
+
+        internal fun shouldAutoSync(
+            isLoggedIn: Boolean,
+            isBusy: Boolean,
+            nowMillis: Long,
+            lastSuccessfulSyncMillis: Long,
+            lastAttemptMillis: Long,
+            cooldownMillis: Long = AUTO_SYNC_COOLDOWN_MS
+        ): Boolean {
+            if (!isLoggedIn || isBusy) return false
+            if (lastSuccessfulSyncMillis > 0L && nowMillis - lastSuccessfulSyncMillis < cooldownMillis) {
+                return false
+            }
+            if (lastAttemptMillis > 0L && nowMillis - lastAttemptMillis < cooldownMillis) {
+                return false
+            }
+            return true
+        }
+
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
