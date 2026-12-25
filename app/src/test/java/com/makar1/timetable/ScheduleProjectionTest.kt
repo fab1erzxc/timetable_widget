@@ -435,4 +435,43 @@ class ScheduleProjectionTest {
         assertTrue(afterAllToday.activeProgressByEventId.isEmpty())
         assertNull(afterAllToday.autoScrollTargetEventId)
     }
+
+    @Test
+    fun `privacyModeEnabled masks daily income in day header and work card prices while preserving currency symbol`() {
+        val study = studyEvent("s1", "2026-12-24", start = "09:00")
+        val pricedWork = workEvent("w1", "2026-12-24", start = "12:00", price = "70")
+        val unpricedWork = workEvent("w2", "2026-12-25", start = "12:00", price = null)
+        val snapshot = WidgetSnapshot(
+            date = "2026-12-24",
+            events = listOf(study, pricedWork),
+            tomorrow = listOf(unpricedWork)
+        )
+
+        val visible = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            masterSharePercent = 40,
+            currencySymbol = "$",
+            privacyModeEnabled = false
+        )
+        assertEquals("1 занятие · 1 запись · +28 $", visible.sections[0].countText)
+        assertEquals("70", visible.workCardPriceText(pricedWork))
+        assertNull(visible.workCardPriceText(unpricedWork))
+        assertNull(visible.workCardPriceText(study))
+
+        val masked = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            masterSharePercent = 40,
+            currencySymbol = "$",
+            privacyModeEnabled = true
+        )
+        assertEquals("1 занятие · 1 запись · +••• $", masked.sections[0].countText)
+        assertEquals("1 запись", masked.sections[1].countText)
+        assertEquals("••• $", masked.workCardPriceText(pricedWork))
+        assertNull(masked.workCardPriceText(unpricedWork))
+        assertNull(masked.workCardPriceText(study))
+    }
 }

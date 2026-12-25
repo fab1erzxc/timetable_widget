@@ -336,6 +336,37 @@ class IncomeCalculatorTest {
         assertNull(IncomeCalculator.calculateDelta(current, previous = emptyPrevious, today = now.toLocalDate()))
     }
 
+    @Test
+    fun `privacy masking replaces monetary amounts with bullets while preserving currency symbol and non-monetary metrics`() {
+        val period = IncomePeriod.forDate(LocalDate.of(2026, 12, 24), IncomePeriodMode.HALF_MONTH)
+        val now = LocalDateTime.of(2026, 12, 24, 14, 0)
+        val events = listOf(
+            workEvent("1", "2026-12-24T10:00", "2026-12-24T11:30", price = "70", status = 20),
+            workEvent("2", "2026-12-24T15:00", "2026-12-24T16:00", price = "50", status = 10)
+        )
+        val summary = IncomeCalculator.calculate(
+            events = events,
+            period = period,
+            sharePercent = 40,
+            now = now,
+            currencySymbol = "$"
+        )
+
+        assertEquals("••• €", IncomeCalculator.maskedMoney())
+        assertEquals("••• $", IncomeCalculator.maskedMoney("$"))
+        assertEquals("••• €", IncomeCalculator.maskedMoney("  "))
+        assertEquals("••• $", IncomeCalculator.formatMoney(summary.totalCents, "$", masked = true))
+        assertEquals("48 $", IncomeCalculator.formatMoney(summary.totalCents, "$", masked = false))
+        assertEquals(
+            "2 записи · +••• $",
+            IncomeCalculator.formatDayGroupSubtotal(summary.dayGroups[0], "$", masked = true)
+        )
+        assertEquals(
+            "2 записи · 2.5 ч · ••• $/ч · ср. ••• $",
+            IncomeCalculator.formatMetricsLine(summary, masked = true)
+        )
+    }
+
     private fun workEvent(
         id: String,
         start: String,

@@ -126,6 +126,8 @@
     <string name="action_logout">Выйти</string>
     <string name="hint_place">Салон</string>
     <string name="action_refresh">Обновить</string>
+    <string name="privacy_mode_hide">Скрыть суммы</string>
+    <string name="privacy_mode_show">Показать суммы</string>
 
     <string name="section_widget">Виджет и обновление</string>
     <string name="section_interval">Интервал автообновления</string>

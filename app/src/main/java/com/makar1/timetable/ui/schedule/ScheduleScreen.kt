@@ -143,7 +143,14 @@ class ScheduleScreen(
             section.events.forEachIndexed { index, event ->
                 val cardBinding = ItemScheduleEventBinding.inflate(inflater, container, false)
                 val progressPercent = projection.activeProgressByEventId[event.id]
-                bindEventCard(cardBinding, event, section.attendanceBadgeFor(event), now, progressPercent)
+                bindEventCard(
+                    card = cardBinding,
+                    event = event,
+                    workPriceText = projection.workCardPriceText(event),
+                    attendanceBadge = section.attendanceBadgeFor(event),
+                    now = now,
+                    progressPercent = progressPercent
+                )
                 container.addView(cardBinding.root)
                 if (targetEventId != null && event.id == targetEventId && autoScrollTargetView == null) {
                     autoScrollTargetView = cardBinding.root
@@ -181,6 +188,7 @@ class ScheduleScreen(
     private fun bindEventCard(
         card: ItemScheduleEventBinding,
         event: ScheduleEvent,
+        workPriceText: String?,
         attendanceBadge: AttendanceRiskBadge?,
         now: LocalDateTime,
         progressPercent: Int?
@@ -233,7 +241,7 @@ class ScheduleScreen(
             }
         }
 
-        bindRightBox(card, event, attendanceBadge, accentColor, softColor)
+        bindRightBox(card, event, workPriceText, attendanceBadge, accentColor, softColor)
         if (progressPercent != null) {
             card.eventProgressBar.visibility = View.VISIBLE
             card.eventProgressBar.setIndicatorColor(accentColor)
@@ -249,6 +257,7 @@ class ScheduleScreen(
     private fun bindRightBox(
         card: ItemScheduleEventBinding,
         event: ScheduleEvent,
+        workPriceText: String?,
         attendanceBadge: AttendanceRiskBadge?,
         accentColor: Int,
         softColor: Int
@@ -257,7 +266,7 @@ class ScheduleScreen(
         val primaryText = if (event.isStudy) {
             event.location?.takeIf { it.isNotBlank() }
         } else {
-            event.price?.takeIf { it.isNotBlank() } ?: event.location?.takeIf { it.isNotBlank() }
+            workPriceText ?: event.location?.takeIf { it.isNotBlank() }
         }
         val secondaryText = if (!event.isStudy && !event.price.isNullOrBlank()) {
             event.statusText?.takeIf { it.isNotBlank() }

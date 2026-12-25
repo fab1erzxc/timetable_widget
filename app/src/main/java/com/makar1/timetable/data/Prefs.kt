@@ -5,15 +5,22 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
+/** Shared privacy mode preference read/updated by Schedule and Income ViewModels. */
+interface PrivacyPreferences {
+    var privacyModeEnabled: Boolean
+        get() = false
+        set(_) {}
+}
+
 /** Preferences read by the Schedule ViewModel without requiring Android Context in JVM tests. */
-interface SchedulePreferences {
+interface SchedulePreferences : PrivacyPreferences {
     val widgetMode: String
     val finalLastSync: Long
     val masterSharePercent: Int get() = IncomeCalculator.DEFAULT_SHARE_PERCENT
 }
 
 /** Preferences read by the Income ViewModel without requiring Android Context in JVM tests. */
-interface IncomePreferences {
+interface IncomePreferences : PrivacyPreferences {
     var masterSharePercent: Int
 }
 
@@ -307,6 +314,10 @@ class AppPrefs(context: Context) : SettingsPreferences, GradesPreferences {
             "master_share_percent",
             value.coerceIn(IncomeCalculator.MIN_SHARE_PERCENT, IncomeCalculator.MAX_SHARE_PERCENT)
         ).apply()
+
+    override var privacyModeEnabled: Boolean
+        get() = p.getBoolean("privacy_mode_enabled", false)
+        set(value) = p.edit().putBoolean("privacy_mode_enabled", value).apply()
 
     fun clearSession() {
         p.edit()

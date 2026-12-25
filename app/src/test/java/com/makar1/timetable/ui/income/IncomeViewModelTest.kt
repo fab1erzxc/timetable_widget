@@ -55,7 +55,8 @@ class IncomeViewModelTest {
     }
 
     private class FakeIncomePrefs(
-        override var masterSharePercent: Int = 40
+        override var masterSharePercent: Int = 40,
+        override var privacyModeEnabled: Boolean = false
     ) : IncomePreferences
 
     private val testJson = Json { ignoreUnknownKeys = true }
@@ -299,5 +300,79 @@ class IncomeViewModelTest {
             IncomePeriodDelta(-10, "16–30 ноя", includesForecast = false),
             vm.uiState.value.delta
         )
+    }
+
+    @Test
+    fun `privacy mode persists in prefs, masks all monetary fields, and restores real amounts without network calls`() = runBlocking {
+        val now = LocalDateTime.of(2026, 12, 10, 14, 0)
+        val work = FakeWorkSource(loggedIn = true).apply {
+            currency = "€"
+            fetchHandler = { from, to ->
+                val map = mapOf(
+                    LocalDate.of(2026, 12, 5) to listOf(
+                        workEvent("1", LocalDate.of(2026, 12, 5), "10:00", "11:00", "100", status = 20)
+                    ),
+                    LocalDate.of(2026, 12, 12) to listOf(
+                        workEvent("2", LocalDate.of(2026, 12, 12), "10:00", "11:00", "50", status = 10)
+                    )
+                )
+                WorkFetchResult.Success(map.filterKeys { !it.isBefore(from) && !it.isAfter(to) })
+            }
+        }
+        val prefs = FakeIncomePrefs(masterSharePercent = 40, privacyModeEnabled = true)
+        val vm = IncomeViewModel(
+            repository = IncomeRepository(work, InMemoryIncomeHistoryStore(), clockMillis = { 2_000L }),
+            prefs = prefs,
+            nowProvider = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Initial state honors persisted privacyModeEnabled = true
+        assertTrue(vm.uiState.value.privacyModeEnabled)
+        vm.refresh()
+        val callsAfterRefresh = work.requestedRanges.size
+
+        val maskedState = vm.uiState.value
+        val summary = maskedState.summary!!
+        assertTrue(maskedState.privacyModeEnabled)
+        assertEquals("••• €", maskedState.formatTotal())
+        assertEquals("••• €", maskedState.formatTotalGross())
+        assertEquals("••• €", maskedState.formatActual())
+        assertEquals("••• €", maskedState.formatForecast())
+        assertEquals("2 записи · 2 ч · ••• €/ч · ср. ••• €", maskedState.formatMetricsLine())
+        assertEquals("1 запись · +••• €", maskedState.formatDayGroupSubtotal(summary.dayGroups[0]))
+        assertEquals("+••• €", maskedState.formatEntryMasterShare(summary.items[0]))
+        assertEquals("от ••• €", maskedState.formatEntryClientPrice(summary.items[0]))
+
+        // Toggling off restores real amounts without any network calls
+        vm.togglePrivacyMode()
+        assertFalse(prefs.privacyModeEnabled)
+        assertEquals(callsAfterRefresh, work.requestedRanges.size)
+
+        val visibleState = vm.uiState.value
+        assertFalse(visibleState.privacyModeEnabled)
+        assertEquals("60 €", visibleState.formatTotal())
+        assertEquals("150 €", visibleState.formatTotalGross())
+        assertEquals("40 €", visibleState.formatActual())
+        assertEquals("20 €", visibleState.formatForecast())
+        assertEquals("2 записи · 2 ч · 30 €/ч · ср. 30 €", visibleState.formatMetricsLine())
+        assertEquals("1 запись · +40 €", visibleState.formatDayGroupSubtotal(summary.dayGroups[0]))
+        assertEquals("+40 €", visibleState.formatEntryMasterShare(summary.items[0]))
+        assertEquals("от 100 €", visibleState.formatEntryClientPrice(summary.items[0]))
+
+        // External preference change (e.g. from Schedule tab) syncs on reload() without network calls
+        prefs.privacyModeEnabled = true
+        vm.reload()
+        assertTrue(vm.uiState.value.privacyModeEnabled)
+        assertEquals("••• €", vm.uiState.value.formatTotal())
+        assertEquals(callsAfterRefresh, work.requestedRanges.size)
+
+        // Direct setPrivacyMode updates state and prefs without network calls
+        vm.setPrivacyMode(false)
+        assertFalse(prefs.privacyModeEnabled)
+        assertFalse(vm.uiState.value.privacyModeEnabled)
+        assertEquals("60 €", vm.uiState.value.formatTotal())
+        assertEquals(callsAfterRefresh, work.requestedRanges.size)
     }
 }
