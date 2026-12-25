@@ -32,11 +32,16 @@ class ScheduleScreen(
     private val onModeSelected: (WidgetMode) -> Unit,
     private val onFilterSelected: (EventFilter) -> Unit,
     private val onOpenSettings: () -> Unit,
+    private val onEventClicked: (ScheduleEvent) -> Unit = {},
+    detailsCallbacks: EventDetailsCallbacks? = null,
     private val scrollHost: ScrollView? = null
 ) {
 
     private var rendering = false
     private var hasAutoScrolled = false
+    private val detailsSheet: EventDetailsBottomSheet? = detailsCallbacks?.let {
+        EventDetailsBottomSheet(binding.root.context, it)
+    }
 
     init {
         binding.setupBanner.setOnClickListener { onOpenSettings() }
@@ -67,6 +72,10 @@ class ScheduleScreen(
         binding.root.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
+    fun dismissDialogs() {
+        detailsSheet?.dismiss()
+    }
+
     fun render(state: ScheduleUiState) {
         rendering = true
         try {
@@ -74,6 +83,7 @@ class ScheduleScreen(
             renderSemesterEndedBanner(state.isSemesterEnded, state.semesterEndDate)
             syncToggleGroups(state.mode, state.filter)
             renderSections(state)
+            detailsSheet?.render(state.selectedEventDetails)
         } finally {
             rendering = false
         }
@@ -233,6 +243,7 @@ class ScheduleScreen(
             card.eventProgressBar.visibility = View.GONE
         }
         card.root.alpha = if (past || canceled) 0.72f else 1f
+        card.root.setOnClickListener { onEventClicked(event) }
     }
 
     private fun bindRightBox(
@@ -312,6 +323,8 @@ class ScheduleScreen(
             text = subtitle
         }
         card.eventRightBox.visibility = View.GONE
+        card.root.isClickable = false
+        card.root.isFocusable = false
         container.addView(card.root)
     }
 

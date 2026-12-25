@@ -440,6 +440,10 @@ class SettingsScreen(
         }
     }
 
+    fun openEditExamDialog(exam: ExamEntry) {
+        showExamDialog(existing = exam)
+    }
+
     private fun showExamDialog(existing: ExamEntry? = null) {
         val context = binding.root.context
         val dialogBinding = DialogAddExamBinding.inflate(LayoutInflater.from(context))

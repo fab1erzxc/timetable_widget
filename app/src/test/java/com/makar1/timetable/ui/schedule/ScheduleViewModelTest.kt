@@ -5,9 +5,14 @@ import com.makar1.timetable.EventFilter
 import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.AttendanceStatus
 import com.makar1.timetable.data.CourseAttendance
+import com.makar1.timetable.data.CourseGrades
+import com.makar1.timetable.data.ExamEntry
+import com.makar1.timetable.data.ExamSource
 import com.makar1.timetable.data.FinalAttendanceSnapshot
+import com.makar1.timetable.data.FinalGradesSnapshot
 import com.makar1.timetable.data.FinalSyncResult
 import com.makar1.timetable.data.InMemoryAttendanceCacheStore
+import com.makar1.timetable.data.InMemoryGradesCacheStore
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
@@ -1064,5 +1069,233 @@ class ScheduleViewModelTest {
         nowMillis += 12 * 60 * 1000L
         assertTrue(vm.autoSyncIfStale())
         assertEquals(1, fetchCalls)
+    }
+
+    @Test
+    fun `openEventDetails for work appointment exposes full comment, services, status, master share, and phone`() {
+        val today = LocalDate.of(2026, 12, 9)
+        val longComment = "Очень подробный комментарий клиента длиной сильно больше пятидесяти символов\nВторая строка: аллергия на состав"
+        val workEvent = ScheduleEvent(
+            id = "work-101-$today-14:00",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка, Окрашивание",
+            subtitle = longComment.replace("\n", " ").take(50),
+            client = "Анна Иванова",
+            start = "${today}T14:00",
+            end = "${today}T15:30",
+            location = "Мария",
+            statusCode = 10,
+            statusText = "Подтверждена",
+            price = "120",
+            fullComment = longComment,
+            clientPhone = "+357 99 123 456"
+        )
+        val work = FakeWorkSource(loggedIn = true).apply { currency = "€" }
+        val repo = ScheduleRepository(FakeStudySource(), work, InMemorySnapshotStore()) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(masterSharePercent = 40),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertNull(vm.uiState.value.selectedEventDetails)
+
+        vm.openEventDetails(workEvent)
+
+        val details = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Work
+        assertEquals("Среда, 9 декабря", details.dateLabel)
+        assertEquals("14:00 – 15:30", details.timeRange)
+        assertEquals("Стрижка, Окрашивание", details.services)
+        assertEquals("Анна Иванова", details.clientName)
+        assertEquals("+357 99 123 456", details.clientPhone)
+        assertEquals("Подтверждена", details.statusText)
+        assertFalse(details.isCanceled)
+        assertEquals("120 €", details.clientPriceText)
+        assertEquals("48 €", details.masterShareText)
+        assertEquals(40, details.masterSharePercent)
+        assertEquals(longComment, details.fullComment)
+        assertEquals("Мария", details.employeeName)
+
+        vm.closeEventDetails()
+        assertNull(vm.uiState.value.selectedEventDetails)
+    }
+
+    @Test
+    fun `openEventDetails for work appointment handles missing fields and hides master share when canceled`() {
+        val today = LocalDate.of(2026, 12, 9)
+        val minimalCanceled = ScheduleEvent(
+            id = "work-102-$today-16:00",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка",
+            start = "${today}T16:00",
+            end = "${today}T17:00",
+            statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT,
+            price = "80"
+        )
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(masterSharePercent = 50),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.openEventDetails(minimalCanceled)
+
+        val details = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Work
+        assertTrue(details.isCanceled)
+        assertEquals("Отменена", details.statusText)
+        assertEquals("80 €", details.clientPriceText)
+        assertNull(details.masterShareText)
+        assertNull(details.clientName)
+        assertNull(details.clientPhone)
+        assertNull(details.fullComment)
+        assertNull(details.employeeName)
+    }
+
+    @Test
+    fun `openEventDetails for study lesson matches attendance and grade course and handles missing caches`() {
+        val today = LocalDate.of(2026, 12, 9)
+        val matchedLesson = ScheduleEvent(
+            id = "study-$today-09:00-COMP101 Intro to CS",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "COMP101 Intro to CS",
+            subtitle = "Dr. Smith",
+            start = "${today}T09:00",
+            end = "${today}T10:30",
+            location = "B-204"
+        )
+        val fallbackTitleLesson = ScheduleEvent(
+            id = "study-$today-11:00-Linear Algebra",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "Linear Algebra",
+            start = "${today}T11:00",
+            end = "${today}T12:30"
+        )
+        val unmatchedLesson = ScheduleEvent(
+            id = "study-$today-13:00-HIST101 History",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "HIST101 History",
+            start = "${today}T13:00",
+            end = "${today}T14:30"
+        )
+        val attendanceCache = InMemoryAttendanceCacheStore(
+            FinalAttendanceSnapshot(
+                items = listOf(
+                    CourseAttendance("COMP 101", "Intro to CS", 25, AttendanceStatus.PRESENT),
+                    CourseAttendance("MATH201", "Linear Algebra", 35, AttendanceStatus.ABSENT)
+                ),
+                updatedAt = 1000L
+            )
+        )
+        val compCourse = CourseGrades(id = 1L, code = "COMP101", title = "Intro to CS")
+        val mathCourse = CourseGrades(id = 2L, code = "MATH201", title = "Linear Algebra")
+        val gradesCache = InMemoryGradesCacheStore(
+            FinalGradesSnapshot(
+                courses = listOf(compCourse, mathCourse),
+                updatedAt = 1000L
+            )
+        )
+        val repo = ScheduleRepository(FakeStudySource(), FakeWorkSource(), InMemorySnapshotStore()) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            attendanceCache = attendanceCache,
+            gradesCache = gradesCache,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.openEventDetails(matchedLesson)
+        val matchedDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Study
+        assertEquals("COMP101", matchedDetails.courseCode)
+        assertEquals("Intro to CS", matchedDetails.courseTitle)
+        assertEquals("Dr. Smith", matchedDetails.teacher)
+        assertEquals("B-204", matchedDetails.room)
+        assertEquals("Absence: 25% · Present", matchedDetails.attendanceSummaryText)
+        assertEquals(AttendanceRisk.WARNING, matchedDetails.attendanceRisk)
+        assertEquals(compCourse, matchedDetails.matchedGradeCourse)
+
+        vm.openEventDetails(fallbackTitleLesson)
+        val fallbackDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Study
+        assertNull(fallbackDetails.courseCode)
+        assertEquals("Linear Algebra", fallbackDetails.courseTitle)
+        assertNull(fallbackDetails.teacher)
+        assertNull(fallbackDetails.room)
+        assertEquals("Absence: 35% · Absent", fallbackDetails.attendanceSummaryText)
+        assertEquals(AttendanceRisk.ALERT, fallbackDetails.attendanceRisk)
+        assertEquals(mathCourse, fallbackDetails.matchedGradeCourse)
+
+        vm.openEventDetails(unmatchedLesson)
+        val unmatchedDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Study
+        assertEquals("HIST101", unmatchedDetails.courseCode)
+        assertEquals("History", unmatchedDetails.courseTitle)
+        assertNull(unmatchedDetails.attendance)
+        assertNull(unmatchedDetails.attendanceSummaryText)
+        assertNull(unmatchedDetails.attendanceRisk)
+        assertNull(unmatchedDetails.matchedGradeCourse)
+    }
+
+    @Test
+    fun `openEventDetails for exam exposes editable ExamEntry only for manual exams`() {
+        val today = LocalDate.of(2026, 12, 9)
+        val manualExam = ExamEntry(
+            id = "exam-manual-1",
+            date = today.toString(),
+            start = "10:00",
+            end = "12:00",
+            courseCode = "COMP101",
+            title = "Final Exam",
+            room = "Hall A",
+            source = ExamEntry.SOURCE_MANUAL
+        )
+        val importedExam = ExamEntry(
+            id = "exam-import-1",
+            date = today.toString(),
+            start = "14:00",
+            end = "16:00",
+            courseCode = "MATH201",
+            title = "Linear Algebra",
+            room = "",
+            source = ExamEntry.SOURCE_IMPORT
+        )
+        val examSource = object : ExamSource {
+            override fun load(): List<ExamEntry> = listOf(manualExam, importedExam)
+        }
+        val repo = ScheduleRepository(
+            studySource = FakeStudySource(),
+            workSource = FakeWorkSource(),
+            snapshotStore = InMemorySnapshotStore(),
+            examSource = examSource,
+            todayProvider = { today }
+        )
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            examSource = examSource,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val dayEvents = vm.uiState.value.projection.sections[0].events
+        val manualEvent = dayEvents.first { it.id == manualExam.id }
+        val importedEvent = dayEvents.first { it.id == importedExam.id }
+
+        vm.openEventDetails(manualEvent)
+        val manualDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Exam
+        assertEquals("Среда, 9 декабря", manualDetails.dateLabel)
+        assertEquals("10:00 – 12:00", manualDetails.timeRange)
+        assertEquals("COMP101", manualDetails.courseCode)
+        assertEquals("Final Exam", manualDetails.courseTitle)
+        assertEquals("Hall A", manualDetails.room)
+        assertEquals(manualExam, manualDetails.editableExam)
+
+        vm.openEventDetails(importedEvent)
+        val importedDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Exam
+        assertEquals("MATH201", importedDetails.courseCode)
+        assertEquals("Linear Algebra", importedDetails.courseTitle)
+        assertNull(importedDetails.room)
+        assertNull(importedDetails.editableExam)
     }
 }

@@ -96,6 +96,26 @@
     <string name="semester_ended_title">Семестр закончился</string>
     <string name="semester_ended_subtitle">Регулярные занятия завершились %1$s. Обновите даты семестра в настройках.</string>
 
+    <string name="event_details_kind_work">Запись</string>
+    <string name="event_details_kind_study">Занятие</string>
+    <string name="event_details_kind_exam">Экзамен</string>
+    <string name="event_details_client_label">Клиент</string>
+    <string name="event_details_status_label">Статус</string>
+    <string name="event_details_price_label">Оплата клиента</string>
+    <string name="event_details_master_share_label">Доля мастера (%1$d%%)</string>
+    <string name="event_details_employee_label">Мастер</string>
+    <string name="event_details_teacher_label">Преподаватель</string>
+    <string name="event_details_room_label">Аудитория</string>
+    <string name="event_details_attendance_label">Пропуски</string>
+    <string name="event_details_comment_label">Комментарий</string>
+    <string name="event_details_phone_label">Телефон клиента</string>
+    <string name="event_details_call">Позвонить</string>
+    <string name="event_details_copy">Скопировать</string>
+    <string name="event_details_phone_copied">Телефон скопирован</string>
+    <string name="event_details_no_dialer">Нет приложения для звонков</string>
+    <string name="event_details_open_calculator">Открыть калькулятор Развесовки</string>
+    <string name="event_details_edit_exam">Редактировать экзамен</string>
+
     <string name="section_sonline">Sonline Pro</string>
     <string name="not_connected">Не подключено</string>
     <string name="hint_login">Логин Sonline</string>
