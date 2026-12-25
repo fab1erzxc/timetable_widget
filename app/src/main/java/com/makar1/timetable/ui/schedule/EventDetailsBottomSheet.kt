@@ -14,19 +14,28 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.makar1.timetable.R
 import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.ExamEntry
+import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.databinding.DialogEventDetailsBinding
+import com.makar1.timetable.databinding.DialogOverrideStudyLessonBinding
+import com.makar1.timetable.util.EventFormat
 
 data class EventDetailsCallbacks(
     val onDismissed: () -> Unit,
     val onOpenCourseCalculator: (CourseGrades) -> Unit,
-    val onEditManualExam: (ExamEntry) -> Unit
+    val onEditManualExam: (ExamEntry) -> Unit,
+    val onCancelStudyEvent: (ScheduleEvent) -> Unit = {},
+    val onOverrideStudyEvent: (ScheduleEvent, String, String, String) -> Boolean = { _, _, _, _ -> false },
+    val onToggleStudyHoliday: (String) -> Unit = {},
+    val onRestoreStudyEvent: (ScheduleEvent) -> Unit = {}
 )
 
 /**
@@ -39,6 +48,7 @@ internal class EventDetailsBottomSheet(
 ) {
 
     private var dialog: BottomSheetDialog? = null
+    private var overrideDialog: AlertDialog? = null
     private var binding: DialogEventDetailsBinding? = null
     private var dismissingProgrammatically = false
 
@@ -55,6 +65,8 @@ internal class EventDetailsBottomSheet(
         b.eventDetailsInfoContainer.removeAllViews()
         b.eventDetailsCommentCard.visibility = View.GONE
         b.eventDetailsPhoneCard.visibility = View.GONE
+        b.eventDetailsStudyActionsCard.visibility = View.GONE
+        b.eventDetailsRestoreLessonButton.visibility = View.GONE
         b.eventDetailsActionButton.visibility = View.GONE
         b.eventDetailsCodeBadge.visibility = View.GONE
 
@@ -69,6 +81,8 @@ internal class EventDetailsBottomSheet(
     }
 
     fun dismiss() {
+        runCatching { overrideDialog?.dismiss() }
+        overrideDialog = null
         val current = dialog ?: return
         dismissingProgrammatically = true
         runCatching { current.dismiss() }
@@ -184,6 +198,45 @@ internal class EventDetailsBottomSheet(
                 valueColorRes = valueColor,
                 boldValue = state.attendanceRisk != AttendanceRisk.NORMAL
             )
+        }
+
+        b.eventDetailsStudyActionsCard.visibility = View.VISIBLE
+        b.eventDetailsCancelLessonButton.setOnClickListener {
+            callbacks.onCancelStudyEvent(state.event)
+            Toast.makeText(context, R.string.study_action_canceled_toast, Toast.LENGTH_SHORT).show()
+        }
+        b.eventDetailsOverrideLessonButton.setOnClickListener {
+            overrideDialog?.dismiss()
+            overrideDialog = showOverrideStudyLessonDialog(
+                context = context,
+                event = state.event,
+                onSave = { start, end, room ->
+                    val saved = callbacks.onOverrideStudyEvent(state.event, start, end, room)
+                    if (saved) {
+                        Toast.makeText(context, R.string.study_action_overridden_toast, Toast.LENGTH_SHORT).show()
+                    }
+                    saved
+                }
+            )
+        }
+        b.eventDetailsToggleHolidayButton.text = context.getString(
+            if (state.isHoliday) R.string.event_details_remove_holiday else R.string.event_details_make_holiday
+        )
+        b.eventDetailsToggleHolidayButton.setOnClickListener {
+            val wasHoliday = state.isHoliday
+            callbacks.onToggleStudyHoliday(state.dateIso)
+            Toast.makeText(
+                context,
+                if (wasHoliday) R.string.study_action_holiday_removed_toast else R.string.study_action_holiday_added_toast,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        if (state.isModified) {
+            b.eventDetailsRestoreLessonButton.visibility = View.VISIBLE
+            b.eventDetailsRestoreLessonButton.setOnClickListener {
+                callbacks.onRestoreStudyEvent(state.event)
+                Toast.makeText(context, R.string.study_action_restored_toast, Toast.LENGTH_SHORT).show()
+            }
         }
 
         val course = state.matchedGradeCourse
@@ -311,4 +364,37 @@ internal class EventDetailsBottomSheet(
             value.toFloat(),
             context.resources.displayMetrics
         ).toInt()
+}
+
+internal fun showOverrideStudyLessonDialog(
+    context: Context,
+    event: ScheduleEvent,
+    onSave: (newStart: String, newEnd: String, newRoom: String) -> Boolean
+): AlertDialog {
+    val b = DialogOverrideStudyLessonBinding.inflate(LayoutInflater.from(context))
+    b.overrideStartInput.setText(EventFormat.hhmm(event.start))
+    b.overrideEndInput.setText(EventFormat.hhmm(event.end))
+    b.overrideRoomInput.setText(event.location.orEmpty())
+
+    val dialog = MaterialAlertDialogBuilder(context)
+        .setTitle(R.string.study_override_dialog_title)
+        .setView(b.root)
+        .setNegativeButton(R.string.calc_close, null)
+        .setPositiveButton(R.string.action_save, null)
+        .create()
+
+    dialog.setOnShowListener {
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val start = b.overrideStartInput.text?.toString()?.trim().orEmpty()
+            val end = b.overrideEndInput.text?.toString()?.trim().orEmpty()
+            val room = b.overrideRoomInput.text?.toString()?.trim().orEmpty()
+            if (onSave(start, end, room)) {
+                dialog.dismiss()
+            } else {
+                Toast.makeText(context, R.string.study_override_invalid_time, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    dialog.show()
+    return dialog
 }

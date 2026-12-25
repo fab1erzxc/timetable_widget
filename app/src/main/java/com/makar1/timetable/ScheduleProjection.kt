@@ -7,8 +7,11 @@ import com.makar1.timetable.data.CourseMatcher
 import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.StudyException
+import com.makar1.timetable.data.StudySchedule
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
+import com.makar1.timetable.util.TimeUtils
 import com.makar1.timetable.widget.WidgetMode
 import java.time.Duration
 import java.time.LocalDate
@@ -40,7 +43,9 @@ data class ScheduleDaySection(
     val countText: String,
     val events: List<ScheduleEvent>,
     val attendanceBadges: Map<String, AttendanceRiskBadge> = emptyMap(),
-    val date: String = ""
+    val date: String = "",
+    val isStudyHoliday: Boolean = false,
+    val canceledStudyLessons: List<StudyException> = emptyList()
 ) {
     fun attendanceBadgeFor(event: ScheduleEvent): AttendanceRiskBadge? = attendanceBadges[event.id]
 }
@@ -79,7 +84,8 @@ fun projectSchedule(
     masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL,
     attendanceByCourse: Map<String, CourseAttendance> = emptyMap(),
-    now: LocalDateTime? = null
+    now: LocalDateTime? = null,
+    studySchedule: StudySchedule? = null
 ): ScheduleProjection {
     val days: List<DayEvents> = when (mode) {
         WidgetMode.TODAY -> {
@@ -126,12 +132,23 @@ fun projectSchedule(
                 }
             }
         }
+        val isStudyHoliday = filter != EventFilter.WORK &&
+            studySchedule != null &&
+            day.date.isNotBlank() &&
+            studySchedule.holidays.contains(day.date)
+        val canceledStudyLessons = if (filter != EventFilter.WORK && studySchedule != null && !isStudyHoliday && day.date.isNotBlank()) {
+            purelyCanceledExceptionsForDate(studySchedule, day.date)
+        } else {
+            emptyList()
+        }
         ScheduleDaySection(
             title = formatDaySectionTitle(day.date, snapshot.date, mode, index),
             countText = countText,
             events = filtered,
             attendanceBadges = badges,
-            date = day.date
+            date = day.date,
+            isStudyHoliday = isStudyHoliday,
+            canceledStudyLessons = canceledStudyLessons
         )
     }
 
@@ -196,4 +213,28 @@ private fun formatDaySectionTitle(
     (mode == WidgetMode.TODAY && index == 0) || (dayDate.isNotBlank() && dayDate == todayDate) ->
         if (dayDate.isBlank()) "Сегодня" else "Сегодня · ${EventFormat.dayLabelFull(dayDate)}"
     else -> EventFormat.dayLabelFull(dayDate)
+}
+
+private fun purelyCanceledExceptionsForDate(
+    schedule: StudySchedule,
+    dateKey: String
+): List<StudyException> {
+    val dayExceptions = schedule.exceptions.filter { it.date == dateKey }
+    if (dayExceptions.isEmpty()) return emptyList()
+    val activeStarts = dayExceptions
+        .filter { !it.canceled && it.start.isNotBlank() }
+        .map { TimeUtils.normalizeHhmm(it.start) ?: it.start.trim().take(5) }
+        .toSet()
+    val activeTitles = dayExceptions
+        .filter { !it.canceled && it.title.isNotBlank() }
+        .map { it.title.trim().lowercase() }
+        .toSet()
+    return dayExceptions.filter { ex ->
+        if (!ex.canceled) return@filter false
+        val start = TimeUtils.normalizeHhmm(ex.start) ?: ex.start.trim().take(5)
+        if (start.isNotBlank() && start in activeStarts) return@filter false
+        val titleKey = ex.title.trim().lowercase()
+        if (titleKey.isNotBlank() && titleKey in activeTitles) return@filter false
+        true
+    }
 }

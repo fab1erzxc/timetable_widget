@@ -94,6 +94,38 @@ class ScheduleRepository(
     fun studyEvents(date: LocalDate): List<ScheduleEvent> =
         com.makar1.timetable.data.studyEvents(date, studySource.load(), examSource.load())
 
+    fun cancelLessonOnDate(date: LocalDate, lesson: StudyLesson): WidgetSnapshot {
+        studySource.cancelLessonOnDate(date, lesson)
+        return rebuildLocalSnapshot()
+    }
+
+    fun overrideLessonOnDate(
+        date: LocalDate,
+        originalLesson: StudyLesson,
+        newStart: String,
+        newEnd: String,
+        newRoom: String
+    ): WidgetSnapshot {
+        studySource.overrideLessonOnDate(date, originalLesson, newStart, newEnd, newRoom)
+        return rebuildLocalSnapshot()
+    }
+
+    fun toggleHoliday(date: LocalDate): WidgetSnapshot {
+        studySource.toggleHoliday(date)
+        return rebuildLocalSnapshot()
+    }
+
+    fun clearExceptionOnDate(date: LocalDate, lesson: StudyLesson): WidgetSnapshot {
+        studySource.clearExceptionOnDate(date, lesson)
+        return rebuildLocalSnapshot()
+    }
+
+    private fun rebuildLocalSnapshot(): WidgetSnapshot {
+        val rebuilt = snapshotForToday()
+        snapshotStore.snapshotJson = json.encodeToString(WidgetSnapshot.serializer(), rebuilt)
+        return rebuilt
+    }
+
     // -----------------------------------------------------------------------
     // Work account delegation
     // -----------------------------------------------------------------------

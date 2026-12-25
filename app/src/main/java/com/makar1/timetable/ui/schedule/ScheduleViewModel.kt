@@ -25,6 +25,8 @@ import com.makar1.timetable.data.PrefsGradesCacheStore
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
+import com.makar1.timetable.data.StudyException
+import com.makar1.timetable.data.StudyLesson
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.projectSchedule
@@ -48,6 +50,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 fun interface WidgetPublisher {
@@ -90,7 +93,10 @@ sealed interface EventDetailsUiState {
         val attendance: CourseAttendance?,
         val attendanceSummaryText: String?,
         val attendanceRisk: AttendanceRisk?,
-        val matchedGradeCourse: CourseGrades?
+        val matchedGradeCourse: CourseGrades?,
+        val dateIso: String = event.start.take(10),
+        val isModified: Boolean = false,
+        val isHoliday: Boolean = false
     ) : EventDetailsUiState
 
     data class Exam(
@@ -128,6 +134,7 @@ class ScheduleViewModel(
     private val examSource: ExamSource = EmptyExamSource,
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val onSnapshotRefreshed: suspend (WidgetSnapshot) -> Unit = {},
+    private val onLocalScheduleChanged: suspend (WidgetSnapshot) -> Unit = {},
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val coroutineScope: CoroutineScope? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -204,6 +211,114 @@ class ScheduleViewModel(
         _uiState.update { current ->
             if (current.selectedEventDetails == null) current
             else current.copy(selectedEventDetails = null)
+        }
+    }
+
+    fun isStudyEventModified(event: ScheduleEvent): Boolean {
+        if (!event.isStudy || event.isExam) return false
+        val dateIso = event.start.take(10)
+        val start = TimeUtils.normalizeHhmm(EventFormat.hhmm(event.start)) ?: EventFormat.hhmm(event.start)
+        val schedule = runCatching { scheduleRepo.studySchedule() }.getOrNull() ?: return false
+        return schedule.exceptions.any {
+            it.date == dateIso && !it.canceled &&
+                (TimeUtils.normalizeHhmm(it.start) ?: it.start.trim().take(5)) == start
+        }
+    }
+
+    fun isStudyHoliday(dateIso: String): Boolean {
+        val schedule = runCatching { scheduleRepo.studySchedule() }.getOrNull() ?: return false
+        return schedule.holidays.contains(dateIso)
+    }
+
+    fun cancelStudyEvent(event: ScheduleEvent) {
+        if (!event.isStudy || event.isExam) return
+        val date = TimeUtils.parseDate(event.start.take(10)) ?: return
+        val lesson = lessonFromEvent(event, date.dayOfWeek.value)
+        val snapshot = scheduleRepo.cancelLessonOnDate(date, lesson)
+        applyLocalSnapshotMutation(snapshot)
+    }
+
+    fun overrideStudyEvent(
+        event: ScheduleEvent,
+        newStart: String,
+        newEnd: String,
+        newRoom: String
+    ): Boolean {
+        if (!event.isStudy || event.isExam) return false
+        val date = TimeUtils.parseDate(event.start.take(10)) ?: return false
+        val normalizedStart = TimeUtils.normalizeHhmm(newStart) ?: return false
+        val normalizedEnd = TimeUtils.normalizeHhmm(newEnd) ?: return false
+        val startTime = runCatching { LocalTime.parse(normalizedStart) }.getOrNull() ?: return false
+        val endTime = runCatching { LocalTime.parse(normalizedEnd) }.getOrNull() ?: return false
+        if (!endTime.isAfter(startTime)) return false
+
+        val lesson = lessonFromEvent(event, date.dayOfWeek.value)
+        val snapshot = scheduleRepo.overrideLessonOnDate(
+            date = date,
+            originalLesson = lesson,
+            newStart = normalizedStart,
+            newEnd = normalizedEnd,
+            newRoom = newRoom.trim()
+        )
+        applyLocalSnapshotMutation(snapshot)
+        return true
+    }
+
+    fun toggleStudyHoliday(dateIso: String) {
+        val date = TimeUtils.parseDate(dateIso) ?: return
+        val snapshot = scheduleRepo.toggleHoliday(date)
+        applyLocalSnapshotMutation(snapshot)
+    }
+
+    fun restoreStudyEvent(event: ScheduleEvent) {
+        if (!event.isStudy || event.isExam) return
+        val date = TimeUtils.parseDate(event.start.take(10)) ?: return
+        val lesson = lessonFromEvent(event, date.dayOfWeek.value)
+        val snapshot = scheduleRepo.clearExceptionOnDate(date, lesson)
+        applyLocalSnapshotMutation(snapshot)
+    }
+
+    fun restoreCanceledException(exception: StudyException) {
+        val date = TimeUtils.parseDate(exception.date) ?: return
+        val lesson = StudyLesson(
+            weekday = date.dayOfWeek.value,
+            start = exception.start,
+            end = exception.end,
+            title = exception.title,
+            room = exception.room,
+            teacher = exception.teacher
+        )
+        val snapshot = scheduleRepo.clearExceptionOnDate(date, lesson)
+        applyLocalSnapshotMutation(snapshot)
+    }
+
+    private fun lessonFromEvent(event: ScheduleEvent, weekday: Int): StudyLesson = StudyLesson(
+        weekday = weekday,
+        start = EventFormat.hhmm(event.start),
+        end = EventFormat.hhmm(event.end),
+        title = event.title,
+        room = event.location.orEmpty(),
+        teacher = event.subtitle.orEmpty()
+    )
+
+    private fun applyLocalSnapshotMutation(snapshot: WidgetSnapshot) {
+        val now = currentNow(snapshot)
+        val banner = resolveSetupBannerText()
+        val semesterEnd = resolveSemesterEnd(snapshot)
+        _uiState.update { current ->
+            current.copy(
+                snapshot = snapshot,
+                projection = project(snapshot, current.mode, current.filter, now),
+                setupBannerText = banner,
+                isSemesterEnded = semesterEnd != null,
+                semesterEndDate = semesterEnd,
+                now = now,
+                selectedEventDetails = null
+            )
+        }
+        scope.launch {
+            runCatching { widgetPublisher.publish() }
+            runCatching { onLocalScheduleChanged(snapshot) }
         }
     }
 
@@ -359,7 +474,8 @@ class ScheduleViewModel(
         masterSharePercent = settings.masterSharePercent,
         currencySymbol = scheduleRepo.currencySymbol(),
         attendanceByCourse = loadAttendanceByCourse(),
-        now = now
+        now = now,
+        studySchedule = runCatching { scheduleRepo.studySchedule() }.getOrNull()
     )
 
     private fun loadAttendanceByCourse(): Map<String, CourseAttendance> =
@@ -413,6 +529,7 @@ class ScheduleViewModel(
         } else {
             rawTitle
         }
+        val dateIso = event.start.take(10)
         return EventDetailsUiState.Study(
             event = event,
             dateLabel = dateLabel,
@@ -424,7 +541,10 @@ class ScheduleViewModel(
             attendance = attendance,
             attendanceSummaryText = attendance?.formatSummary(),
             attendanceRisk = attendance?.riskLevel(),
-            matchedGradeCourse = matchedGradeCourse
+            matchedGradeCourse = matchedGradeCourse,
+            dateIso = dateIso,
+            isModified = isStudyEventModified(event),
+            isHoliday = isStudyHoliday(dateIso)
         )
     }
 
@@ -524,6 +644,9 @@ class ScheduleViewModel(
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
                     onSnapshotRefreshed = { snapshot ->
                         coordinator.onManualSnapshotRefreshed(snapshot)
+                    },
+                    onLocalScheduleChanged = { snapshot ->
+                        coordinator.onLocalScheduleEdited(snapshot)
                     }
                 ) as T
             }

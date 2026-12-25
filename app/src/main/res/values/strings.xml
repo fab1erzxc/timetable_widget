@@ -115,6 +115,25 @@
     <string name="event_details_no_dialer">Нет приложения для звонков</string>
     <string name="event_details_open_calculator">Открыть калькулятор Развесовки</string>
     <string name="event_details_edit_exam">Редактировать экзамен</string>
+    <string name="event_details_study_actions_label">Правки на эту дату</string>
+    <string name="event_details_cancel_lesson">Отменить на эту дату</string>
+    <string name="event_details_override_lesson">Изменить время / Аудиторию</string>
+    <string name="event_details_make_holiday">Сделать день выходным</string>
+    <string name="event_details_remove_holiday">Убрать выходной</string>
+    <string name="event_details_restore_lesson">Вернуть как в расписании</string>
+    <string name="study_override_dialog_title">Изменить занятие</string>
+    <string name="study_override_hint_start">Начало (ЧЧ:ММ)</string>
+    <string name="study_override_hint_end">Конец (ЧЧ:ММ)</string>
+    <string name="study_override_hint_room">Аудитория</string>
+    <string name="study_override_invalid_time">Укажите время в формате ЧЧ:ММ (конец позже начала)</string>
+    <string name="study_day_holiday_banner">Выходной день · занятия скрыты</string>
+    <string name="study_day_canceled_lesson">Отменено: %1$s</string>
+    <string name="study_day_restore_action">Вернуть</string>
+    <string name="study_action_canceled_toast">Занятие отменено на эту дату</string>
+    <string name="study_action_overridden_toast">Занятие изменено на эту дату</string>
+    <string name="study_action_holiday_added_toast">День отмечен как выходной</string>
+    <string name="study_action_holiday_removed_toast">Выходной снят</string>
+    <string name="study_action_restored_toast">Занятие возвращено как в расписании</string>
 
     <string name="section_sonline">Sonline Pro</string>
     <string name="not_connected">Не подключено</string>
