@@ -81,41 +81,47 @@
         android:layout_height="1dp"
         android:background="@color/stroke" />
 
-    <ScrollView
-        android:id="@+id/mainScroll"
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/swipeRefresh"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:fillViewport="true">
+        android:layout_weight="1">
 
-        <FrameLayout
+        <ScrollView
+            android:id="@+id/mainScroll"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="14dp"
-            android:paddingBottom="28dp">
+            android:layout_height="match_parent"
+            android:fillViewport="true">
 
-            <!-- TAB 1: Schedule -->
-            <include
-                android:id="@+id/schedulePage"
-                layout="@layout/screen_schedule" />
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="20dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="28dp">
 
-            <!-- TAB 2: Grades -->
-            <include
-                android:id="@+id/gradesPage"
-                layout="@layout/screen_grades" />
+                <!-- TAB 1: Schedule -->
+                <include
+                    android:id="@+id/schedulePage"
+                    layout="@layout/screen_schedule" />
 
-            <!-- TAB 3: Income -->
-            <include
-                android:id="@+id/incomePage"
-                layout="@layout/screen_income" />
+                <!-- TAB 2: Grades -->
+                <include
+                    android:id="@+id/gradesPage"
+                    layout="@layout/screen_grades" />
 
-            <!-- TAB 4: Settings -->
-            <include
-                android:id="@+id/settingsPage"
-                layout="@layout/screen_settings" />
-        </FrameLayout>
-    </ScrollView>
+                <!-- TAB 3: Income -->
+                <include
+                    android:id="@+id/incomePage"
+                    layout="@layout/screen_income" />
+
+                <!-- TAB 4: Settings -->
+                <include
+                    android:id="@+id/settingsPage"
+                    layout="@layout/screen_settings" />
+            </FrameLayout>
+        </ScrollView>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <View
         android:layout_width="match_parent"
