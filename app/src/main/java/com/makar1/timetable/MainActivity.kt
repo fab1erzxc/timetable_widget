@@ -134,6 +134,13 @@ class MainActivity : AppCompatActivity() {
             onFilterSelected = scheduleViewModel::selectFilter,
             onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings },
             onEventClicked = scheduleViewModel::openEventDetails,
+            isStudyEventModified = scheduleViewModel::isStudyEventModified,
+            isStudyHoliday = scheduleViewModel::isStudyHoliday,
+            onCancelStudyEvent = scheduleViewModel::cancelStudyEvent,
+            onOverrideStudyEvent = scheduleViewModel::overrideStudyEvent,
+            onToggleStudyHoliday = scheduleViewModel::toggleStudyHoliday,
+            onRestoreStudyEvent = scheduleViewModel::restoreStudyEvent,
+            onRestoreCanceledException = scheduleViewModel::restoreCanceledException,
             detailsCallbacks = EventDetailsCallbacks(
                 onDismissed = scheduleViewModel::closeEventDetails,
                 onOpenCourseCalculator = { course ->
@@ -143,7 +150,11 @@ class MainActivity : AppCompatActivity() {
                 onEditManualExam = { exam ->
                     scheduleViewModel.closeEventDetails()
                     settingsScreen.openEditExamDialog(exam)
-                }
+                },
+                onCancelStudyEvent = scheduleViewModel::cancelStudyEvent,
+                onOverrideStudyEvent = scheduleViewModel::overrideStudyEvent,
+                onToggleStudyHoliday = scheduleViewModel::toggleStudyHoliday,
+                onRestoreStudyEvent = scheduleViewModel::restoreStudyEvent
             ),
             scrollHost = binding.mainScroll
         )

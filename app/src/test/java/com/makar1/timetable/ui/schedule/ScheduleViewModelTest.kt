@@ -1298,4 +1298,185 @@ class ScheduleViewModelTest {
         assertNull(importedDetails.room)
         assertNull(importedDetails.editableExam)
     }
+
+    @Test
+    fun `cancelStudyEvent and restoreCanceledException rebuild snapshot, publish widget, and trigger alarm reschedule`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday (weekday = 3)
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "08:30", end = "10:00", title = "CS101 Intro", room = "A-101"),
+                    StudyLesson(weekday = 3, start = "11:00", end = "12:30", title = "MATH201 Algebra", room = "B-202")
+                )
+            )
+        )
+        val store = InMemorySnapshotStore()
+        val repo = ScheduleRepository(study, FakeWorkSource(), store) { today }
+        var widgetPublishes = 0
+        val rescheduledSnapshots = mutableListOf<WidgetSnapshot>()
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            widgetPublisher = WidgetPublisher { widgetPublishes++ },
+            onLocalScheduleChanged = { snapshot -> rescheduledSnapshots += snapshot },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val csEvent = vm.uiState.value.projection.sections[0].events.first { it.title == "CS101 Intro" }
+        vm.openEventDetails(csEvent)
+        assertFalse((vm.uiState.value.selectedEventDetails as EventDetailsUiState.Study).isModified)
+
+        vm.cancelStudyEvent(csEvent)
+
+        assertNull(vm.uiState.value.selectedEventDetails)
+        assertEquals(listOf("MATH201 Algebra"), vm.uiState.value.projection.sections[0].events.map { it.title })
+        assertEquals(1, vm.uiState.value.projection.sections[0].canceledStudyLessons.size)
+        assertEquals("08:30", vm.uiState.value.projection.sections[0].canceledStudyLessons[0].start)
+        assertEquals(1, widgetPublishes)
+        assertEquals(1, rescheduledSnapshots.size)
+        assertEquals(listOf("MATH201 Algebra"), rescheduledSnapshots[0].events.map { it.title })
+        assertEquals(listOf("MATH201 Algebra"), repo.snapshot().events.map { it.title })
+
+        val canceledException = vm.uiState.value.projection.sections[0].canceledStudyLessons[0]
+        vm.restoreCanceledException(canceledException)
+
+        assertEquals(
+            listOf("CS101 Intro", "MATH201 Algebra"),
+            vm.uiState.value.projection.sections[0].events.map { it.title }
+        )
+        assertTrue(vm.uiState.value.projection.sections[0].canceledStudyLessons.isEmpty())
+        assertEquals(2, widgetPublishes)
+        assertEquals(2, rescheduledSnapshots.size)
+    }
+
+    @Test
+    fun `overrideStudyEvent moves lesson, flags isModified in details, and restoreStudyEvent reverts it`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "09:00", end = "10:30", title = "CS101 Intro", room = "A-101")
+                )
+            )
+        )
+        val repo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today }
+        var widgetPublishes = 0
+        var alarmReschedules = 0
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            widgetPublisher = WidgetPublisher { widgetPublishes++ },
+            onLocalScheduleChanged = { alarmReschedules++ },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val original = vm.uiState.value.projection.sections[0].events.single()
+        val ok = vm.overrideStudyEvent(original, newStart = "12:00", newEnd = "13:30", newRoom = "C-303")
+        assertTrue(ok)
+        assertEquals(1, widgetPublishes)
+        assertEquals(1, alarmReschedules)
+
+        val moved = vm.uiState.value.projection.sections[0].events.single()
+        assertEquals("${today}T12:00", moved.start)
+        assertEquals("${today}T13:30", moved.end)
+        assertEquals("C-303", moved.location)
+        assertTrue(vm.uiState.value.projection.sections[0].canceledStudyLessons.isEmpty())
+
+        vm.openEventDetails(moved)
+        val details = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Study
+        assertTrue(details.isModified)
+
+        vm.restoreStudyEvent(moved)
+        val restored = vm.uiState.value.projection.sections[0].events.single()
+        assertEquals("${today}T09:00", restored.start)
+        assertEquals("${today}T10:30", restored.end)
+        assertEquals("A-101", restored.location)
+        assertEquals(2, widgetPublishes)
+        assertEquals(2, alarmReschedules)
+    }
+
+    @Test
+    fun `toggleStudyHoliday hides study lessons while preserving work events and toggles back cleanly`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "09:00", end = "10:30", title = "CS101 Intro")
+                )
+            )
+        )
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                week = listOf(
+                    com.makar1.timetable.data.DayEvents(
+                        date = today.toString(),
+                        events = listOf(
+                            ScheduleEvent(
+                                id = "w1",
+                                kind = ScheduleEvent.KIND_WORK,
+                                title = "Стрижка",
+                                start = "${today}T14:00",
+                                end = "${today}T15:00"
+                            )
+                        )
+                    )
+                )
+            )
+        )
+        val repo = ScheduleRepository(study, FakeWorkSource(), store) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        vm.toggleStudyHoliday(today.toString())
+        assertTrue(vm.uiState.value.projection.sections[0].isStudyHoliday)
+        assertEquals(listOf("Стрижка"), vm.uiState.value.projection.sections[0].events.map { it.title })
+
+        vm.toggleStudyHoliday(today.toString())
+        assertFalse(vm.uiState.value.projection.sections[0].isStudyHoliday)
+        assertEquals(listOf("CS101 Intro", "Стрижка"), vm.uiState.value.projection.sections[0].events.map { it.title })
+    }
+
+    @Test
+    fun `overrideStudyEvent rejects invalid time input without modifying schedule`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "09:00", end = "10:30", title = "CS101 Intro", room = "A-101")
+                )
+            )
+        )
+        val repo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val original = vm.uiState.value.projection.sections[0].events.single()
+        assertFalse(vm.overrideStudyEvent(original, newStart = "bad", newEnd = "11:00", newRoom = "B-202"))
+        assertFalse(vm.overrideStudyEvent(original, newStart = "11:00", newEnd = "10:00", newRoom = "B-202"))
+        assertTrue(study.schedule.exceptions.isEmpty())
+        assertEquals("${today}T09:00", vm.uiState.value.projection.sections[0].events.single().start)
+    }
 }

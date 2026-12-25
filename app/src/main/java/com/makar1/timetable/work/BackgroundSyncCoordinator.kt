@@ -65,6 +65,14 @@ class BackgroundSyncCoordinator(
     }
 
     /**
+     * Re-arms alarms (including evening bedtime preview) after a local study schedule edit
+     * (exception or holiday) without triggering a network request.
+     */
+    suspend fun onLocalScheduleEdited(snapshot: WidgetSnapshot) {
+        runStepSafely { rescheduleAlarms(snapshot) }
+    }
+
+    /**
      * Handles midnight rollovers and system time/date/timezone/boot broadcasts.
      * Re-arms alarms and publishes the local widget offline before enqueuing network work.
      */
