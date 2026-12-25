@@ -50,6 +50,9 @@ class ScheduleRepository(
         encodeDefaults = true
     }
 
+    @Volatile
+    private var lastLoadedStudySchedule: StudySchedule? = null
+
     fun snapshot(): WidgetSnapshot {
         val raw = snapshotStore.snapshotJson
         if (raw.isBlank()) return WidgetSnapshot()
@@ -59,7 +62,7 @@ class ScheduleRepository(
 
     /** Snapshot for the widget: always rebuilds study events and exams from local storage. */
     fun snapshotForToday(): WidgetSnapshot {
-        val schedule = studySource.load()
+        val schedule = studySource.load().also { lastLoadedStudySchedule = it }
         val exams = examSource.load()
         val zone = TimeUtils.zone(schedule.timezone)
         val today = todayProvider(zone)
@@ -86,7 +89,7 @@ class ScheduleRepository(
         )
     }
 
-    fun studySchedule(): StudySchedule = studySource.load()
+    fun studySchedule(): StudySchedule = lastLoadedStudySchedule ?: studySource.load()
 
     fun studyEvents(date: LocalDate): List<ScheduleEvent> =
         com.makar1.timetable.data.studyEvents(date, studySource.load(), examSource.load())
@@ -134,7 +137,7 @@ class ScheduleRepository(
 
     suspend fun refresh(): WidgetSnapshot = refreshMutex.withLock {
         val previous = snapshot()
-        val schedule = studySource.load()
+        val schedule = studySource.load().also { lastLoadedStudySchedule = it }
         val exams = examSource.load()
         val zone = TimeUtils.zone(schedule.timezone)
         val today = todayProvider(zone)

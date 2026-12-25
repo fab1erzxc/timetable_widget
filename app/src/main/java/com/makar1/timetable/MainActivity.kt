@@ -204,22 +204,16 @@ class MainActivity : AppCompatActivity() {
         val initialTab = MainTab.fromName(
             savedInstanceState?.getString(KEY_SELECTED_TAB) ?: intent?.getStringExtra(EXTRA_OPEN_TAB)
         )
+        binding.swipeRefresh.setColorSchemeColors(
+            ContextCompat.getColor(this, R.color.study),
+            ContextCompat.getColor(this, R.color.work)
+        )
+        binding.swipeRefresh.setProgressBackgroundColorSchemeColor(
+            ContextCompat.getColor(this, R.color.card)
+        )
+        binding.swipeRefresh.setOnRefreshListener { triggerRefreshForCurrentTab() }
         setupTabs(initialTab)
-        binding.refreshButton.setOnClickListener {
-            headerErrorOverride = null
-            when (currentTab) {
-                MainTab.GRADES -> gradesViewModel.refresh()
-                MainTab.INCOME -> {
-                    incomeViewModel.refresh()
-                    gradesViewModel.refreshSilently()
-                }
-                else -> {
-                    scheduleViewModel.refresh()
-                    incomeViewModel.refresh()
-                    gradesViewModel.refreshSilently()
-                }
-            }
-        }
+        binding.refreshButton.setOnClickListener { triggerRefreshForCurrentTab() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -266,6 +260,9 @@ class MainActivity : AppCompatActivity() {
         incomeViewModel.reload()
         updateNotificationBanner()
         scheduleViewModel.reload(publishWidget = true)
+        if (scheduleViewModel.autoSyncIfStale()) {
+            gradesViewModel.refreshSilently()
+        }
     }
 
     override fun onDestroy() {
@@ -303,7 +300,42 @@ class MainActivity : AppCompatActivity() {
         } else if (tab == MainTab.INCOME) {
             incomeViewModel.refreshIfNeeded()
         }
+        updateSwipeRefreshState()
         renderTopBar()
+    }
+
+    private fun triggerRefreshForCurrentTab() {
+        headerErrorOverride = null
+        when (currentTab) {
+            MainTab.GRADES -> gradesViewModel.refresh()
+            MainTab.INCOME -> {
+                incomeViewModel.refresh()
+                gradesViewModel.refreshSilently()
+            }
+            MainTab.SCHEDULE,
+            MainTab.SETTINGS -> {
+                scheduleViewModel.refresh()
+                incomeViewModel.refresh()
+                gradesViewModel.refreshSilently()
+            }
+        }
+        updateSwipeRefreshState()
+    }
+
+    private fun updateSwipeRefreshState() {
+        val enabled = currentTab != MainTab.SETTINGS
+        if (binding.swipeRefresh.isEnabled != enabled) {
+            binding.swipeRefresh.isEnabled = enabled
+        }
+        val refreshing = when (currentTab) {
+            MainTab.SCHEDULE -> scheduleViewModel.uiState.value.isRefreshing
+            MainTab.GRADES -> gradesViewModel.uiState.value.isLoading
+            MainTab.INCOME -> incomeViewModel.uiState.value.isLoading
+            MainTab.SETTINGS -> false
+        }
+        if (binding.swipeRefresh.isRefreshing != refreshing) {
+            binding.swipeRefresh.isRefreshing = refreshing
+        }
     }
 
     private fun onScheduleState(state: ScheduleUiState) {
@@ -317,6 +349,7 @@ class MainActivity : AppCompatActivity() {
 
         scheduleScreen.render(state)
         settingsScreen.render(settingsViewModel.uiState.value, state.isRefreshing)
+        updateSwipeRefreshState()
         renderTopBar()
     }
 
@@ -326,6 +359,7 @@ class MainActivity : AppCompatActivity() {
         }
         gradesScreen.render(state)
         updateNotificationBanner(state.hasCredentials)
+        updateSwipeRefreshState()
         renderTopBar()
     }
 
@@ -334,6 +368,7 @@ class MainActivity : AppCompatActivity() {
             headerErrorOverride = null
         }
         incomeScreen.render(state)
+        updateSwipeRefreshState()
         renderTopBar()
     }
 

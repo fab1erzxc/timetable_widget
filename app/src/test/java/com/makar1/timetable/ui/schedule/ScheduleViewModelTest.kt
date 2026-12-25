@@ -631,4 +631,363 @@ class ScheduleViewModelTest {
         assertTrue(vm.uiState.value.projection.activeProgressByEventId.isEmpty())
         assertEquals(secondEventId, vm.uiState.value.projection.autoScrollTargetEventId)
     }
+
+    @Test
+    fun `autoSyncIfStale skips network fetch when last successful sync is within cooldown`() {
+        val today = LocalDate.of(2026, 12, 9)
+        var nowMillis = 1_700_000_000_000L
+        var fetchCalls = 0
+        val work = FakeWorkSource(loggedIn = true).apply {
+            fetchHandler = { _, _ ->
+                fetchCalls++
+                WorkFetchResult.Success(emptyMap())
+            }
+        }
+        val fiveMinutesAgo = nowMillis - 5 * 60 * 1000L
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                updatedAt = fiveMinutesAgo,
+                lastSuccessfulSync = fiveMinutesAgo,
+                sonlineOk = true
+            )
+        )
+        val repo = ScheduleRepository(
+            studySource = FakeStudySource(),
+            workSource = work,
+            snapshotStore = store,
+            clockMillis = { nowMillis },
+            todayProvider = { today }
+        )
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            clockMillis = { nowMillis },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val triggered = vm.autoSyncIfStale()
+
+        assertFalse(triggered)
+        assertEquals(0, fetchCalls)
+        assertFalse(vm.uiState.value.isRefreshing)
+    }
+
+    @Test
+    fun `autoSyncIfStale silently refreshes stale cache past cooldown without setting isRefreshing`() {
+        val today = LocalDate.of(2026, 12, 9)
+        var nowMillis = 1_700_000_000_000L
+        val gate = CompletableDeferred<WorkFetchResult>()
+        var fetchCalls = 0
+        val work = FakeWorkSource(loggedIn = true).apply {
+            fetchHandler = { _, _ ->
+                fetchCalls++
+                gate.await()
+            }
+        }
+        val twentyMinutesAgo = nowMillis - 20 * 60 * 1000L
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                updatedAt = twentyMinutesAgo,
+                lastSuccessfulSync = twentyMinutesAgo,
+                sonlineOk = true
+            )
+        )
+        val repo = ScheduleRepository(
+            studySource = FakeStudySource(),
+            workSource = work,
+            snapshotStore = store,
+            clockMillis = { nowMillis },
+            todayProvider = { today }
+        )
+        var publishCalls = 0
+        var hookSnapshot: WidgetSnapshot? = null
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            widgetPublisher = WidgetPublisher { publishCalls++ },
+            onSnapshotRefreshed = { hookSnapshot = it },
+            clockMillis = { nowMillis },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val triggered = vm.autoSyncIfStale()
+        assertTrue(triggered)
+        assertEquals(1, fetchCalls)
+        assertFalse(vm.uiState.value.isRefreshing)
+        // Second call while in flight must not start a duplicate fetch.
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(1, fetchCalls)
+
+        gate.complete(
+            WorkFetchResult.Success(
+                mapOf(
+                    today to listOf(
+                        ScheduleEvent(
+                            id = "w-auto",
+                            kind = ScheduleEvent.KIND_WORK,
+                            title = "Тихое обновление",
+                            start = "${today}T16:00",
+                            end = "${today}T17:00"
+                        )
+                    )
+                )
+            )
+        )
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals(listOf("Тихое обновление"), vm.uiState.value.projection.sections[0].events.map { it.title })
+        assertEquals(1, publishCalls)
+        assertEquals(vm.uiState.value.snapshot, hookSnapshot)
+
+        // Immediately after a successful auto-sync, cache is fresh within cooldown.
+        nowMillis += 2 * 60 * 1000L
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(1, fetchCalls)
+    }
+
+    @Test
+    fun `autoSyncIfStale pauses retries after offline failure until cooldown expires and emits no error event`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 9)
+        var nowMillis = 1_700_000_000_000L
+        var fetchCalls = 0
+        val work = FakeWorkSource(loggedIn = true).apply {
+            fetchHandler = { _, _ ->
+                fetchCalls++
+                WorkFetchResult.Failure("Sonline: нет сети")
+            }
+        }
+        val thirtyMinutesAgo = nowMillis - 30 * 60 * 1000L
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                week = listOf(
+                    com.makar1.timetable.data.DayEvents(
+                        date = today.toString(),
+                        events = listOf(
+                            ScheduleEvent(
+                                id = "w-cached",
+                                kind = ScheduleEvent.KIND_WORK,
+                                title = "Кэшированная запись",
+                                start = "${today}T14:00",
+                                end = "${today}T15:00"
+                            )
+                        )
+                    )
+                ),
+                updatedAt = thirtyMinutesAgo,
+                lastSuccessfulSync = thirtyMinutesAgo,
+                sonlineOk = true
+            )
+        )
+        val repo = ScheduleRepository(
+            studySource = FakeStudySource(),
+            workSource = work,
+            snapshotStore = store,
+            clockMillis = { nowMillis },
+            todayProvider = { today }
+        )
+        val scope = testScope()
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            clockMillis = { nowMillis },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        val events = mutableListOf<ScheduleUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) {
+            vm.events.collect { events += it }
+        }
+
+        // First attempt runs and fails offline.
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(1, fetchCalls)
+        assertTrue(events.isEmpty())
+        assertTrue(vm.uiState.value.snapshot.sonlineOk)
+        assertEquals(listOf("Кэшированная запись"), vm.uiState.value.projection.sections[0].events.map { it.title })
+
+        // Repeated onResume within cooldown must NOT retry.
+        nowMillis += 5 * 60 * 1000L
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(1, fetchCalls)
+
+        // Once cooldown elapses, auto-sync retries and succeeds when network returns.
+        work.fetchHandler = { _, _ ->
+            fetchCalls++
+            WorkFetchResult.Success(
+                mapOf(
+                    today to listOf(
+                        ScheduleEvent(
+                            id = "w-fresh",
+                            kind = ScheduleEvent.KIND_WORK,
+                            title = "Свежая запись",
+                            start = "${today}T15:00",
+                            end = "${today}T16:00"
+                        )
+                    )
+                )
+            )
+        }
+        nowMillis += ScheduleViewModel.AUTO_SYNC_COOLDOWN_MS
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(2, fetchCalls)
+        assertEquals(listOf("Свежая запись"), vm.uiState.value.projection.sections[0].events.map { it.title })
+        assertTrue(events.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun `autoSyncIfStale swallows repository exception silently and respects cooldown before retrying`() = runBlocking {
+        val today = LocalDate.of(2026, 12, 9)
+        var nowMillis = 1_700_000_000_000L
+        var loadCalls = 0
+        val study = object : StudySource by FakeStudySource() {
+            var failOnLoad = false
+            override fun load(): StudySchedule {
+                loadCalls++
+                if (failOnLoad) error("IO error")
+                return StudySchedule()
+            }
+        }
+        val repo = ScheduleRepository(
+            studySource = study,
+            workSource = FakeWorkSource(loggedIn = true),
+            snapshotStore = InMemorySnapshotStore(),
+            clockMillis = { nowMillis },
+            todayProvider = { today }
+        )
+        val scope = testScope()
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            clockMillis = { nowMillis },
+            coroutineScope = scope,
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        val events = mutableListOf<ScheduleUiEvent>()
+        val collector = scope.launch(Dispatchers.Unconfined) {
+            vm.events.collect { events += it }
+        }
+
+        val initialLoads = loadCalls
+        study.failOnLoad = true
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(initialLoads + 1, loadCalls)
+        assertTrue(events.isEmpty())
+
+        // Still inside cooldown: must not retry.
+        nowMillis += ScheduleViewModel.AUTO_SYNC_COOLDOWN_MS - 1_000L
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(initialLoads + 1, loadCalls)
+
+        // At cooldown boundary: retries.
+        nowMillis += 1_000L
+        study.failOnLoad = false
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(initialLoads + 2, loadCalls)
+        assertTrue(events.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun `autoSyncIfStale skips when logged out or manual refresh is in flight and manual refresh overrides cooldown`() {
+        val today = LocalDate.of(2026, 12, 9)
+        var nowMillis = 1_700_000_000_000L
+        var fetchCalls = 0
+        val gate = CompletableDeferred<WorkFetchResult>()
+        val work = FakeWorkSource(loggedIn = false).apply {
+            fetchHandler = { _, _ ->
+                fetchCalls++
+                gate.await()
+            }
+        }
+        val repo = ScheduleRepository(
+            studySource = FakeStudySource(),
+            workSource = work,
+            snapshotStore = InMemorySnapshotStore(),
+            clockMillis = { nowMillis },
+            todayProvider = { today }
+        )
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            clockMillis = { nowMillis },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Logged out -> skip.
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(0, fetchCalls)
+
+        // Logged in, manual refresh in flight -> autoSyncIfStale skips.
+        work.loggedIn = true
+        vm.refresh()
+        assertEquals(1, fetchCalls)
+        assertTrue(vm.uiState.value.isRefreshing)
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(1, fetchCalls)
+
+        gate.complete(WorkFetchResult.Success(emptyMap()))
+        assertFalse(vm.uiState.value.isRefreshing)
+
+        // Even right after a successful sync (inside cooldown), manual refresh still runs.
+        work.fetchHandler = { _, _ ->
+            fetchCalls++
+            WorkFetchResult.Success(emptyMap())
+        }
+        vm.refresh()
+        assertEquals(2, fetchCalls)
+    }
+
+    @Test
+    fun `autoSyncIfStale respects recent failed snapshot updatedAt across ViewModel recreation`() {
+        val today = LocalDate.of(2026, 12, 9)
+        var nowMillis = 1_700_000_000_000L
+        var fetchCalls = 0
+        val work = FakeWorkSource(loggedIn = true).apply {
+            fetchHandler = { _, _ ->
+                fetchCalls++
+                WorkFetchResult.Success(emptyMap())
+            }
+        }
+        val thirtyMinutesAgo = nowMillis - 30 * 60 * 1000L
+        val threeMinutesAgo = nowMillis - 3 * 60 * 1000L
+        // Simulates a process restart 3 minutes after a failed offline sync attempt.
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                updatedAt = threeMinutesAgo,
+                lastSuccessfulSync = thirtyMinutesAgo,
+                sonlineOk = false,
+                message = "Sonline: нет сети"
+            )
+        )
+        val repo = ScheduleRepository(
+            studySource = FakeStudySource(),
+            workSource = work,
+            snapshotStore = store,
+            clockMillis = { nowMillis },
+            todayProvider = { today }
+        )
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            clockMillis = { nowMillis },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(0, fetchCalls)
+
+        // After remaining cooldown passes (12+ minutes), auto-sync runs.
+        nowMillis += 12 * 60 * 1000L
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(1, fetchCalls)
+    }
 }
