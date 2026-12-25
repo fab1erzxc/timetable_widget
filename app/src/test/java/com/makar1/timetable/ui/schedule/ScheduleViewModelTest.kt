@@ -40,6 +40,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 class ScheduleViewModelTest {
 
@@ -622,6 +623,93 @@ class ScheduleViewModelTest {
             AttendanceRiskBadge(AttendanceRisk.ALERT, "37% · Absent"),
             vm.uiState.value.projection.sections[0].attendanceBadgeFor(updatedSection.events[0])
         )
+    }
+
+    @Test
+    fun `isSemesterEnded is true only when today is after semesterEnd and regular lessons exist`() {
+        val semesterEnd = LocalDate.of(2026, 6, 15)
+        var currentDay = semesterEnd
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-02-15",
+                semesterEnd = "2026-06-15",
+                lessons = listOf(StudyLesson(weekday = 1, start = "09:00", end = "10:30", title = "CS101"))
+            )
+        )
+        val repo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { currentDay }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // On the exact last day of semester -> not ended yet
+        assertFalse(vm.uiState.value.isSemesterEnded)
+        assertNull(vm.uiState.value.semesterEndDate)
+
+        // Next day (today > semesterEnd) -> ended!
+        currentDay = semesterEnd.plusDays(1)
+        vm.reload()
+        assertTrue(vm.uiState.value.isSemesterEnded)
+        assertEquals("2026-06-15", vm.uiState.value.semesterEndDate)
+
+        // If regular lessons are empty -> banner stays hidden
+        study.schedule = study.schedule.copy(lessons = emptyList())
+        vm.reload()
+        assertFalse(vm.uiState.value.isSemesterEnded)
+        assertNull(vm.uiState.value.semesterEndDate)
+
+        // If semesterEnd is blank -> banner stays hidden
+        study.schedule = study.schedule.copy(
+            lessons = listOf(StudyLesson(weekday = 1, start = "09:00", end = "10:30", title = "CS101")),
+            semesterEnd = ""
+        )
+        vm.reload()
+        assertFalse(vm.uiState.value.isSemesterEnded)
+        assertNull(vm.uiState.value.semesterEndDate)
+    }
+
+    @Test
+    fun `tick updates active event progress and autoScrollTargetEventId as time advances`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday
+        var currentNow = LocalDateTime.of(2026, 12, 9, 9, 0)
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "09:00", end = "10:00", title = "CS101"),
+                    StudyLesson(weekday = 3, start = "11:00", end = "12:00", title = "MATH201")
+                )
+            )
+        )
+        val repo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined,
+            nowProvider = { currentNow }
+        )
+
+        val firstEventId = vm.uiState.value.projection.sections[0].events[0].id
+        val secondEventId = vm.uiState.value.projection.sections[0].events[1].id
+
+        assertEquals(mapOf(firstEventId to 0), vm.uiState.value.projection.activeProgressByEventId)
+        assertEquals(firstEventId, vm.uiState.value.projection.autoScrollTargetEventId)
+
+        currentNow = LocalDateTime.of(2026, 12, 9, 9, 30)
+        vm.tick()
+        assertEquals(mapOf(firstEventId to 50), vm.uiState.value.projection.activeProgressByEventId)
+        assertEquals(currentNow, vm.uiState.value.now)
+
+        currentNow = LocalDateTime.of(2026, 12, 9, 10, 15)
+        vm.tick()
+        assertTrue(vm.uiState.value.projection.activeProgressByEventId.isEmpty())
+        assertEquals(secondEventId, vm.uiState.value.projection.autoScrollTargetEventId)
     }
 
     @Test

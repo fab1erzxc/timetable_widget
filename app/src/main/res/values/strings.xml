@@ -93,6 +93,8 @@
     <string name="filter_work">Работа</string>
     <string name="mode_today">День</string>
     <string name="mode_week">Неделя</string>
+    <string name="semester_ended_title">Семестр закончился</string>
+    <string name="semester_ended_subtitle">Регулярные занятия завершились %1$s. Обновите даты семестра в настройках.</string>
 
     <string name="event_details_kind_work">Запись</string>
     <string name="event_details_kind_study">Занятие</string>

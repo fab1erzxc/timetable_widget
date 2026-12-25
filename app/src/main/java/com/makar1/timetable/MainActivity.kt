@@ -39,6 +39,7 @@ import com.makar1.timetable.ui.settings.SettingsUiEvent
 import com.makar1.timetable.ui.settings.SettingsUiState
 import com.makar1.timetable.ui.settings.SettingsViewModel
 import com.makar1.timetable.util.EventFormat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -143,7 +144,8 @@ class MainActivity : AppCompatActivity() {
                     scheduleViewModel.closeEventDetails()
                     settingsScreen.openEditExamDialog(exam)
                 }
-            )
+            ),
+            scrollHost = binding.mainScroll
         )
         gradesScreen = GradesScreen(
             binding = binding.gradesPage,
@@ -234,6 +236,16 @@ class MainActivity : AppCompatActivity() {
                 launch { incomeViewModel.uiState.collect(::onIncomeState) }
                 launch { settingsViewModel.uiState.collect(::onSettingsState) }
                 launch { settingsViewModel.events.collect(::onSettingsEvent) }
+                launch {
+                    while (true) {
+                        val nowMs = System.currentTimeMillis()
+                        val delayMs = (60_000L - (nowMs % 60_000L)).coerceAtLeast(1_000L)
+                        delay(delayMs)
+                        if (currentTab == MainTab.SCHEDULE) {
+                            scheduleViewModel.tick()
+                        }
+                    }
+                }
             }
         }
     }
