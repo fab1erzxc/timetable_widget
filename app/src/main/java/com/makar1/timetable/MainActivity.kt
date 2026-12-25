@@ -279,7 +279,9 @@ class MainActivity : AppCompatActivity() {
         gradesScreen.setVisible(tab == MainTab.GRADES)
         incomeScreen.setVisible(tab == MainTab.INCOME)
         settingsScreen.setVisible(tab == MainTab.SETTINGS)
-        if (tab == MainTab.GRADES) {
+        if (tab == MainTab.SCHEDULE) {
+            scheduleViewModel.reload()
+        } else if (tab == MainTab.GRADES) {
             gradesViewModel.refreshIfNeeded()
             maybeRequestNotificationPermission()
             updateNotificationBanner()

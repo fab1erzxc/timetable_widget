@@ -2,12 +2,15 @@ package com.makar1.timetable.data
 
 import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.util.TimeUtils
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SonlineApiTest {
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     @Test
     fun `normalizeHhmm pads single-digit hours and strips seconds`() {
@@ -98,5 +101,83 @@ class SonlineApiTest {
         assertEquals("₺", api.extractCurrencySymbol(withPlaceSymbol))
         assertEquals("$", api.extractCurrencySymbol(withCodeOnly))
         assertEquals("€", api.extractCurrencySymbol(""))
+    }
+
+    @Test
+    fun `buildSonlineEvent preserves fullComment without 50-char truncation and normalized clientPhone while keeping compact subtitle`() {
+        val longComment = "Первая строка комментария с важной заметкой для мастера\nВторая строка: попросил оставить длину сверху 4 см."
+        val event = buildSonlineEvent(
+            orderId = "456",
+            rawDate = "2026-12-05",
+            fallbackDate = "2026-12-05",
+            rawFrom = "14:00",
+            rawTo = "15:00",
+            status = 10,
+            statusText = "Подтверждена",
+            rawClientName = "Алексей",
+            rawPhone = "  +90 533   123-45-67  ",
+            serviceNames = listOf("Стрижка мужская"),
+            rawComment = "  $longComment  ",
+            rawPrice = "45.00",
+            employeeName = "Мастер",
+            staffName = "Мастер"
+        )
+
+        assertNotNull(event)
+        event!!
+        assertEquals(longComment, event.fullComment)
+        assertEquals("+90 533 123-45-67", event.clientPhone)
+        assertEquals(
+            longComment.replace("\n", " ").take(50),
+            event.subtitle
+        )
+    }
+
+    @Test
+    fun `buildSonlineEvent sets null fullComment and clientPhone when missing or non-numeric`() {
+        val event = buildSonlineEvent(
+            orderId = "457",
+            rawDate = "2026-12-05",
+            fallbackDate = "2026-12-05",
+            rawFrom = "15:00",
+            rawTo = "16:00",
+            status = 10,
+            statusText = null,
+            rawClientName = "Иван",
+            rawPhone = "---",
+            serviceNames = listOf("Борода"),
+            rawComment = "   ",
+            rawPrice = "20",
+            employeeName = null,
+            staffName = null
+        )
+
+        assertNotNull(event)
+        event!!
+        assertNull(event.fullComment)
+        assertNull(event.clientPhone)
+    }
+
+    @Test
+    fun `ScheduleEvent deserializes legacy snapshot JSON without fullComment and clientPhone`() {
+        val legacyJson = """
+            {
+              "id": "work-10-2026-12-05-14:00",
+              "kind": "WORK",
+              "title": "Стрижка",
+              "subtitle": "Короткий коммент",
+              "client": "Алексей",
+              "start": "2026-12-05T14:00",
+              "end": "2026-12-05T15:00",
+              "price": "40"
+            }
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<ScheduleEvent>(legacyJson)
+
+        assertEquals("work-10-2026-12-05-14:00", decoded.id)
+        assertEquals("Короткий коммент", decoded.subtitle)
+        assertNull(decoded.fullComment)
+        assertNull(decoded.clientPhone)
     }
 }

@@ -1,11 +1,17 @@
 package com.makar1.timetable
 
+import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceStatus
+import com.makar1.timetable.data.CourseAttendance
+import com.makar1.timetable.data.CourseGrades
+import com.makar1.timetable.data.CourseMatcher
 import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.widget.WidgetMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -217,5 +223,134 @@ class ScheduleProjectionTest {
             currencySymbol = "$"
         )
         assertEquals("1 занятие · 2 записи · +60 $", customShare.sections[0].countText)
+    }
+
+    @Test
+    fun `attaches attendance risk badges only for WARNING and ALERT study lessons via normalized code or title fallback`() {
+        val warningLesson = ScheduleEvent(
+            id = "s-warn",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "COMP101 Intro to Programming",
+            start = "2026-12-09T09:00",
+            end = "2026-12-09T10:30"
+        )
+        val bareCodeAlertLesson = ScheduleEvent(
+            id = "s-bare",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "elee 426",
+            start = "2026-12-09T11:00",
+            end = "2026-12-09T12:30"
+        )
+        val manualTitleFallbackLesson = ScheduleEvent(
+            id = "s-manual",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "  Linear   Algebra ",
+            start = "2026-12-09T13:00",
+            end = "2026-12-09T14:30"
+        )
+        val normalLesson = ScheduleEvent(
+            id = "s-normal",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "PHYS101 Physics",
+            start = "2026-12-09T15:00",
+            end = "2026-12-09T16:30"
+        )
+        val unmatchedLesson = ScheduleEvent(
+            id = "s-none",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "HIST101 History",
+            start = "2026-12-09T17:00",
+            end = "2026-12-09T18:00"
+        )
+        val examForAlertCourse = ScheduleEvent(
+            id = "e-alert",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "ELEE426 EMBEDDED SYSTEMS",
+            start = "2026-12-10T10:00",
+            end = "2026-12-10T12:00",
+            isExam = true
+        )
+        val work = workEvent("w1", "2026-12-09", start = "18:30")
+
+        val attendanceItems = listOf(
+            CourseAttendance("COMP 101", "Intro to Programming", 24, AttendanceStatus.PRESENT),
+            CourseAttendance("ELEE426", "Embedded Systems", 37, AttendanceStatus.ABSENT),
+            CourseAttendance("MATH201", "Linear Algebra", 30, AttendanceStatus.PRESENT),
+            CourseAttendance("PHYS101", "Physics", 12, AttendanceStatus.PRESENT)
+        )
+        val attendanceByCourse = CourseMatcher.indexAttendance(attendanceItems)
+
+        val snapshot = WidgetSnapshot(
+            date = "2026-12-09",
+            events = listOf(
+                warningLesson,
+                bareCodeAlertLesson,
+                manualTitleFallbackLesson,
+                normalLesson,
+                unmatchedLesson,
+                work
+            ),
+            tomorrow = listOf(examForAlertCourse)
+        )
+
+        val projection = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            attendanceByCourse = attendanceByCourse
+        )
+
+        val todaySection = projection.sections[0]
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.WARNING, "24%"),
+            todaySection.attendanceBadgeFor(warningLesson)
+        )
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.ALERT, "37% · Absent"),
+            todaySection.attendanceBadgeFor(bareCodeAlertLesson)
+        )
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.ALERT, "30%"),
+            todaySection.attendanceBadgeFor(manualTitleFallbackLesson)
+        )
+        assertNull(todaySection.attendanceBadgeFor(normalLesson))
+        assertNull(todaySection.attendanceBadgeFor(unmatchedLesson))
+        assertNull(todaySection.attendanceBadgeFor(work))
+
+        val tomorrowSection = projection.sections[1]
+        assertNull(tomorrowSection.attendanceBadgeFor(examForAlertCourse))
+    }
+
+    @Test
+    fun `CourseMatcher matches CourseGrades by normalized code including bare code and title fallback`() {
+        val courses = listOf(
+            CourseGrades(id = 1L, code = "COMP 101", title = "Intro to Programming"),
+            CourseGrades(id = 2L, code = "MATH201", title = "Linear Algebra")
+        )
+        val bareCodeEvent = ScheduleEvent(
+            id = "1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "COMP101",
+            start = "2026-12-09T09:00",
+            end = "2026-12-09T10:30"
+        )
+        val titleOnlyEvent = ScheduleEvent(
+            id = "2",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "linear   algebra",
+            start = "2026-12-09T11:00",
+            end = "2026-12-09T12:30"
+        )
+        val differentCodeSameTitle = ScheduleEvent(
+            id = "3",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "MATH999 Linear Algebra",
+            start = "2026-12-09T13:00",
+            end = "2026-12-09T14:30"
+        )
+
+        assertEquals(1L, CourseMatcher.matchGradeCourse(bareCodeEvent, courses)?.id)
+        assertEquals(2L, CourseMatcher.matchGradeCourse(titleOnlyEvent, courses)?.id)
+        assertNull(CourseMatcher.matchGradeCourse(differentCodeSameTitle, courses))
     }
 }

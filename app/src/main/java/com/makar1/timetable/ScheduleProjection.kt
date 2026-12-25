@@ -1,5 +1,9 @@
 package com.makar1.timetable
 
+import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceStatus
+import com.makar1.timetable.data.CourseAttendance
+import com.makar1.timetable.data.CourseMatcher
 import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.ScheduleEvent
@@ -10,11 +14,32 @@ import java.time.LocalDate
 
 enum class EventFilter { ALL, STUDY, WORK }
 
+data class AttendanceRiskBadge(
+    val risk: AttendanceRisk,
+    val label: String
+) {
+    companion object {
+        fun from(attendance: CourseAttendance): AttendanceRiskBadge? {
+            val risk = attendance.riskLevel()
+            if (risk == AttendanceRisk.NORMAL) return null
+            val label = if (attendance.status == AttendanceStatus.ABSENT) {
+                "${attendance.absenteeismPercent}% · Absent"
+            } else {
+                "${attendance.absenteeismPercent}%"
+            }
+            return AttendanceRiskBadge(risk = risk, label = label)
+        }
+    }
+}
+
 data class ScheduleDaySection(
     val title: String,
     val countText: String,
-    val events: List<ScheduleEvent>
-)
+    val events: List<ScheduleEvent>,
+    val attendanceBadges: Map<String, AttendanceRiskBadge> = emptyMap()
+) {
+    fun attendanceBadgeFor(event: ScheduleEvent): AttendanceRiskBadge? = attendanceBadges[event.id]
+}
 
 data class ScheduleProjection(
     val sections: List<ScheduleDaySection>,
@@ -29,7 +54,8 @@ fun projectSchedule(
     mode: WidgetMode,
     filter: EventFilter,
     masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
-    currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
+    currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL,
+    attendanceByCourse: Map<String, CourseAttendance> = emptyMap()
 ): ScheduleProjection {
     val days: List<DayEvents> = when (mode) {
         WidgetMode.TODAY -> {
@@ -64,10 +90,23 @@ fun projectSchedule(
         } else {
             baseCount
         }
+        val badges = if (attendanceByCourse.isEmpty()) {
+            emptyMap()
+        } else {
+            buildMap {
+                for (event in filtered) {
+                    if (!event.isStudy || event.isExam) continue
+                    val attendance = CourseMatcher.matchAttendance(event, attendanceByCourse) ?: continue
+                    val badge = AttendanceRiskBadge.from(attendance) ?: continue
+                    put(event.id, badge)
+                }
+            }
+        }
         ScheduleDaySection(
             title = formatDaySectionTitle(day.date, snapshot.date, mode, index),
             countText = countText,
-            events = filtered
+            events = filtered,
+            attendanceBadges = badges
         )
     }
 

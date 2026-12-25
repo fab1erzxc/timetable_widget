@@ -7,6 +7,11 @@ import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.EventFilter
 import com.makar1.timetable.ScheduleProjection
 import com.makar1.timetable.data.AppPrefs
+import com.makar1.timetable.data.AttendanceCacheStore
+import com.makar1.timetable.data.CourseAttendance
+import com.makar1.timetable.data.CourseMatcher
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
+import com.makar1.timetable.data.PrefsAttendanceCacheStore
 import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
@@ -53,6 +58,7 @@ data class ScheduleUiState(
 class ScheduleViewModel(
     private val scheduleRepo: ScheduleRepository,
     private val settings: SchedulePreferences,
+    private val attendanceCache: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val onSnapshotRefreshed: suspend (WidgetSnapshot) -> Unit = {},
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
@@ -220,8 +226,12 @@ class ScheduleViewModel(
         mode = mode,
         filter = filter,
         masterSharePercent = settings.masterSharePercent,
-        currencySymbol = scheduleRepo.currencySymbol()
+        currencySymbol = scheduleRepo.currencySymbol(),
+        attendanceByCourse = loadAttendanceByCourse()
     )
+
+    private fun loadAttendanceByCourse(): Map<String, CourseAttendance> =
+        CourseMatcher.indexAttendance(attendanceCache.load()?.items.orEmpty())
 
     private fun resolveSetupBannerText(): String? {
         val missingSonline = !scheduleRepo.isLoggedIn()
@@ -259,10 +269,12 @@ class ScheduleViewModel(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 val app = context.applicationContext
                 StudyScheduleRepository(app).ensureSeeded()
+                val prefs = AppPrefs(app)
                 val coordinator = BackgroundSyncCoordinator.from(app)
                 return ScheduleViewModel(
                     scheduleRepo = ScheduleRepository(app),
-                    settings = AppPrefs(app),
+                    settings = prefs,
+                    attendanceCache = PrefsAttendanceCacheStore(prefs),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
                     onSnapshotRefreshed = { snapshot ->
                         coordinator.onManualSnapshotRefreshed(snapshot)
