@@ -93,6 +93,47 @@
     <string name="filter_work">Работа</string>
     <string name="mode_today">День</string>
     <string name="mode_week">Неделя</string>
+    <string name="semester_ended_title">Семестр закончился</string>
+    <string name="semester_ended_subtitle">Регулярные занятия завершились %1$s. Обновите даты семестра в настройках.</string>
+
+    <string name="event_details_kind_work">Запись</string>
+    <string name="event_details_kind_study">Занятие</string>
+    <string name="event_details_kind_exam">Экзамен</string>
+    <string name="event_details_client_label">Клиент</string>
+    <string name="event_details_status_label">Статус</string>
+    <string name="event_details_price_label">Оплата клиента</string>
+    <string name="event_details_master_share_label">Доля мастера (%1$d%%)</string>
+    <string name="event_details_employee_label">Мастер</string>
+    <string name="event_details_teacher_label">Преподаватель</string>
+    <string name="event_details_room_label">Аудитория</string>
+    <string name="event_details_attendance_label">Пропуски</string>
+    <string name="event_details_comment_label">Комментарий</string>
+    <string name="event_details_phone_label">Телефон клиента</string>
+    <string name="event_details_call">Позвонить</string>
+    <string name="event_details_copy">Скопировать</string>
+    <string name="event_details_phone_copied">Телефон скопирован</string>
+    <string name="event_details_no_dialer">Нет приложения для звонков</string>
+    <string name="event_details_open_calculator">Открыть калькулятор Развесовки</string>
+    <string name="event_details_edit_exam">Редактировать экзамен</string>
+    <string name="event_details_study_actions_label">Правки на эту дату</string>
+    <string name="event_details_cancel_lesson">Отменить на эту дату</string>
+    <string name="event_details_override_lesson">Изменить время / Аудиторию</string>
+    <string name="event_details_make_holiday">Сделать день выходным</string>
+    <string name="event_details_remove_holiday">Убрать выходной</string>
+    <string name="event_details_restore_lesson">Вернуть как в расписании</string>
+    <string name="study_override_dialog_title">Изменить занятие</string>
+    <string name="study_override_hint_start">Начало (ЧЧ:ММ)</string>
+    <string name="study_override_hint_end">Конец (ЧЧ:ММ)</string>
+    <string name="study_override_hint_room">Аудитория</string>
+    <string name="study_override_invalid_time">Укажите время в формате ЧЧ:ММ (конец позже начала)</string>
+    <string name="study_day_holiday_banner">Выходной день · занятия скрыты</string>
+    <string name="study_day_canceled_lesson">Отменено: %1$s</string>
+    <string name="study_day_restore_action">Вернуть</string>
+    <string name="study_action_canceled_toast">Занятие отменено на эту дату</string>
+    <string name="study_action_overridden_toast">Занятие изменено на эту дату</string>
+    <string name="study_action_holiday_added_toast">День отмечен как выходной</string>
+    <string name="study_action_holiday_removed_toast">Выходной снят</string>
+    <string name="study_action_restored_toast">Занятие возвращено как в расписании</string>
 
     <string name="section_sonline">Sonline Pro</string>
     <string name="not_connected">Не подключено</string>
@@ -104,6 +145,8 @@
     <string name="action_logout">Выйти</string>
     <string name="hint_place">Салон</string>
     <string name="action_refresh">Обновить</string>
+    <string name="privacy_mode_hide">Скрыть суммы</string>
+    <string name="privacy_mode_show">Показать суммы</string>
 
     <string name="section_widget">Виджет и обновление</string>
     <string name="section_interval">Интервал автообновления</string>

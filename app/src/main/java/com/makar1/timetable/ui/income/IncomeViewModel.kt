@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.IncomeCalculator
+import com.makar1.timetable.data.IncomeDayGroup
+import com.makar1.timetable.data.IncomeEntry
 import com.makar1.timetable.data.IncomePeriod
 import com.makar1.timetable.data.IncomePeriodData
 import com.makar1.timetable.data.IncomePeriodDelta
@@ -31,13 +33,41 @@ data class IncomeUiState(
     val mode: IncomePeriodMode = IncomePeriodMode.HALF_MONTH,
     val period: IncomePeriod,
     val sharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
+    val privacyModeEnabled: Boolean = false,
     val isLoading: Boolean = false,
     val summary: IncomeSummary? = null,
     val delta: IncomePeriodDelta? = null,
     val updatedAt: Long = 0L,
     val isFromCache: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    private val currencySymbol: String
+        get() = summary?.currencySymbol ?: IncomeCalculator.DEFAULT_CURRENCY_SYMBOL
+
+    fun formatTotal(): String =
+        IncomeCalculator.formatMoney(summary?.totalCents ?: 0L, currencySymbol, masked = privacyModeEnabled)
+
+    fun formatTotalGross(): String =
+        IncomeCalculator.formatMoney(summary?.totalGrossCents ?: 0L, currencySymbol, masked = privacyModeEnabled)
+
+    fun formatActual(): String =
+        IncomeCalculator.formatMoney(summary?.actualCents ?: 0L, currencySymbol, masked = privacyModeEnabled)
+
+    fun formatForecast(): String =
+        IncomeCalculator.formatMoney(summary?.forecastCents ?: 0L, currencySymbol, masked = privacyModeEnabled)
+
+    fun formatMetricsLine(): String? =
+        summary?.let { IncomeCalculator.formatMetricsLine(it, masked = privacyModeEnabled) }
+
+    fun formatDayGroupSubtotal(group: IncomeDayGroup): String =
+        IncomeCalculator.formatDayGroupSubtotal(group, currencySymbol, masked = privacyModeEnabled)
+
+    fun formatEntryMasterShare(entry: IncomeEntry): String =
+        "+${IncomeCalculator.formatMoney(entry.masterShareCents, currencySymbol, masked = privacyModeEnabled)}"
+
+    fun formatEntryClientPrice(entry: IncomeEntry): String =
+        "от ${IncomeCalculator.formatMoney(entry.clientPriceCents, currencySymbol, masked = privacyModeEnabled)}"
+}
 
 /**
  * Holds UI state, period navigation, and on-demand loading/caching for the Income tab.
@@ -74,6 +104,18 @@ class IncomeViewModel(
 
     fun nextPeriod() {
         switchPeriod(_uiState.value.period.next())
+    }
+
+    fun togglePrivacyMode() {
+        setPrivacyMode(!_uiState.value.privacyModeEnabled)
+    }
+
+    fun setPrivacyMode(enabled: Boolean) {
+        prefs.privacyModeEnabled = enabled
+        _uiState.update { current ->
+            if (current.privacyModeEnabled == enabled) current
+            else current.copy(privacyModeEnabled = enabled)
+        }
     }
 
     fun refreshIfNeeded() {
@@ -161,6 +203,7 @@ class IncomeViewModel(
     fun reload() {
         val loggedIn = repository.isLoggedIn()
         val share = IncomeCalculator.clampSharePercent(prefs.masterSharePercent)
+        val privacyMode = prefs.privacyModeEnabled
         if (!loggedIn) {
             refreshToken++
             refreshJob?.cancel()
@@ -170,6 +213,7 @@ class IncomeViewModel(
                 it.copy(
                     isLoggedIn = false,
                     sharePercent = share,
+                    privacyModeEnabled = privacyMode,
                     isLoading = false,
                     summary = null,
                     delta = null,
@@ -189,6 +233,7 @@ class IncomeViewModel(
             it.copy(
                 isLoggedIn = true,
                 sharePercent = calculated.sharePercent,
+                privacyModeEnabled = privacyMode,
                 summary = calculated.summary,
                 delta = calculated.delta,
                 updatedAt = data.updatedAt,
@@ -268,6 +313,7 @@ class IncomeViewModel(
             mode = mode,
             period = period,
             sharePercent = share,
+            privacyModeEnabled = prefs.privacyModeEnabled,
             summary = calculated?.summary,
             delta = calculated?.delta,
             updatedAt = cached?.updatedAt ?: 0L,

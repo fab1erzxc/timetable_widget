@@ -822,4 +822,127 @@ class GradesViewModelTest {
             restartedVm.uiState.value.goalFor(completedCourseA)
         )
     }
+
+    @Test
+    fun `autoSyncIfStale skips when logged out or fresh and silently syncs when stale`() = runBlocking {
+        val cooldown = GradesViewModel.AUTO_SYNC_COOLDOWN_MS
+        var now = 1_700_000_000_000L
+        var gradesCalls = 0
+        var attendanceCalls = 0
+
+        // Logged-out user: always returns false without calling clients
+        val loggedOutVm = GradesViewModel(
+            gradesClient = { _, _ ->
+                gradesCalls++
+                FinalGradesSnapshot(studentName = "ALI VELI", gano = "3.80")
+            },
+            credentialsStore = InMemoryFinalCredentialsStore(),
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                attendanceCalls++
+                FinalAttendanceSnapshot(updatedAt = now)
+            },
+            clockMillis = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+        assertFalse(loggedOutVm.autoSyncIfStale())
+        assertEquals(0, gradesCalls)
+        assertEquals(0, attendanceCalls)
+
+        // Fresh grades cache -> skip
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val freshGrades = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.50",
+            updatedAt = now - (cooldown - 60_000L)
+        )
+        val staleAttendance = FinalAttendanceSnapshot(
+            items = listOf(CourseAttendance("COMP101", "Intro", 10, AttendanceStatus.PRESENT)),
+            updatedAt = now - (cooldown * 2)
+        )
+        val vm = GradesViewModel(
+            gradesClient = { _, _ ->
+                gradesCalls++
+                FinalGradesSnapshot(studentName = "ALI VELI", gano = "3.88")
+            },
+            credentialsStore = creds,
+            cacheStore = InMemoryGradesCacheStore(freshGrades),
+            attendanceClient = FinalAttendanceClient { _, _ ->
+                attendanceCalls++
+                FinalAttendanceSnapshot(
+                    items = listOf(CourseAttendance("COMP101", "Intro", 25, AttendanceStatus.PRESENT)),
+                    updatedAt = now
+                )
+            },
+            attendanceCacheStore = InMemoryAttendanceCacheStore(staleAttendance),
+            clockMillis = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(0, gradesCalls)
+        assertEquals(0, attendanceCalls)
+
+        // Advance past cooldown -> stale, triggers silent sync for both grades and attendance
+        now += 60_000L
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(1, gradesCalls)
+        assertEquals(1, attendanceCalls)
+        assertFalse(vm.uiState.value.isLoading)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals("3.88", vm.uiState.value.snapshot?.gano)
+        assertEquals(now, vm.uiState.value.attendanceUpdatedAt)
+
+        // Immediately calling again inside cooldown -> skipped
+        now += 60_000L
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(1, gradesCalls)
+        assertEquals(1, attendanceCalls)
+    }
+
+    @Test
+    fun `autoSyncIfStale enforces cooldown after failed silent attempt and retries after cooldown`() = runBlocking {
+        val cooldown = GradesViewModel.AUTO_SYNC_COOLDOWN_MS
+        var now = 1_700_000_000_000L
+        var shouldFail = true
+        var gradesCalls = 0
+        val creds = InMemoryFinalCredentialsStore("2503070080", "pass123")
+        val staleGrades = FinalGradesSnapshot(
+            studentName = "ALI VELI",
+            gano = "3.40",
+            updatedAt = now - (cooldown * 2)
+        )
+
+        val vm = GradesViewModel(
+            gradesClient = { _, _ ->
+                gradesCalls++
+                if (shouldFail) throw IOException("offline")
+                FinalGradesSnapshot(studentName = "ALI VELI", gano = "3.90")
+            },
+            credentialsStore = creds,
+            cacheStore = InMemoryGradesCacheStore(staleGrades),
+            clockMillis = { now },
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // First stale attempt fails silently and starts cooldown
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(1, gradesCalls)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals("3.40", vm.uiState.value.snapshot?.gano)
+
+        // Within cooldown -> skipped even though snapshot is still stale
+        now += cooldown - 1_000L
+        assertFalse(vm.autoSyncIfStale())
+        assertEquals(1, gradesCalls)
+
+        // Once cooldown elapses -> retries and updates snapshot
+        now += 1_000L
+        shouldFail = false
+        assertTrue(vm.autoSyncIfStale())
+        assertEquals(2, gradesCalls)
+        assertEquals("3.90", vm.uiState.value.snapshot?.gano)
+    }
 }

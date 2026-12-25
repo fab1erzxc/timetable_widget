@@ -18,7 +18,9 @@ data class ScheduleEvent(
     val statusText: String? = null,
     val price: String? = null,
     val isExam: Boolean = false,
-    val sourceOrderId: String? = null
+    val sourceOrderId: String? = null,
+    val fullComment: String? = null,
+    val clientPhone: String? = null
 ) {
     val isStudy: Boolean get() = kind == KIND_STUDY
 

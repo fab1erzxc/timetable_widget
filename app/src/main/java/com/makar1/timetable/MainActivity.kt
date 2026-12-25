@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,7 @@ import com.makar1.timetable.ui.grades.GradesViewModel
 import com.makar1.timetable.ui.income.IncomeScreen
 import com.makar1.timetable.ui.income.IncomeUiState
 import com.makar1.timetable.ui.income.IncomeViewModel
+import com.makar1.timetable.ui.schedule.EventDetailsCallbacks
 import com.makar1.timetable.ui.schedule.ScheduleScreen
 import com.makar1.timetable.ui.schedule.ScheduleUiEvent
 import com.makar1.timetable.ui.schedule.ScheduleUiState
@@ -38,6 +40,7 @@ import com.makar1.timetable.ui.settings.SettingsUiEvent
 import com.makar1.timetable.ui.settings.SettingsUiState
 import com.makar1.timetable.ui.settings.SettingsViewModel
 import com.makar1.timetable.util.EventFormat
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -84,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private var currentTab: MainTab = MainTab.SCHEDULE
     private var wasScheduleRefreshing = false
     private var headerErrorOverride: String? = null
+    private var lastObservedAttendanceUpdatedAt: Long? = null
     private val appPrefs by lazy { AppPrefs(applicationContext) }
 
     private val notificationPermissionLauncher =
@@ -130,7 +134,31 @@ class MainActivity : AppCompatActivity() {
             binding = binding.schedulePage,
             onModeSelected = scheduleViewModel::selectMode,
             onFilterSelected = scheduleViewModel::selectFilter,
-            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
+            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings },
+            onEventClicked = scheduleViewModel::openEventDetails,
+            isStudyEventModified = scheduleViewModel::isStudyEventModified,
+            isStudyHoliday = scheduleViewModel::isStudyHoliday,
+            onCancelStudyEvent = scheduleViewModel::cancelStudyEvent,
+            onOverrideStudyEvent = scheduleViewModel::overrideStudyEvent,
+            onToggleStudyHoliday = scheduleViewModel::toggleStudyHoliday,
+            onRestoreStudyEvent = scheduleViewModel::restoreStudyEvent,
+            onRestoreCanceledException = scheduleViewModel::restoreCanceledException,
+            detailsCallbacks = EventDetailsCallbacks(
+                onDismissed = scheduleViewModel::closeEventDetails,
+                onOpenCourseCalculator = { course ->
+                    scheduleViewModel.closeEventDetails()
+                    gradesViewModel.openCourseCalculator(course)
+                },
+                onEditManualExam = { exam ->
+                    scheduleViewModel.closeEventDetails()
+                    settingsScreen.openEditExamDialog(exam)
+                },
+                onCancelStudyEvent = scheduleViewModel::cancelStudyEvent,
+                onOverrideStudyEvent = scheduleViewModel::overrideStudyEvent,
+                onToggleStudyHoliday = scheduleViewModel::toggleStudyHoliday,
+                onRestoreStudyEvent = scheduleViewModel::restoreStudyEvent
+            ),
+            scrollHost = binding.mainScroll
         )
         gradesScreen = GradesScreen(
             binding = binding.gradesPage,
@@ -202,22 +230,17 @@ class MainActivity : AppCompatActivity() {
         val initialTab = MainTab.fromName(
             savedInstanceState?.getString(KEY_SELECTED_TAB) ?: intent?.getStringExtra(EXTRA_OPEN_TAB)
         )
+        binding.swipeRefresh.setColorSchemeColors(
+            ContextCompat.getColor(this, R.color.study),
+            ContextCompat.getColor(this, R.color.work)
+        )
+        binding.swipeRefresh.setProgressBackgroundColorSchemeColor(
+            ContextCompat.getColor(this, R.color.card)
+        )
+        binding.swipeRefresh.setOnRefreshListener { triggerRefreshForCurrentTab() }
         setupTabs(initialTab)
-        binding.refreshButton.setOnClickListener {
-            headerErrorOverride = null
-            when (currentTab) {
-                MainTab.GRADES -> gradesViewModel.refresh()
-                MainTab.INCOME -> {
-                    incomeViewModel.refresh()
-                    gradesViewModel.refreshSilently()
-                }
-                else -> {
-                    scheduleViewModel.refresh()
-                    incomeViewModel.refresh()
-                    gradesViewModel.refreshSilently()
-                }
-            }
-        }
+        binding.privacyToggleButton.setOnClickListener { togglePrivacyMode() }
+        binding.refreshButton.setOnClickListener { triggerRefreshForCurrentTab() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -227,6 +250,16 @@ class MainActivity : AppCompatActivity() {
                 launch { incomeViewModel.uiState.collect(::onIncomeState) }
                 launch { settingsViewModel.uiState.collect(::onSettingsState) }
                 launch { settingsViewModel.events.collect(::onSettingsEvent) }
+                launch {
+                    while (true) {
+                        val nowMs = System.currentTimeMillis()
+                        val delayMs = (60_000L - (nowMs % 60_000L)).coerceAtLeast(1_000L)
+                        delay(delayMs)
+                        if (currentTab == MainTab.SCHEDULE) {
+                            scheduleViewModel.tick()
+                        }
+                    }
+                }
             }
         }
     }
@@ -254,9 +287,14 @@ class MainActivity : AppCompatActivity() {
         incomeViewModel.reload()
         updateNotificationBanner()
         scheduleViewModel.reload(publishWidget = true)
+        scheduleViewModel.autoSyncIfStale()
+        gradesViewModel.autoSyncIfStale()
     }
 
     override fun onDestroy() {
+        if (::scheduleScreen.isInitialized) {
+            scheduleScreen.dismissDialogs()
+        }
         if (::gradesScreen.isInitialized) {
             gradesScreen.dismissDialogs()
         }
@@ -282,14 +320,58 @@ class MainActivity : AppCompatActivity() {
         gradesScreen.setVisible(tab == MainTab.GRADES)
         incomeScreen.setVisible(tab == MainTab.INCOME)
         settingsScreen.setVisible(tab == MainTab.SETTINGS)
-        if (tab == MainTab.GRADES) {
+        if (tab == MainTab.SCHEDULE) {
+            scheduleViewModel.reload()
+        } else if (tab == MainTab.GRADES) {
             gradesViewModel.refreshIfNeeded()
             maybeRequestNotificationPermission()
             updateNotificationBanner()
         } else if (tab == MainTab.INCOME) {
             incomeViewModel.refreshIfNeeded()
         }
+        updateSwipeRefreshState()
         renderTopBar()
+    }
+
+    private fun togglePrivacyMode() {
+        val next = !appPrefs.privacyModeEnabled
+        appPrefs.privacyModeEnabled = next
+        scheduleViewModel.setPrivacyMode(next)
+        incomeViewModel.setPrivacyMode(next)
+    }
+
+    private fun triggerRefreshForCurrentTab() {
+        headerErrorOverride = null
+        when (currentTab) {
+            MainTab.GRADES -> gradesViewModel.refresh()
+            MainTab.INCOME -> {
+                incomeViewModel.refresh()
+                gradesViewModel.refreshSilently()
+            }
+            MainTab.SCHEDULE,
+            MainTab.SETTINGS -> {
+                scheduleViewModel.refresh()
+                incomeViewModel.refresh()
+                gradesViewModel.refreshSilently()
+            }
+        }
+        updateSwipeRefreshState()
+    }
+
+    private fun updateSwipeRefreshState() {
+        val enabled = currentTab != MainTab.SETTINGS
+        if (binding.swipeRefresh.isEnabled != enabled) {
+            binding.swipeRefresh.isEnabled = enabled
+        }
+        val refreshing = when (currentTab) {
+            MainTab.SCHEDULE -> scheduleViewModel.uiState.value.isRefreshing
+            MainTab.GRADES -> gradesViewModel.uiState.value.isLoading
+            MainTab.INCOME -> incomeViewModel.uiState.value.isLoading
+            MainTab.SETTINGS -> false
+        }
+        if (binding.swipeRefresh.isRefreshing != refreshing) {
+            binding.swipeRefresh.isRefreshing = refreshing
+        }
     }
 
     private fun onScheduleState(state: ScheduleUiState) {
@@ -303,6 +385,7 @@ class MainActivity : AppCompatActivity() {
 
         scheduleScreen.render(state)
         settingsScreen.render(settingsViewModel.uiState.value, state.isRefreshing)
+        updateSwipeRefreshState()
         renderTopBar()
     }
 
@@ -310,8 +393,16 @@ class MainActivity : AppCompatActivity() {
         if (state.isLoading) {
             headerErrorOverride = null
         }
+        val attendanceUpdatedAt = state.attendanceSnapshot?.updatedAt?.takeIf { it > 0L }
+        val attendanceChanged = attendanceUpdatedAt != null &&
+            attendanceUpdatedAt != lastObservedAttendanceUpdatedAt
+        lastObservedAttendanceUpdatedAt = attendanceUpdatedAt
+        if (attendanceChanged) {
+            scheduleViewModel.reload()
+        }
         gradesScreen.render(state)
         updateNotificationBanner(state.hasCredentials)
+        updateSwipeRefreshState()
         renderTopBar()
     }
 
@@ -320,6 +411,7 @@ class MainActivity : AppCompatActivity() {
             headerErrorOverride = null
         }
         incomeScreen.render(state)
+        updateSwipeRefreshState()
         renderTopBar()
     }
 
@@ -397,6 +489,28 @@ class MainActivity : AppCompatActivity() {
             (currentTab == MainTab.INCOME && incomeState.isLoading)
         binding.refreshButton.isEnabled = !busy
         binding.refreshButton.text = if (busy) "…" else getString(R.string.action_refresh)
+
+        val showPrivacyToggle = currentTab == MainTab.SCHEDULE || currentTab == MainTab.INCOME
+        binding.privacyToggleButton.visibility = if (showPrivacyToggle) View.VISIBLE else View.GONE
+        if (showPrivacyToggle) {
+            val privacyEnabled = if (currentTab == MainTab.INCOME) {
+                incomeState.privacyModeEnabled
+            } else {
+                scheduleState.privacyModeEnabled
+            }
+            binding.privacyToggleButton.setIconResource(
+                if (privacyEnabled) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+            )
+            binding.privacyToggleButton.contentDescription = getString(
+                if (privacyEnabled) R.string.privacy_mode_show else R.string.privacy_mode_hide
+            )
+            val bgRes = if (privacyEnabled) R.color.work_soft else R.color.card_subtle
+            val fgRes = if (privacyEnabled) R.color.work else R.color.text
+            binding.privacyToggleButton.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, bgRes))
+            binding.privacyToggleButton.iconTint =
+                ColorStateList.valueOf(ContextCompat.getColor(this, fgRes))
+        }
 
         when {
             settingsState.isLoggingIn -> binding.topSyncText.text = "Вход в Sonline…"

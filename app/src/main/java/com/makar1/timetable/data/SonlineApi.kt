@@ -413,9 +413,12 @@ internal fun buildSonlineEvent(
     val date = TimeUtils.parseDate(cleanDate)?.toString() ?: fallbackDate
 
     val clientName = sanitizeJsonText(rawClientName).trim()
-    val phone = sanitizeJsonText(rawPhone).trim()
+    val phone = sanitizeJsonText(rawPhone).trim().replace(Regex("\\s+"), " ")
     val hasRealPhone = phone.any { it.isDigit() }
-    val comment = sanitizeJsonText(rawComment).trim().replace("\n", " ")
+    val clientPhone = if (hasRealPhone) phone else null
+    val rawCleanComment = sanitizeJsonText(rawComment).replace("\r\n", "\n").trim()
+    val fullComment = rawCleanComment.ifBlank { null }
+    val comment = rawCleanComment.replace("\n", " ")
     val price = cleanSonlinePrice(rawPrice)
 
     val subtitleParts = ArrayList<String>()
@@ -448,6 +451,8 @@ internal fun buildSonlineEvent(
         statusCode = status,
         statusText = statusText,
         price = price,
-        sourceOrderId = cleanOrderId
+        sourceOrderId = cleanOrderId,
+        fullComment = fullComment,
+        clientPhone = clientPhone
     )
 }

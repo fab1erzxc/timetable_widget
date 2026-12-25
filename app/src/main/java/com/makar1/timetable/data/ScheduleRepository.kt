@@ -50,6 +50,9 @@ class ScheduleRepository(
         encodeDefaults = true
     }
 
+    @Volatile
+    private var lastLoadedStudySchedule: StudySchedule? = null
+
     fun snapshot(): WidgetSnapshot {
         val raw = snapshotStore.snapshotJson
         if (raw.isBlank()) return WidgetSnapshot()
@@ -59,7 +62,7 @@ class ScheduleRepository(
 
     /** Snapshot for the widget: always rebuilds study events and exams from local storage. */
     fun snapshotForToday(): WidgetSnapshot {
-        val schedule = studySource.load()
+        val schedule = studySource.load().also { lastLoadedStudySchedule = it }
         val exams = examSource.load()
         val zone = TimeUtils.zone(schedule.timezone)
         val today = todayProvider(zone)
@@ -86,8 +89,42 @@ class ScheduleRepository(
         )
     }
 
+    fun studySchedule(): StudySchedule = lastLoadedStudySchedule ?: studySource.load()
+
     fun studyEvents(date: LocalDate): List<ScheduleEvent> =
         com.makar1.timetable.data.studyEvents(date, studySource.load(), examSource.load())
+
+    fun cancelLessonOnDate(date: LocalDate, lesson: StudyLesson): WidgetSnapshot {
+        studySource.cancelLessonOnDate(date, lesson)
+        return rebuildLocalSnapshot()
+    }
+
+    fun overrideLessonOnDate(
+        date: LocalDate,
+        originalLesson: StudyLesson,
+        newStart: String,
+        newEnd: String,
+        newRoom: String
+    ): WidgetSnapshot {
+        studySource.overrideLessonOnDate(date, originalLesson, newStart, newEnd, newRoom)
+        return rebuildLocalSnapshot()
+    }
+
+    fun toggleHoliday(date: LocalDate): WidgetSnapshot {
+        studySource.toggleHoliday(date)
+        return rebuildLocalSnapshot()
+    }
+
+    fun clearExceptionOnDate(date: LocalDate, lesson: StudyLesson): WidgetSnapshot {
+        studySource.clearExceptionOnDate(date, lesson)
+        return rebuildLocalSnapshot()
+    }
+
+    private fun rebuildLocalSnapshot(): WidgetSnapshot {
+        val rebuilt = snapshotForToday()
+        snapshotStore.snapshotJson = json.encodeToString(WidgetSnapshot.serializer(), rebuilt)
+        return rebuilt
+    }
 
     // -----------------------------------------------------------------------
     // Work account delegation
@@ -132,7 +169,7 @@ class ScheduleRepository(
 
     suspend fun refresh(): WidgetSnapshot = refreshMutex.withLock {
         val previous = snapshot()
-        val schedule = studySource.load()
+        val schedule = studySource.load().also { lastLoadedStudySchedule = it }
         val exams = examSource.load()
         val zone = TimeUtils.zone(schedule.timezone)
         val today = todayProvider(zone)
