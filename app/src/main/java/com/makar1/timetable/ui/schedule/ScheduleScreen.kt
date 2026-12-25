@@ -3,17 +3,25 @@ package com.makar1.timetable.ui.schedule
 import android.annotation.SuppressLint
 import android.content.res.ColorStateList
 import android.graphics.Rect
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.makar1.timetable.AttendanceRiskBadge
 import com.makar1.timetable.EventFilter
 import com.makar1.timetable.R
 import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.StudyException
 import com.makar1.timetable.databinding.ItemScheduleDayBinding
 import com.makar1.timetable.databinding.ItemScheduleEventBinding
 import com.makar1.timetable.databinding.ScreenScheduleBinding
@@ -33,12 +41,20 @@ class ScheduleScreen(
     private val onFilterSelected: (EventFilter) -> Unit,
     private val onOpenSettings: () -> Unit,
     private val onEventClicked: (ScheduleEvent) -> Unit = {},
+    private val isStudyEventModified: (ScheduleEvent) -> Boolean = { false },
+    private val isStudyHoliday: (String) -> Boolean = { false },
+    private val onCancelStudyEvent: (ScheduleEvent) -> Unit = {},
+    private val onOverrideStudyEvent: (ScheduleEvent, String, String, String) -> Boolean = { _, _, _, _ -> false },
+    private val onToggleStudyHoliday: (String) -> Unit = {},
+    private val onRestoreStudyEvent: (ScheduleEvent) -> Unit = {},
+    private val onRestoreCanceledException: (StudyException) -> Unit = {},
     detailsCallbacks: EventDetailsCallbacks? = null,
     private val scrollHost: ScrollView? = null
 ) {
 
     private var rendering = false
     private var hasAutoScrolled = false
+    private var quickActionDialog: AlertDialog? = null
     private val detailsSheet: EventDetailsBottomSheet? = detailsCallbacks?.let {
         EventDetailsBottomSheet(binding.root.context, it)
     }
@@ -73,6 +89,8 @@ class ScheduleScreen(
     }
 
     fun dismissDialogs() {
+        runCatching { quickActionDialog?.dismiss() }
+        quickActionDialog = null
         detailsSheet?.dismiss()
     }
 
@@ -139,6 +157,40 @@ class ScheduleScreen(
             headerBinding.dayHeaderTitle.text = section.title
             headerBinding.dayHeaderCount.text = section.countText
             container.addView(headerBinding.root)
+
+            if (section.isStudyHoliday && section.date.isNotBlank()) {
+                addRestoreRow(
+                    container = container,
+                    label = container.context.getString(R.string.study_day_holiday_banner),
+                    onRestore = {
+                        onToggleStudyHoliday(section.date)
+                        Toast.makeText(
+                            container.context,
+                            R.string.study_action_holiday_removed_toast,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            } else {
+                for (canceled in section.canceledStudyLessons) {
+                    val summary = listOf(canceled.start, canceled.title)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                        .ifBlank { container.context.getString(R.string.event_details_kind_study) }
+                    addRestoreRow(
+                        container = container,
+                        label = container.context.getString(R.string.study_day_canceled_lesson, summary),
+                        onRestore = {
+                            onRestoreCanceledException(canceled)
+                            Toast.makeText(
+                                container.context,
+                                R.string.study_action_restored_toast,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                }
+            }
 
             section.events.forEachIndexed { index, event ->
                 val cardBinding = ItemScheduleEventBinding.inflate(inflater, container, false)
@@ -252,6 +304,127 @@ class ScheduleScreen(
         }
         card.root.alpha = if (past || canceled) 0.72f else 1f
         card.root.setOnClickListener { onEventClicked(event) }
+        if (event.isStudy && !event.isExam) {
+            card.root.setOnLongClickListener {
+                showStudyQuickActionsDialog(event)
+                true
+            }
+        } else {
+            card.root.setOnLongClickListener(null)
+        }
+    }
+
+    private fun showStudyQuickActionsDialog(event: ScheduleEvent) {
+        val context = binding.root.context
+        val dateIso = event.start.take(10)
+        val modified = isStudyEventModified(event)
+        val holiday = isStudyHoliday(dateIso)
+
+        val labels = mutableListOf(
+            context.getString(R.string.event_details_cancel_lesson),
+            context.getString(R.string.event_details_override_lesson),
+            context.getString(
+                if (holiday) R.string.event_details_remove_holiday else R.string.event_details_make_holiday
+            )
+        )
+        if (modified) {
+            labels += context.getString(R.string.event_details_restore_lesson)
+        }
+
+        quickActionDialog?.dismiss()
+        quickActionDialog = MaterialAlertDialogBuilder(context)
+            .setTitle(EventFormat.displayTitle(event))
+            .setItems(labels.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> {
+                        onCancelStudyEvent(event)
+                        Toast.makeText(context, R.string.study_action_canceled_toast, Toast.LENGTH_SHORT).show()
+                    }
+                    1 -> {
+                        quickActionDialog = showOverrideStudyLessonDialog(
+                            context = context,
+                            event = event,
+                            onSave = { start, end, room ->
+                                val saved = onOverrideStudyEvent(event, start, end, room)
+                                if (saved) {
+                                    Toast.makeText(context, R.string.study_action_overridden_toast, Toast.LENGTH_SHORT).show()
+                                }
+                                saved
+                            }
+                        )
+                    }
+                    2 -> {
+                        onToggleStudyHoliday(dateIso)
+                        Toast.makeText(
+                            context,
+                            if (holiday) R.string.study_action_holiday_removed_toast else R.string.study_action_holiday_added_toast,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    3 -> {
+                        onRestoreStudyEvent(event)
+                        Toast.makeText(context, R.string.study_action_restored_toast, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun addRestoreRow(
+        container: LinearLayout,
+        label: String,
+        onRestore: () -> Unit
+    ) {
+        val context = container.context
+        val density = context.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val card = MaterialCardView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8)
+            }
+            radius = dp(12).toFloat()
+            cardElevation = 0f
+            setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_subtle))
+            strokeColor = ContextCompat.getColor(context, R.color.stroke)
+            strokeWidth = dp(1)
+        }
+
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+
+        val labelView = TextView(context).apply {
+            text = label
+            setTextColor(ContextCompat.getColor(context, R.color.muted))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            ).apply {
+                marginEnd = dp(8)
+            }
+        }
+
+        val actionView = TextView(context).apply {
+            text = context.getString(R.string.study_day_restore_action)
+            setTextColor(ContextCompat.getColor(context, R.color.study))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+            setOnClickListener { onRestore() }
+        }
+
+        row.addView(labelView)
+        row.addView(actionView)
+        card.addView(row)
+        card.setOnClickListener { onRestore() }
+        container.addView(card)
     }
 
     private fun bindRightBox(
