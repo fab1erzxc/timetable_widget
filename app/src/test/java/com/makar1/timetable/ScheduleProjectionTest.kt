@@ -6,8 +6,10 @@ import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.widget.WidgetMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class ScheduleProjectionTest {
 
@@ -217,5 +219,86 @@ class ScheduleProjectionTest {
             currencySymbol = "$"
         )
         assertEquals("1 занятие · 2 записи · +60 $", customShare.sections[0].countText)
+    }
+
+    @Test
+    fun `eventProgressPercent returns 0 at start, 50 at midpoint, 100 near end, and null when inactive or canceled`() {
+        val event = ScheduleEvent(
+            id = "e1",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS101",
+            start = "2026-12-09T09:00",
+            end = "2026-12-09T10:00"
+        )
+        val canceled = event.copy(
+            id = "e2",
+            kind = ScheduleEvent.KIND_WORK,
+            statusCode = ScheduleEvent.STATUS_CANCELED_CLIENT
+        )
+
+        assertNull(eventProgressPercent(event, LocalDateTime.of(2026, 12, 9, 8, 59, 59)))
+        assertEquals(0, eventProgressPercent(event, LocalDateTime.of(2026, 12, 9, 9, 0, 0)))
+        assertEquals(50, eventProgressPercent(event, LocalDateTime.of(2026, 12, 9, 9, 30, 0)))
+        assertEquals(100, eventProgressPercent(event, LocalDateTime.of(2026, 12, 9, 9, 59, 50)))
+        assertNull(eventProgressPercent(event, LocalDateTime.of(2026, 12, 9, 10, 0, 0)))
+        assertNull(eventProgressPercent(event, LocalDateTime.of(2026, 12, 9, 10, 15, 0)))
+        assertNull(eventProgressPercent(canceled, LocalDateTime.of(2026, 12, 9, 9, 30, 0)))
+    }
+
+    @Test
+    fun `projectSchedule populates activeProgressByEventId and autoScrollTargetEventId for today`() {
+        val morning = ScheduleEvent(
+            id = "past",
+            kind = ScheduleEvent.KIND_STUDY,
+            title = "CS101",
+            start = "2026-12-09T09:00",
+            end = "2026-12-09T10:00"
+        )
+        val active = ScheduleEvent(
+            id = "active",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка",
+            start = "2026-12-09T11:00",
+            end = "2026-12-09T12:00"
+        )
+        val upcoming = ScheduleEvent(
+            id = "next",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Окрашивание",
+            start = "2026-12-09T14:00",
+            end = "2026-12-09T15:00"
+        )
+        val snapshot = WidgetSnapshot(
+            date = "2026-12-09",
+            events = listOf(morning, active, upcoming),
+            tomorrow = listOf(workEvent("tom", "2026-12-10"))
+        )
+
+        val duringActive = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            now = LocalDateTime.of(2026, 12, 9, 11, 30)
+        )
+        assertEquals(mapOf("active" to 50), duringActive.activeProgressByEventId)
+        assertEquals("active", duringActive.autoScrollTargetEventId)
+
+        val betweenEvents = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            now = LocalDateTime.of(2026, 12, 9, 12, 30)
+        )
+        assertTrue(betweenEvents.activeProgressByEventId.isEmpty())
+        assertEquals("next", betweenEvents.autoScrollTargetEventId)
+
+        val afterAllToday = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            now = LocalDateTime.of(2026, 12, 9, 16, 0)
+        )
+        assertTrue(afterAllToday.activeProgressByEventId.isEmpty())
+        assertNull(afterAllToday.autoScrollTargetEventId)
     }
 }

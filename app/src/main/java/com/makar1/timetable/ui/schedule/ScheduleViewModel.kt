@@ -12,6 +12,7 @@ import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.projectSchedule
+import com.makar1.timetable.util.TimeUtils
 import com.makar1.timetable.widget.WidgetMode
 import com.makar1.timetable.widget.WidgetUpdater
 import com.makar1.timetable.work.BackgroundSyncCoordinator
@@ -29,6 +30,8 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 fun interface WidgetPublisher {
     suspend fun publish()
@@ -44,6 +47,9 @@ data class ScheduleUiState(
     val snapshot: WidgetSnapshot = WidgetSnapshot(),
     val projection: ScheduleProjection = projectSchedule(WidgetSnapshot(), WidgetMode.TODAY, EventFilter.ALL),
     val setupBannerText: String? = null,
+    val isSemesterEnded: Boolean = false,
+    val semesterEndDate: String? = null,
+    val now: LocalDateTime? = null,
     val isRefreshing: Boolean = false
 )
 
@@ -56,7 +62,8 @@ class ScheduleViewModel(
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val onSnapshotRefreshed: suspend (WidgetSnapshot) -> Unit = {},
     private val coroutineScope: CoroutineScope? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val nowProvider: (ZoneId) -> LocalDateTime = { zone -> LocalDateTime.now(zone) }
 ) : ViewModel() {
 
     private val scope: CoroutineScope
@@ -74,9 +81,11 @@ class ScheduleViewModel(
     fun selectMode(mode: WidgetMode) {
         _uiState.update { current ->
             if (current.mode == mode) return@update current
+            val now = currentNow(current.snapshot)
             current.copy(
                 mode = mode,
-                projection = project(current.snapshot, mode, current.filter)
+                projection = project(current.snapshot, mode, current.filter, now),
+                now = now
             )
         }
     }
@@ -84,21 +93,51 @@ class ScheduleViewModel(
     fun selectFilter(filter: EventFilter) {
         _uiState.update { current ->
             if (current.filter == filter) return@update current
+            val now = currentNow(current.snapshot)
             current.copy(
                 filter = filter,
-                projection = project(current.snapshot, current.mode, filter)
+                projection = project(current.snapshot, current.mode, filter, now),
+                now = now
+            )
+        }
+    }
+
+    fun tick() {
+        _uiState.update { current ->
+            val now = currentNow(current.snapshot)
+            val todayIso = now.toLocalDate().toString()
+            if (current.snapshot.date.isNotBlank() && current.snapshot.date != todayIso) {
+                val snapshot = scheduleRepo.snapshotForToday()
+                val semesterEnd = resolveSemesterEnd(snapshot)
+                return@update current.copy(
+                    snapshot = snapshot,
+                    projection = project(snapshot, current.mode, current.filter, now),
+                    setupBannerText = resolveSetupBannerText(),
+                    isSemesterEnded = semesterEnd != null,
+                    semesterEndDate = semesterEnd,
+                    now = now
+                )
+            }
+            current.copy(
+                projection = project(current.snapshot, current.mode, current.filter, now),
+                now = now
             )
         }
     }
 
     fun reload(publishWidget: Boolean = false) {
         val snapshot = scheduleRepo.snapshotForToday()
+        val now = currentNow(snapshot)
         val banner = resolveSetupBannerText()
+        val semesterEnd = resolveSemesterEnd(snapshot)
         _uiState.update { current ->
             current.copy(
                 snapshot = snapshot,
-                projection = project(snapshot, current.mode, current.filter),
-                setupBannerText = banner
+                projection = project(snapshot, current.mode, current.filter, now),
+                setupBannerText = banner,
+                isSemesterEnded = semesterEnd != null,
+                semesterEndDate = semesterEnd,
+                now = now
             )
         }
         if (publishWidget) {
@@ -124,12 +163,17 @@ class ScheduleViewModel(
                     }
                 }
                 if (token != refreshToken) return@launch
+                val now = currentNow(snapshot)
                 val banner = resolveSetupBannerText()
+                val semesterEnd = resolveSemesterEnd(snapshot)
                 _uiState.update { current ->
                     current.copy(
                         snapshot = snapshot,
-                        projection = project(snapshot, current.mode, current.filter),
+                        projection = project(snapshot, current.mode, current.filter, now),
                         setupBannerText = banner,
+                        isSemesterEnded = semesterEnd != null,
+                        semesterEndDate = semesterEnd,
+                        now = now,
                         isRefreshing = false
                     )
                 }
@@ -148,26 +192,44 @@ class ScheduleViewModel(
         val mode = WidgetMode.from(settings.widgetMode)
         val filter = EventFilter.ALL
         val snapshot = scheduleRepo.snapshotForToday()
+        val now = currentNow(snapshot)
+        val semesterEnd = resolveSemesterEnd(snapshot)
         return ScheduleUiState(
             mode = mode,
             filter = filter,
             snapshot = snapshot,
-            projection = project(snapshot, mode, filter),
-            setupBannerText = resolveSetupBannerText()
+            projection = project(snapshot, mode, filter, now),
+            setupBannerText = resolveSetupBannerText(),
+            isSemesterEnded = semesterEnd != null,
+            semesterEndDate = semesterEnd,
+            now = now
         )
     }
+
+    private fun currentNow(snapshot: WidgetSnapshot): LocalDateTime =
+        nowProvider(TimeUtils.zone(snapshot.timezone))
 
     private fun project(
         snapshot: WidgetSnapshot,
         mode: WidgetMode,
-        filter: EventFilter
+        filter: EventFilter,
+        now: LocalDateTime
     ): ScheduleProjection = projectSchedule(
         snapshot = snapshot,
         mode = mode,
         filter = filter,
         masterSharePercent = settings.masterSharePercent,
-        currencySymbol = scheduleRepo.currencySymbol()
+        currencySymbol = scheduleRepo.currencySymbol(),
+        now = now
     )
+
+    private fun resolveSemesterEnd(snapshot: WidgetSnapshot): String? {
+        val schedule = runCatching { scheduleRepo.studySchedule() }.getOrNull() ?: return null
+        if (schedule.lessons.isEmpty()) return null
+        val semesterEnd = TimeUtils.parseDate(schedule.semesterEnd) ?: return null
+        val today = TimeUtils.parseDate(snapshot.date) ?: return null
+        return if (today.isAfter(semesterEnd)) schedule.semesterEnd else null
+    }
 
     private fun resolveSetupBannerText(): String? {
         val missingSonline = !scheduleRepo.isLoggedIn()

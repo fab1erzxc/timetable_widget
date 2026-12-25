@@ -86,6 +86,8 @@ class ScheduleRepository(
         )
     }
 
+    fun studySchedule(): StudySchedule = studySource.load()
+
     fun studyEvents(date: LocalDate): List<ScheduleEvent> =
         com.makar1.timetable.data.studyEvents(date, studySource.load(), examSource.load())
 
