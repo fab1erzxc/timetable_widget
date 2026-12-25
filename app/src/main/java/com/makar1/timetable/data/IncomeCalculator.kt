@@ -143,6 +143,7 @@ object IncomeCalculator {
     const val MIN_SHARE_PERCENT = 1
     const val MAX_SHARE_PERCENT = 100
     const val DEFAULT_CURRENCY_SYMBOL = "€"
+    const val MASKED_AMOUNT = "•••"
 
     private val HUNDRED = BigDecimal(100)
     private val SIXTY = BigDecimal(60)
@@ -278,7 +279,15 @@ object IncomeCalculator {
         return cents.takeIf { it > 0L }
     }
 
-    fun formatMoney(cents: Long, currencySymbol: String = DEFAULT_CURRENCY_SYMBOL): String {
+    fun maskedMoney(currencySymbol: String = DEFAULT_CURRENCY_SYMBOL): String =
+        "$MASKED_AMOUNT ${currencySymbol.trim().ifBlank { DEFAULT_CURRENCY_SYMBOL }}"
+
+    fun formatMoney(
+        cents: Long,
+        currencySymbol: String = DEFAULT_CURRENCY_SYMBOL,
+        masked: Boolean = false
+    ): String {
+        if (masked) return maskedMoney(currencySymbol)
         val whole = cents / 100L
         val frac = kotlin.math.abs(cents % 100L)
         val number = if (frac == 0L) {
@@ -286,7 +295,7 @@ object IncomeCalculator {
         } else {
             "$whole.${frac.toString().padStart(2, '0')}"
         }
-        return "$number ${currencySymbol.ifBlank { DEFAULT_CURRENCY_SYMBOL }}"
+        return "$number ${currencySymbol.trim().ifBlank { DEFAULT_CURRENCY_SYMBOL }}"
     }
 
     fun formatHours(totalDurationMinutes: Long): String {
@@ -312,10 +321,14 @@ object IncomeCalculator {
     fun formatDayGroupDate(date: LocalDate): String =
         "${date.dayOfMonth} ${MONTHS_SHORT[date.monthValue - 1]}, ${WEEKDAYS_SHORT_LOWER[date.dayOfWeek.value - 1]}"
 
-    fun formatDayGroupSubtotal(group: IncomeDayGroup, currencySymbol: String = DEFAULT_CURRENCY_SYMBOL): String =
-        "${formatVisitsCount(group.items.size)} · +${formatMoney(group.totalCents, currencySymbol)}"
+    fun formatDayGroupSubtotal(
+        group: IncomeDayGroup,
+        currencySymbol: String = DEFAULT_CURRENCY_SYMBOL,
+        masked: Boolean = false
+    ): String =
+        "${formatVisitsCount(group.items.size)} · +${formatMoney(group.totalCents, currencySymbol, masked)}"
 
-    fun formatMetricsLine(summary: IncomeSummary): String? {
+    fun formatMetricsLine(summary: IncomeSummary, masked: Boolean = false): String? {
         if (summary.totalCount <= 0) return null
         val parts = ArrayList<String>(4)
         parts += formatVisitsCount(summary.totalCount)
@@ -323,10 +336,10 @@ object IncomeCalculator {
             parts += formatHours(summary.totalDurationMinutes)
         }
         summary.hourlyRateCents?.let { rate ->
-            parts += "${formatMoney(rate, summary.currencySymbol)}/ч"
+            parts += "${formatMoney(rate, summary.currencySymbol, masked)}/ч"
         }
         summary.averageMasterShareCents?.let { avg ->
-            parts += "ср. ${formatMoney(avg, summary.currencySymbol)}"
+            parts += "ср. ${formatMoney(avg, summary.currencySymbol, masked)}"
         }
         return parts.joinToString(" · ")
     }

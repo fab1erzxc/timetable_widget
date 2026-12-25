@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -237,6 +238,7 @@ class MainActivity : AppCompatActivity() {
         )
         binding.swipeRefresh.setOnRefreshListener { triggerRefreshForCurrentTab() }
         setupTabs(initialTab)
+        binding.privacyToggleButton.setOnClickListener { togglePrivacyMode() }
         binding.refreshButton.setOnClickListener { triggerRefreshForCurrentTab() }
 
         lifecycleScope.launch {
@@ -329,6 +331,13 @@ class MainActivity : AppCompatActivity() {
         }
         updateSwipeRefreshState()
         renderTopBar()
+    }
+
+    private fun togglePrivacyMode() {
+        val next = !appPrefs.privacyModeEnabled
+        appPrefs.privacyModeEnabled = next
+        scheduleViewModel.setPrivacyMode(next)
+        incomeViewModel.setPrivacyMode(next)
     }
 
     private fun triggerRefreshForCurrentTab() {
@@ -473,6 +482,28 @@ class MainActivity : AppCompatActivity() {
             (currentTab == MainTab.INCOME && incomeState.isLoading)
         binding.refreshButton.isEnabled = !busy
         binding.refreshButton.text = if (busy) "…" else getString(R.string.action_refresh)
+
+        val showPrivacyToggle = currentTab == MainTab.SCHEDULE || currentTab == MainTab.INCOME
+        binding.privacyToggleButton.visibility = if (showPrivacyToggle) View.VISIBLE else View.GONE
+        if (showPrivacyToggle) {
+            val privacyEnabled = if (currentTab == MainTab.INCOME) {
+                incomeState.privacyModeEnabled
+            } else {
+                scheduleState.privacyModeEnabled
+            }
+            binding.privacyToggleButton.setIconResource(
+                if (privacyEnabled) R.drawable.ic_visibility_off else R.drawable.ic_visibility
+            )
+            binding.privacyToggleButton.contentDescription = getString(
+                if (privacyEnabled) R.string.privacy_mode_show else R.string.privacy_mode_hide
+            )
+            val bgRes = if (privacyEnabled) R.color.work_soft else R.color.card_subtle
+            val fgRes = if (privacyEnabled) R.color.work else R.color.text
+            binding.privacyToggleButton.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(this, bgRes))
+            binding.privacyToggleButton.iconTint =
+                ColorStateList.valueOf(ContextCompat.getColor(this, fgRes))
+        }
 
         when {
             settingsState.isLoggingIn -> binding.topSyncText.text = "Вход в Sonline…"

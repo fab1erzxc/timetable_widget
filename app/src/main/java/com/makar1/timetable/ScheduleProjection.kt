@@ -56,8 +56,20 @@ data class ScheduleProjection(
     val emptyTitle: String,
     val emptySubtitle: String,
     val activeProgressByEventId: Map<String, Int> = emptyMap(),
-    val autoScrollTargetEventId: String? = null
-)
+    val autoScrollTargetEventId: String? = null,
+    val currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL,
+    val privacyModeEnabled: Boolean = false
+) {
+    fun workCardPriceText(event: ScheduleEvent): String? {
+        if (event.isStudy) return null
+        val rawPrice = event.price?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return if (privacyModeEnabled) {
+            IncomeCalculator.maskedMoney(currencySymbol)
+        } else {
+            rawPrice
+        }
+    }
+}
 
 /**
  * Returns the completion percentage (`0..100`) for a currently ongoing, non-canceled [event]
@@ -85,6 +97,7 @@ fun projectSchedule(
     currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL,
     attendanceByCourse: Map<String, CourseAttendance> = emptyMap(),
     now: LocalDateTime? = null,
+    privacyModeEnabled: Boolean = false,
     studySchedule: StudySchedule? = null
 ): ScheduleProjection {
     val days: List<DayEvents> = when (mode) {
@@ -116,7 +129,7 @@ fun projectSchedule(
             0L
         }
         val countText = if (dayIncomeCents > 0L) {
-            "$baseCount · +${IncomeCalculator.formatMoney(dayIncomeCents, currencySymbol)}"
+            "$baseCount · +${IncomeCalculator.formatMoney(dayIncomeCents, currencySymbol, masked = privacyModeEnabled)}"
         } else {
             baseCount
         }
@@ -179,7 +192,9 @@ fun projectSchedule(
         emptyTitle = "Событий не найдено",
         emptySubtitle = "В выбранном периоде и фильтре пусто.",
         activeProgressByEventId = activeProgressByEventId,
-        autoScrollTargetEventId = autoScrollTargetEventId
+        autoScrollTargetEventId = autoScrollTargetEventId,
+        currencySymbol = currencySymbol,
+        privacyModeEnabled = privacyModeEnabled
     )
 }
 

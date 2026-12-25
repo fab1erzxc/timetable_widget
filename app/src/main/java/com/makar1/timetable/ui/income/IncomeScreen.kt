@@ -83,8 +83,8 @@ class IncomeScreen(
 
             renderMeta(state)
             renderError(state.errorMessage, state.updatedAt > 0L)
-            renderSummary(state.summary, state.delta, state.sharePercent)
-            renderEntries(state.summary, state.isLoading)
+            renderSummary(state)
+            renderEntries(state)
         } finally {
             rendering = false
         }
@@ -117,13 +117,11 @@ class IncomeScreen(
         }
     }
 
-    private fun renderSummary(
-        summary: IncomeSummary?,
-        delta: IncomePeriodDelta?,
-        sharePercent: Int
-    ) {
+    private fun renderSummary(state: IncomeUiState) {
+        val summary = state.summary
+        val delta = state.delta
         if (summary == null) {
-            val zero = IncomeCalculator.formatMoney(0L, IncomeCalculator.DEFAULT_CURRENCY_SYMBOL)
+            val zero = state.formatTotal()
             binding.incomeTotalValue.text = zero
             binding.incomeTotalMeta.text = "Нет данных"
             binding.incomeMetricsLine.visibility = View.GONE
@@ -135,13 +133,11 @@ class IncomeScreen(
             return
         }
 
-        val currency = summary.currencySymbol
-        binding.incomeTotalValue.text = IncomeCalculator.formatMoney(summary.totalCents, currency)
-        val totalGross = IncomeCalculator.formatMoney(summary.totalGrossCents, currency)
+        binding.incomeTotalValue.text = state.formatTotal()
         binding.incomeTotalMeta.text =
-            "выручка $totalGross · доля $sharePercent%"
+            "выручка ${state.formatTotalGross()} · доля ${state.sharePercent}%"
 
-        val metricsLine = IncomeCalculator.formatMetricsLine(summary)
+        val metricsLine = state.formatMetricsLine()
         if (metricsLine.isNullOrBlank()) {
             binding.incomeMetricsLine.visibility = View.GONE
         } else {
@@ -164,20 +160,21 @@ class IncomeScreen(
             )
         }
 
-        binding.incomeActualValue.text = IncomeCalculator.formatMoney(summary.actualCents, currency)
+        binding.incomeActualValue.text = state.formatActual()
         binding.incomeActualMeta.text = IncomeCalculator.formatVisitsCount(summary.actualCount)
 
-        binding.incomeForecastValue.text = IncomeCalculator.formatMoney(summary.forecastCents, currency)
+        binding.incomeForecastValue.text = state.formatForecast()
         binding.incomeForecastMeta.text = IncomeCalculator.formatVisitsCount(summary.forecastCount)
     }
 
-    private fun renderEntries(summary: IncomeSummary?, isLoading: Boolean) {
+    private fun renderEntries(state: IncomeUiState) {
+        val summary = state.summary
         val container = binding.incomeEntriesContainer
         container.removeAllViews()
 
         val groups = summary?.dayGroups.orEmpty()
         binding.incomeEmptyText.visibility =
-            if (groups.isEmpty() && !isLoading) View.VISIBLE else View.GONE
+            if (groups.isEmpty() && !state.isLoading) View.VISIBLE else View.GONE
 
         if (groups.isEmpty() || summary == null) return
 
@@ -185,13 +182,12 @@ class IncomeScreen(
         for (group in groups) {
             val header = ItemIncomeDayBinding.inflate(inflater, container, false)
             header.incomeDayDate.text = IncomeCalculator.formatDayGroupDate(group.date)
-            header.incomeDaySubtotal.text =
-                IncomeCalculator.formatDayGroupSubtotal(group, summary.currencySymbol)
+            header.incomeDaySubtotal.text = state.formatDayGroupSubtotal(group)
             container.addView(header.root)
 
             for (entry in group.items) {
                 val card = ItemIncomeEntryBinding.inflate(inflater, container, false)
-                bindEntry(card, entry, summary.currencySymbol)
+                bindEntry(card, entry, state)
                 container.addView(card.root)
             }
         }
@@ -200,7 +196,7 @@ class IncomeScreen(
     private fun bindEntry(
         card: ItemIncomeEntryBinding,
         entry: IncomeEntry,
-        currencySymbol: String
+        state: IncomeUiState
     ) {
         val context = card.root.context
         val event = entry.event
@@ -230,12 +226,10 @@ class IncomeScreen(
             card.entryClient.visibility = View.GONE
         }
 
-        card.entryMasterAmount.text =
-            "+${IncomeCalculator.formatMoney(entry.masterShareCents, currencySymbol)}"
+        card.entryMasterAmount.text = state.formatEntryMasterShare(entry)
         card.entryMasterAmount.setTextColor(accentColor)
         card.entryMasterAmount.backgroundTintList = ColorStateList.valueOf(softColor)
-        card.entryClientAmount.text =
-            "от ${IncomeCalculator.formatMoney(entry.clientPriceCents, currencySymbol)}"
+        card.entryClientAmount.text = state.formatEntryClientPrice(entry)
     }
 
     private fun showShareDialog() {

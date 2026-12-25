@@ -96,7 +96,8 @@ class ScheduleViewModelTest {
     private class FakePreferences(
         override var widgetMode: String = "TODAY",
         override var finalLastSync: Long = 1L,
-        override var masterSharePercent: Int = 40
+        override var masterSharePercent: Int = 40,
+        override var privacyModeEnabled: Boolean = false
     ) : SchedulePreferences
 
     private fun testScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -1478,5 +1479,87 @@ class ScheduleViewModelTest {
         assertFalse(vm.overrideStudyEvent(original, newStart = "11:00", newEnd = "10:00", newRoom = "B-202"))
         assertTrue(study.schedule.exceptions.isEmpty())
         assertEquals("${today}T09:00", vm.uiState.value.projection.sections[0].events.single().start)
+    }
+
+    @Test
+    fun `privacy mode masks daily income, card prices, and open work event details and restores without network calls`() {
+        val today = LocalDate.of(2026, 12, 9)
+        var fetchCalls = 0
+        val workEvent = ScheduleEvent(
+            id = "w1",
+            kind = ScheduleEvent.KIND_WORK,
+            title = "Стрижка",
+            client = "Иван",
+            start = "${today}T14:00",
+            end = "${today}T15:00",
+            statusCode = 10,
+            price = "100"
+        )
+        val work = FakeWorkSource(loggedIn = true).apply {
+            currency = "€"
+            fetchHandler = { _, _ ->
+                fetchCalls++
+                WorkFetchResult.Success(emptyMap())
+            }
+        }
+        val store = InMemorySnapshotStore(
+            WidgetSnapshot(
+                date = today.toString(),
+                week = listOf(
+                    com.makar1.timetable.data.DayEvents(
+                        date = today.toString(),
+                        events = listOf(workEvent)
+                    )
+                )
+            )
+        )
+        val prefs = FakePreferences(masterSharePercent = 40, privacyModeEnabled = true)
+        val repo = ScheduleRepository(FakeStudySource(), work, store) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = prefs,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        // Initial state honors persisted privacyModeEnabled = true
+        assertTrue(vm.uiState.value.privacyModeEnabled)
+        assertEquals("1 запись · +••• €", vm.uiState.value.projection.sections[0].countText)
+        assertEquals("••• €", vm.uiState.value.projection.workCardPriceText(workEvent))
+
+        // Work event details sheet masks clientPriceText and masterShareText
+        vm.openEventDetails(workEvent)
+        val maskedDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Work
+        assertEquals("••• €", maskedDetails.clientPriceText)
+        assertEquals("••• €", maskedDetails.masterShareText)
+
+        // Toggling off restores real values everywhere (including open details sheet) with zero network calls
+        vm.togglePrivacyMode()
+        assertFalse(prefs.privacyModeEnabled)
+        assertFalse(vm.uiState.value.privacyModeEnabled)
+        assertEquals("1 запись · +40 €", vm.uiState.value.projection.sections[0].countText)
+        assertEquals("100", vm.uiState.value.projection.workCardPriceText(workEvent))
+        val visibleDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Work
+        assertEquals("100 €", visibleDetails.clientPriceText)
+        assertEquals("40 €", visibleDetails.masterShareText)
+        assertEquals(0, fetchCalls)
+
+        // Direct setPrivacyMode re-masks open details sheet and projection without network calls
+        vm.setPrivacyMode(true)
+        assertTrue(prefs.privacyModeEnabled)
+        assertTrue(vm.uiState.value.privacyModeEnabled)
+        assertEquals("1 запись · +••• €", vm.uiState.value.projection.sections[0].countText)
+        val reMaskedDetails = vm.uiState.value.selectedEventDetails as EventDetailsUiState.Work
+        assertEquals("••• €", reMaskedDetails.clientPriceText)
+        assertEquals("••• €", reMaskedDetails.masterShareText)
+        assertEquals(0, fetchCalls)
+
+        // External pref toggle (e.g. from Income tab) syncs via reload() without network calls
+        prefs.privacyModeEnabled = false
+        vm.reload()
+        assertFalse(vm.uiState.value.privacyModeEnabled)
+        assertEquals("1 запись · +40 €", vm.uiState.value.projection.sections[0].countText)
+        assertEquals("40 €", (vm.uiState.value.selectedEventDetails as EventDetailsUiState.Work).masterShareText)
+        assertEquals(0, fetchCalls)
     }
 }

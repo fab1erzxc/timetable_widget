@@ -115,6 +115,7 @@ data class ScheduleUiState(
     val filter: EventFilter = EventFilter.ALL,
     val snapshot: WidgetSnapshot = WidgetSnapshot(),
     val projection: ScheduleProjection = projectSchedule(WidgetSnapshot(), WidgetMode.TODAY, EventFilter.ALL),
+    val privacyModeEnabled: Boolean = false,
     val setupBannerText: String? = null,
     val isSemesterEnded: Boolean = false,
     val semesterEndDate: String? = null,
@@ -211,6 +212,25 @@ class ScheduleViewModel(
         _uiState.update { current ->
             if (current.selectedEventDetails == null) current
             else current.copy(selectedEventDetails = null)
+        }
+    }
+
+    fun togglePrivacyMode() {
+        setPrivacyMode(!_uiState.value.privacyModeEnabled)
+    }
+
+    fun setPrivacyMode(enabled: Boolean) {
+        settings.privacyModeEnabled = enabled
+        _uiState.update { current ->
+            if (current.privacyModeEnabled == enabled) return@update current
+            val now = current.now ?: currentNow(current.snapshot)
+            current.copy(
+                privacyModeEnabled = enabled,
+                projection = project(current.snapshot, current.mode, current.filter, now, enabled),
+                selectedEventDetails = current.selectedEventDetails?.let {
+                    buildEventDetails(it.event, privacyModeEnabled = enabled)
+                }
+            )
         }
     }
 
@@ -327,14 +347,19 @@ class ScheduleViewModel(
         val now = currentNow(snapshot)
         val banner = resolveSetupBannerText()
         val semesterEnd = resolveSemesterEnd(snapshot)
+        val privacyMode = settings.privacyModeEnabled
         _uiState.update { current ->
             current.copy(
                 snapshot = snapshot,
-                projection = project(snapshot, current.mode, current.filter, now),
+                projection = project(snapshot, current.mode, current.filter, now, privacyMode),
+                privacyModeEnabled = privacyMode,
                 setupBannerText = banner,
                 isSemesterEnded = semesterEnd != null,
                 semesterEndDate = semesterEnd,
-                now = now
+                now = now,
+                selectedEventDetails = current.selectedEventDetails?.let {
+                    buildEventDetails(it.event, privacyModeEnabled = privacyMode)
+                }
             )
         }
         if (publishWidget) {
@@ -447,11 +472,13 @@ class ScheduleViewModel(
         val snapshot = scheduleRepo.snapshotForToday()
         val now = currentNow(snapshot)
         val semesterEnd = resolveSemesterEnd(snapshot)
+        val privacyMode = settings.privacyModeEnabled
         return ScheduleUiState(
             mode = mode,
             filter = filter,
             snapshot = snapshot,
-            projection = project(snapshot, mode, filter, now),
+            projection = project(snapshot, mode, filter, now, privacyMode),
+            privacyModeEnabled = privacyMode,
             setupBannerText = resolveSetupBannerText(),
             isSemesterEnded = semesterEnd != null,
             semesterEndDate = semesterEnd,
@@ -466,7 +493,8 @@ class ScheduleViewModel(
         snapshot: WidgetSnapshot,
         mode: WidgetMode,
         filter: EventFilter,
-        now: LocalDateTime
+        now: LocalDateTime,
+        privacyModeEnabled: Boolean = settings.privacyModeEnabled
     ): ScheduleProjection = projectSchedule(
         snapshot = snapshot,
         mode = mode,
@@ -475,19 +503,23 @@ class ScheduleViewModel(
         currencySymbol = scheduleRepo.currencySymbol(),
         attendanceByCourse = loadAttendanceByCourse(),
         now = now,
+        privacyModeEnabled = privacyModeEnabled,
         studySchedule = runCatching { scheduleRepo.studySchedule() }.getOrNull()
     )
 
     private fun loadAttendanceByCourse(): Map<String, CourseAttendance> =
         CourseMatcher.indexAttendance(attendanceCache.load()?.items.orEmpty())
 
-    private fun buildEventDetails(event: ScheduleEvent): EventDetailsUiState {
+    private fun buildEventDetails(
+        event: ScheduleEvent,
+        privacyModeEnabled: Boolean = settings.privacyModeEnabled
+    ): EventDetailsUiState {
         val dateLabel = EventFormat.dayLabelFull(event.start.take(10))
         val timeRange = EventFormat.timeRange(event)
         return when {
             event.isExam -> buildExamDetails(event, dateLabel, timeRange)
             event.isStudy -> buildStudyDetails(event, dateLabel, timeRange)
-            else -> buildWorkDetails(event, dateLabel, timeRange)
+            else -> buildWorkDetails(event, dateLabel, timeRange, privacyModeEnabled)
         }
     }
 
@@ -551,17 +583,21 @@ class ScheduleViewModel(
     private fun buildWorkDetails(
         event: ScheduleEvent,
         dateLabel: String,
-        timeRange: String
+        timeRange: String,
+        privacyModeEnabled: Boolean
     ): EventDetailsUiState.Work {
         val sharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent)
         val currency = scheduleRepo.currencySymbol().trim()
             .ifBlank { IncomeCalculator.DEFAULT_CURRENCY_SYMBOL }
         val clientCents = IncomeCalculator.parsePositiveCents(event.price)
-        val clientPriceText = clientCents?.let { IncomeCalculator.formatMoney(it, currency) }
+        val clientPriceText = clientCents?.let {
+            IncomeCalculator.formatMoney(it, currency, masked = privacyModeEnabled)
+        }
         val masterShareText = if (!event.isCanceled && clientCents != null) {
             IncomeCalculator.formatMoney(
                 IncomeCalculator.masterShareCents(clientCents, sharePercent),
-                currency
+                currency,
+                masked = privacyModeEnabled
             )
         } else {
             null
