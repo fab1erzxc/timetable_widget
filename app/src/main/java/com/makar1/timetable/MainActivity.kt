@@ -87,6 +87,7 @@ class MainActivity : AppCompatActivity() {
     private var currentTab: MainTab = MainTab.SCHEDULE
     private var wasScheduleRefreshing = false
     private var headerErrorOverride: String? = null
+    private var lastObservedAttendanceUpdatedAt: Long? = null
     private val appPrefs by lazy { AppPrefs(applicationContext) }
 
     private val notificationPermissionLauncher =
@@ -286,9 +287,8 @@ class MainActivity : AppCompatActivity() {
         incomeViewModel.reload()
         updateNotificationBanner()
         scheduleViewModel.reload(publishWidget = true)
-        if (scheduleViewModel.autoSyncIfStale()) {
-            gradesViewModel.refreshSilently()
-        }
+        scheduleViewModel.autoSyncIfStale()
+        gradesViewModel.autoSyncIfStale()
     }
 
     override fun onDestroy() {
@@ -392,6 +392,13 @@ class MainActivity : AppCompatActivity() {
     private fun onGradesState(state: GradesUiState) {
         if (state.isLoading) {
             headerErrorOverride = null
+        }
+        val attendanceUpdatedAt = state.attendanceSnapshot?.updatedAt?.takeIf { it > 0L }
+        val attendanceChanged = attendanceUpdatedAt != null &&
+            attendanceUpdatedAt != lastObservedAttendanceUpdatedAt
+        lastObservedAttendanceUpdatedAt = attendanceUpdatedAt
+        if (attendanceChanged) {
+            scheduleViewModel.reload()
         }
         gradesScreen.render(state)
         updateNotificationBanner(state.hasCredentials)

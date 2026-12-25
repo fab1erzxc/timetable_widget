@@ -167,6 +167,7 @@ class GradesViewModel(
     private var silentJob: Job? = null
     private var refreshToken = 0L
     private var attendanceAutoRefreshAttempted = false
+    private var lastAutoSyncAttemptMillis = 0L
 
     fun reload() {
         val hasCreds = credentialsStore.hasCredentials()
@@ -174,6 +175,7 @@ class GradesViewModel(
         if (!hasCreds) {
             refreshToken++
             attendanceAutoRefreshAttempted = false
+            lastAutoSyncAttemptMillis = 0L
             refreshJob?.cancel()
             silentJob?.cancel()
             gradesRepository.clearLocalData()
@@ -191,6 +193,7 @@ class GradesViewModel(
         if (studentChanged) {
             refreshToken++
             attendanceAutoRefreshAttempted = false
+            lastAutoSyncAttemptMillis = 0L
             refreshJob?.cancel()
             silentJob?.cancel()
             gradesRepository.clearLocalData()
@@ -292,6 +295,28 @@ class GradesViewModel(
         }
     }
 
+    fun autoSyncIfStale(): Boolean {
+        if (!credentialsStore.hasCredentials()) return false
+        val state = _uiState.value
+        if (state.isLoading || refreshJob?.isActive == true || silentJob?.isActive == true) {
+            return false
+        }
+        val now = clockMillis()
+        val latestUpdatedAt = maxOf(
+            state.snapshot?.updatedAt ?: 0L,
+            state.attendanceSnapshot?.updatedAt ?: 0L
+        )
+        if (latestUpdatedAt > 0L && now - latestUpdatedAt < AUTO_SYNC_COOLDOWN_MS) {
+            return false
+        }
+        if (lastAutoSyncAttemptMillis > 0L && now - lastAutoSyncAttemptMillis < AUTO_SYNC_COOLDOWN_MS) {
+            return false
+        }
+        lastAutoSyncAttemptMillis = now
+        refreshSilently()
+        return true
+    }
+
     fun refreshSilently() {
         if (!credentialsStore.hasCredentials() || _uiState.value.isLoading) return
         val token = refreshToken
@@ -342,6 +367,7 @@ class GradesViewModel(
         }
 
         val token = ++refreshToken
+        lastAutoSyncAttemptMillis = clockMillis()
         refreshJob?.cancel()
         silentJob?.cancel()
         _uiState.update {
@@ -647,6 +673,8 @@ class GradesViewModel(
     }
 
     companion object {
+        const val AUTO_SYNC_COOLDOWN_MS: Long = 15L * 60L * 1000L
+
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {

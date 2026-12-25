@@ -240,4 +240,41 @@ class StudyScheduleRepositoryTest {
         assertTrue(withoutHoliday.holidays.isEmpty())
         assertEquals(listOf("CS101 Math"), studyEvents(monday, repo.load()).map { it.title })
     }
+
+    @Test
+    fun `same-day duplicate course titles keep morning lesson canceled when afternoon lesson is overridden and restored`() {
+        val monday = LocalDate.of(2026, 12, 7)
+        val morning = StudyLesson(weekday = 1, start = "09:00", end = "10:30", title = "COMP101", room = "A-101", teacher = "Prof. Ada")
+        val afternoon = StudyLesson(weekday = 1, start = "14:00", end = "15:30", title = "COMP101", room = "A-101", teacher = "Prof. Ada")
+        val storage = FakeStudyStorage()
+        val repo = StudyScheduleRepository(storage)
+        repo.save(
+            StudySchedule(
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(morning, afternoon)
+            )
+        )
+
+        // Cancel 09:00 and change room of 14:00 (same start slot)
+        repo.cancelLessonOnDate(monday, morning)
+        repo.overrideLessonOnDate(monday, afternoon, newStart = "14:00", newEnd = "15:30", newRoom = "B-202")
+
+        val afterEditEvents = studyEvents(monday, repo.load())
+        assertEquals(1, afterEditEvents.size)
+        assertEquals("2026-12-07T14:00", afterEditEvents[0].start)
+        assertEquals("B-202", afterEditEvents[0].location)
+
+        // Restore 14:00 -> 14:00 returns to original room A-101, while 09:00 stays canceled
+        val editedAfternoon = afternoon.copy(room = "B-202")
+        val afterRestore = repo.clearExceptionOnDate(monday, editedAfternoon)
+        assertEquals(1, afterRestore.exceptions.size)
+        assertTrue(afterRestore.exceptions[0].canceled)
+        assertEquals("09:00", afterRestore.exceptions[0].start)
+
+        val restoredEvents = studyEvents(monday, afterRestore)
+        assertEquals(1, restoredEvents.size)
+        assertEquals("2026-12-07T14:00", restoredEvents[0].start)
+        assertEquals("A-101", restoredEvents[0].location)
+    }
 }

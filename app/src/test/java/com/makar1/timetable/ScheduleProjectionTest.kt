@@ -7,6 +7,9 @@ import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.CourseMatcher
 import com.makar1.timetable.data.DayEvents
 import com.makar1.timetable.data.ScheduleEvent
+import com.makar1.timetable.data.StudyException
+import com.makar1.timetable.data.StudyLesson
+import com.makar1.timetable.data.StudySchedule
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.widget.WidgetMode
 import org.junit.Assert.assertEquals
@@ -473,5 +476,84 @@ class ScheduleProjectionTest {
         assertEquals("••• $", masked.workCardPriceText(pricedWork))
         assertNull(masked.workCardPriceText(unpricedWork))
         assertNull(masked.workCardPriceText(study))
+    }
+
+    @Test
+    fun `same-slot room edit on afternoon lesson does not hide canceled morning lesson of same course`() {
+        val monday = "2026-12-07"
+        val morning = StudyLesson(weekday = 1, start = "09:00", end = "10:30", title = "COMP101", room = "A-101")
+        val afternoon = StudyLesson(weekday = 1, start = "14:00", end = "15:30", title = "COMP101", room = "A-101")
+        val schedule = StudySchedule(
+            semesterStart = "2026-09-14",
+            semesterEnd = "2027-02-07",
+            lessons = listOf(morning, afternoon),
+            exceptions = listOf(
+                StudyException(date = monday, start = "09:00", end = "10:30", title = "COMP101", room = "A-101", canceled = true),
+                StudyException(date = monday, start = "14:00", end = "15:30", title = "COMP101", room = "A-101", canceled = true),
+                StudyException(date = monday, start = "14:00", end = "15:30", title = "COMP101", room = "B-202", canceled = false)
+            )
+        )
+        val snapshot = WidgetSnapshot(
+            date = monday,
+            events = listOf(
+                ScheduleEvent(
+                    id = "s-afternoon",
+                    kind = ScheduleEvent.KIND_STUDY,
+                    title = "COMP101",
+                    start = "${monday}T14:00",
+                    end = "${monday}T15:30",
+                    location = "B-202"
+                )
+            )
+        )
+
+        val projection = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            studySchedule = schedule
+        )
+
+        val canceled = projection.sections[0].canceledStudyLessons
+        assertEquals(1, canceled.size)
+        assertEquals("09:00", canceled[0].start)
+        assertEquals("COMP101", canceled[0].title)
+    }
+
+    @Test
+    fun `time-moved lesson still hides its companion canceled exception in canceledStudyLessons`() {
+        val monday = "2026-12-07"
+        val morning = StudyLesson(weekday = 1, start = "09:00", end = "10:30", title = "COMP101", room = "A-101")
+        val schedule = StudySchedule(
+            semesterStart = "2026-09-14",
+            semesterEnd = "2027-02-07",
+            lessons = listOf(morning),
+            exceptions = listOf(
+                StudyException(date = monday, start = "09:00", end = "10:30", title = "COMP101", room = "A-101", canceled = true),
+                StudyException(date = monday, start = "11:00", end = "12:30", title = "COMP101", room = "B-202", canceled = false)
+            )
+        )
+        val snapshot = WidgetSnapshot(
+            date = monday,
+            events = listOf(
+                ScheduleEvent(
+                    id = "s-moved",
+                    kind = ScheduleEvent.KIND_STUDY,
+                    title = "COMP101",
+                    start = "${monday}T11:00",
+                    end = "${monday}T12:30",
+                    location = "B-202"
+                )
+            )
+        )
+
+        val projection = projectSchedule(
+            snapshot = snapshot,
+            mode = WidgetMode.TODAY,
+            filter = EventFilter.ALL,
+            studySchedule = schedule
+        )
+
+        assertTrue(projection.sections[0].canceledStudyLessons.isEmpty())
     }
 }

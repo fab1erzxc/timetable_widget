@@ -9,6 +9,7 @@ import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.StudyException
 import com.makar1.timetable.data.StudySchedule
+import com.makar1.timetable.data.StudyScheduleMutations
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.util.TimeUtils
@@ -236,20 +237,36 @@ private fun purelyCanceledExceptionsForDate(
 ): List<StudyException> {
     val dayExceptions = schedule.exceptions.filter { it.date == dateKey }
     if (dayExceptions.isEmpty()) return emptyList()
+    val date = TimeUtils.parseDate(dateKey)
+    val regularStarts = if (date != null) {
+        StudyScheduleMutations.regularLessonStartsOnDate(schedule, date)
+    } else {
+        emptySet()
+    }
     val activeStarts = dayExceptions
         .filter { !it.canceled && it.start.isNotBlank() }
         .map { TimeUtils.normalizeHhmm(it.start) ?: it.start.trim().take(5) }
         .toSet()
-    val activeTitles = dayExceptions
-        .filter { !it.canceled && it.title.isNotBlank() }
-        .map { it.title.trim().lowercase() }
-        .toSet()
+    val movedActiveCountsByTitle = mutableMapOf<String, Int>()
+    for (ex in dayExceptions) {
+        if (ex.canceled) continue
+        val start = TimeUtils.normalizeHhmm(ex.start) ?: ex.start.trim().take(5)
+        if (start.isNotBlank() && start in regularStarts) continue
+        val titleKey = ex.title.trim().lowercase()
+        if (titleKey.isNotBlank()) {
+            movedActiveCountsByTitle[titleKey] = (movedActiveCountsByTitle[titleKey] ?: 0) + 1
+        }
+    }
     return dayExceptions.filter { ex ->
         if (!ex.canceled) return@filter false
         val start = TimeUtils.normalizeHhmm(ex.start) ?: ex.start.trim().take(5)
         if (start.isNotBlank() && start in activeStarts) return@filter false
         val titleKey = ex.title.trim().lowercase()
-        if (titleKey.isNotBlank() && titleKey in activeTitles) return@filter false
+        val remainingMoved = if (titleKey.isNotBlank()) movedActiveCountsByTitle[titleKey] ?: 0 else 0
+        if (remainingMoved > 0) {
+            movedActiveCountsByTitle[titleKey] = remainingMoved - 1
+            return@filter false
+        }
         true
     }
 }

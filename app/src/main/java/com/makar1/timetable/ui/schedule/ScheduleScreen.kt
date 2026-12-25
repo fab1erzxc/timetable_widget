@@ -219,7 +219,7 @@ class ScheduleScreen(
     }
 
     private fun maybeAutoScroll(isEmpty: Boolean, targetView: View?, targetIndex: Int) {
-        if (hasAutoScrolled || isEmpty) return
+        if (hasAutoScrolled || isEmpty || binding.root.visibility != View.VISIBLE) return
         hasAutoScrolled = true
         val host = scrollHost ?: return
         if (targetView == null || targetIndex <= 0) return

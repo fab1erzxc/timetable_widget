@@ -164,39 +164,62 @@ internal object StudyScheduleMutations {
         val hasActiveAtStart = schedule.exceptions.any {
             it.date == dateKey && !it.canceled && normalizeHhmm(it.start) == start
         }
+        val isMovedActiveOverride = hasActiveAtStart && !hasRegularLessonAt(schedule, date, start)
+        val activeStartsOnDate = schedule.exceptions
+            .asSequence()
+            .filter { it.date == dateKey && !it.canceled && it.start.isNotBlank() }
+            .map { normalizeHhmm(it.start) }
+            .toSet()
 
+        var removedCompanionCancel = false
         val remaining = schedule.exceptions.filterNot { ex ->
             if (ex.date != dateKey) return@filterNot false
-            val sameStart = normalizeHhmm(ex.start) == start
-            val matchingCanceledOriginal = hasActiveAtStart &&
+            val exStart = normalizeHhmm(ex.start)
+            if (exStart == start) return@filterNot true
+            if (isMovedActiveOverride &&
+                !removedCompanionCancel &&
                 ex.canceled &&
+                exStart !in activeStartsOnDate &&
                 normalizedTitle.isNotBlank() &&
                 ex.title.trim().lowercase() == normalizedTitle
-            sameStart || matchingCanceledOriginal
+            ) {
+                removedCompanionCancel = true
+                return@filterNot true
+            }
+            false
         }
         return schedule.copy(exceptions = remaining)
+    }
+
+    internal fun regularLessonStartsOnDate(
+        schedule: StudySchedule,
+        date: LocalDate
+    ): Set<String> {
+        val anchor = TimeUtils.parseDate(schedule.anchor())
+            ?: TimeUtils.parseDate(schedule.semesterStart)
+            ?: date
+        val week = TimeUtils.weekNumber(anchor, date)
+        val parity = if (week % 2 == 1) "odd" else "even"
+        return schedule.lessons
+            .asSequence()
+            .filter { lesson ->
+                lesson.weekday == date.dayOfWeek.value &&
+                    if (lesson.weeks.isNotEmpty()) {
+                        lesson.weeks.contains(week)
+                    } else {
+                        lesson.parity.equals("all", true) || lesson.parity.equals(parity, true)
+                    }
+            }
+            .map { normalizeHhmm(it.start) }
+            .filter { it.isNotBlank() }
+            .toSet()
     }
 
     private fun hasRegularLessonAt(
         schedule: StudySchedule,
         date: LocalDate,
         normalizedStart: String
-    ): Boolean {
-        val anchor = TimeUtils.parseDate(schedule.anchor())
-            ?: TimeUtils.parseDate(schedule.semesterStart)
-            ?: date
-        val week = TimeUtils.weekNumber(anchor, date)
-        val parity = if (week % 2 == 1) "odd" else "even"
-        return schedule.lessons.any { lesson ->
-            lesson.weekday == date.dayOfWeek.value &&
-                normalizeHhmm(lesson.start) == normalizedStart &&
-                if (lesson.weeks.isNotEmpty()) {
-                    lesson.weeks.contains(week)
-                } else {
-                    lesson.parity.equals("all", true) || lesson.parity.equals(parity, true)
-                }
-        }
-    }
+    ): Boolean = normalizedStart in regularLessonStartsOnDate(schedule, date)
 
     private fun normalizeHhmm(raw: String): String =
         TimeUtils.normalizeHhmm(raw) ?: raw.trim().take(5)
