@@ -5,8 +5,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
+import com.makar1.timetable.AttendanceRiskBadge
 import com.makar1.timetable.EventFilter
 import com.makar1.timetable.R
+import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.databinding.ItemScheduleDayBinding
 import com.makar1.timetable.databinding.ItemScheduleEventBinding
@@ -97,7 +99,7 @@ class ScheduleScreen(
 
             section.events.forEach { event ->
                 val cardBinding = ItemScheduleEventBinding.inflate(inflater, container, false)
-                bindEventCard(cardBinding, event, now)
+                bindEventCard(cardBinding, event, section.attendanceBadgeFor(event), now)
                 container.addView(cardBinding.root)
             }
         }
@@ -110,6 +112,7 @@ class ScheduleScreen(
     private fun bindEventCard(
         card: ItemScheduleEventBinding,
         event: ScheduleEvent,
+        attendanceBadge: AttendanceRiskBadge?,
         now: LocalDateTime
     ) {
         val context = card.root.context
@@ -160,16 +163,18 @@ class ScheduleScreen(
             }
         }
 
-        bindRightBox(card, event, accentColor, softColor)
+        bindRightBox(card, event, attendanceBadge, accentColor, softColor)
         card.root.alpha = if (past || canceled) 0.72f else 1f
     }
 
     private fun bindRightBox(
         card: ItemScheduleEventBinding,
         event: ScheduleEvent,
+        attendanceBadge: AttendanceRiskBadge?,
         accentColor: Int,
         softColor: Int
     ) {
+        val context = card.root.context
         val primaryText = if (event.isStudy) {
             event.location?.takeIf { it.isNotBlank() }
         } else {
@@ -181,7 +186,7 @@ class ScheduleScreen(
             null
         }
 
-        if (primaryText == null && secondaryText == null) {
+        if (primaryText == null && secondaryText == null && attendanceBadge == null) {
             card.eventRightBox.visibility = View.GONE
             return
         }
@@ -200,6 +205,20 @@ class ScheduleScreen(
             card.eventRightSecondary.text = secondaryText
         } else {
             card.eventRightSecondary.visibility = View.GONE
+        }
+        if (attendanceBadge != null) {
+            val (fgRes, bgRes) = when (attendanceBadge.risk) {
+                AttendanceRisk.ALERT -> R.color.error to R.color.error_soft
+                AttendanceRisk.WARNING -> R.color.work to R.color.work_soft
+                AttendanceRisk.NORMAL -> R.color.sync to R.color.sync_soft
+            }
+            card.eventAttendanceBadge.visibility = View.VISIBLE
+            card.eventAttendanceBadge.text = attendanceBadge.label
+            card.eventAttendanceBadge.setTextColor(ContextCompat.getColor(context, fgRes))
+            card.eventAttendanceBadge.backgroundTintList =
+                ColorStateList.valueOf(ContextCompat.getColor(context, bgRes))
+        } else {
+            card.eventAttendanceBadge.visibility = View.GONE
         }
     }
 

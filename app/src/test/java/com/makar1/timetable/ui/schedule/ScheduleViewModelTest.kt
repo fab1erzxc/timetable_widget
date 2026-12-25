@@ -1,7 +1,13 @@
 package com.makar1.timetable.ui.schedule
 
+import com.makar1.timetable.AttendanceRiskBadge
 import com.makar1.timetable.EventFilter
+import com.makar1.timetable.data.AttendanceRisk
+import com.makar1.timetable.data.AttendanceStatus
+import com.makar1.timetable.data.CourseAttendance
+import com.makar1.timetable.data.FinalAttendanceSnapshot
 import com.makar1.timetable.data.FinalSyncResult
+import com.makar1.timetable.data.InMemoryAttendanceCacheStore
 import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
@@ -542,5 +548,74 @@ class ScheduleViewModelTest {
         prefs.masterSharePercent = 55
         vm.reload()
         assertEquals("1 запись · +55 $", vm.uiState.value.projection.sections[0].countText)
+    }
+
+    @Test
+    fun `projection attaches attendance risk badges from AttendanceCacheStore and updates on reload`() {
+        val today = LocalDate.of(2026, 12, 9) // Wednesday (weekday = 3)
+        val study = FakeStudySource(
+            StudySchedule(
+                timezone = "Europe/Bucharest",
+                semesterStart = "2026-09-14",
+                semesterEnd = "2027-02-07",
+                lessons = listOf(
+                    StudyLesson(weekday = 3, start = "09:00", end = "10:30", title = "COMP101 Intro"),
+                    StudyLesson(weekday = 3, start = "11:00", end = "12:30", title = "PHYS101 Physics")
+                )
+            )
+        )
+        val attendanceCache = InMemoryAttendanceCacheStore(
+            FinalAttendanceSnapshot(
+                items = listOf(
+                    CourseAttendance("COMP101", "Intro", 24, AttendanceStatus.PRESENT),
+                    CourseAttendance("PHYS101", "Physics", 10, AttendanceStatus.PRESENT)
+                ),
+                updatedAt = 1000L
+            )
+        )
+        val repo = ScheduleRepository(study, FakeWorkSource(), InMemorySnapshotStore()) { today }
+        val vm = ScheduleViewModel(
+            scheduleRepo = repo,
+            settings = FakePreferences(),
+            attendanceCache = attendanceCache,
+            coroutineScope = testScope(),
+            ioDispatcher = Dispatchers.Unconfined
+        )
+
+        val todaySection = vm.uiState.value.projection.sections[0]
+        val compEvent = todaySection.events[0]
+        val physEvent = todaySection.events[1]
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.WARNING, "24%"),
+            todaySection.attendanceBadgeFor(compEvent)
+        )
+        assertNull(todaySection.attendanceBadgeFor(physEvent))
+
+        attendanceCache.save(
+            FinalAttendanceSnapshot(
+                items = listOf(
+                    CourseAttendance("COMP101", "Intro", 37, AttendanceStatus.ABSENT),
+                    CourseAttendance("PHYS101", "Physics", 21, AttendanceStatus.PRESENT)
+                ),
+                updatedAt = 2000L
+            )
+        )
+        vm.reload()
+
+        val updatedSection = vm.uiState.value.projection.sections[0]
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.ALERT, "37% · Absent"),
+            updatedSection.attendanceBadgeFor(updatedSection.events[0])
+        )
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.WARNING, "21%"),
+            updatedSection.attendanceBadgeFor(updatedSection.events[1])
+        )
+
+        vm.selectMode(WidgetMode.WEEK)
+        assertEquals(
+            AttendanceRiskBadge(AttendanceRisk.ALERT, "37% · Absent"),
+            vm.uiState.value.projection.sections[0].attendanceBadgeFor(updatedSection.events[0])
+        )
     }
 }
