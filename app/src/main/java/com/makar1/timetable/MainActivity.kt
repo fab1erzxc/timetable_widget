@@ -29,6 +29,7 @@ import com.makar1.timetable.ui.grades.GradesViewModel
 import com.makar1.timetable.ui.income.IncomeScreen
 import com.makar1.timetable.ui.income.IncomeUiState
 import com.makar1.timetable.ui.income.IncomeViewModel
+import com.makar1.timetable.ui.schedule.EventDetailsCallbacks
 import com.makar1.timetable.ui.schedule.ScheduleScreen
 import com.makar1.timetable.ui.schedule.ScheduleUiEvent
 import com.makar1.timetable.ui.schedule.ScheduleUiState
@@ -130,7 +131,19 @@ class MainActivity : AppCompatActivity() {
             binding = binding.schedulePage,
             onModeSelected = scheduleViewModel::selectMode,
             onFilterSelected = scheduleViewModel::selectFilter,
-            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings }
+            onOpenSettings = { binding.bottomNav.selectedItemId = R.id.navSettings },
+            onEventClicked = scheduleViewModel::openEventDetails,
+            detailsCallbacks = EventDetailsCallbacks(
+                onDismissed = scheduleViewModel::closeEventDetails,
+                onOpenCourseCalculator = { course ->
+                    scheduleViewModel.closeEventDetails()
+                    gradesViewModel.openCourseCalculator(course)
+                },
+                onEditManualExam = { exam ->
+                    scheduleViewModel.closeEventDetails()
+                    settingsScreen.openEditExamDialog(exam)
+                }
+            )
         )
         gradesScreen = GradesScreen(
             binding = binding.gradesPage,
@@ -254,6 +267,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::scheduleScreen.isInitialized) {
+            scheduleScreen.dismissDialogs()
+        }
         if (::gradesScreen.isInitialized) {
             gradesScreen.dismissDialogs()
         }

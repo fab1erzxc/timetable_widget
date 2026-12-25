@@ -8,15 +8,27 @@ import com.makar1.timetable.EventFilter
 import com.makar1.timetable.ScheduleProjection
 import com.makar1.timetable.data.AppPrefs
 import com.makar1.timetable.data.AttendanceCacheStore
+import com.makar1.timetable.data.AttendanceRisk
 import com.makar1.timetable.data.CourseAttendance
+import com.makar1.timetable.data.CourseGrades
 import com.makar1.timetable.data.CourseMatcher
+import com.makar1.timetable.data.EmptyExamSource
+import com.makar1.timetable.data.ExamEntry
+import com.makar1.timetable.data.ExamRepository
+import com.makar1.timetable.data.ExamSource
+import com.makar1.timetable.data.GradesCacheStore
 import com.makar1.timetable.data.InMemoryAttendanceCacheStore
+import com.makar1.timetable.data.InMemoryGradesCacheStore
+import com.makar1.timetable.data.IncomeCalculator
 import com.makar1.timetable.data.PrefsAttendanceCacheStore
+import com.makar1.timetable.data.PrefsGradesCacheStore
+import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.SchedulePreferences
 import com.makar1.timetable.data.ScheduleRepository
 import com.makar1.timetable.data.StudyScheduleRepository
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.projectSchedule
+import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.widget.WidgetMode
 import com.makar1.timetable.widget.WidgetUpdater
 import com.makar1.timetable.work.BackgroundSyncCoordinator
@@ -43,13 +55,60 @@ sealed interface ScheduleUiEvent {
     data class RefreshError(val message: String) : ScheduleUiEvent
 }
 
+sealed interface EventDetailsUiState {
+    val event: ScheduleEvent
+    val dateLabel: String
+    val timeRange: String
+
+    data class Work(
+        override val event: ScheduleEvent,
+        override val dateLabel: String,
+        override val timeRange: String,
+        val services: String,
+        val clientName: String?,
+        val clientPhone: String?,
+        val statusText: String?,
+        val isCanceled: Boolean,
+        val clientPriceText: String?,
+        val masterShareText: String?,
+        val masterSharePercent: Int,
+        val fullComment: String?,
+        val employeeName: String?
+    ) : EventDetailsUiState
+
+    data class Study(
+        override val event: ScheduleEvent,
+        override val dateLabel: String,
+        override val timeRange: String,
+        val courseCode: String?,
+        val courseTitle: String,
+        val teacher: String?,
+        val room: String?,
+        val attendance: CourseAttendance?,
+        val attendanceSummaryText: String?,
+        val attendanceRisk: AttendanceRisk?,
+        val matchedGradeCourse: CourseGrades?
+    ) : EventDetailsUiState
+
+    data class Exam(
+        override val event: ScheduleEvent,
+        override val dateLabel: String,
+        override val timeRange: String,
+        val courseCode: String?,
+        val courseTitle: String,
+        val room: String?,
+        val editableExam: ExamEntry?
+    ) : EventDetailsUiState
+}
+
 data class ScheduleUiState(
     val mode: WidgetMode = WidgetMode.TODAY,
     val filter: EventFilter = EventFilter.ALL,
     val snapshot: WidgetSnapshot = WidgetSnapshot(),
     val projection: ScheduleProjection = projectSchedule(WidgetSnapshot(), WidgetMode.TODAY, EventFilter.ALL),
     val setupBannerText: String? = null,
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val selectedEventDetails: EventDetailsUiState? = null
 )
 
 /**
@@ -59,6 +118,8 @@ class ScheduleViewModel(
     private val scheduleRepo: ScheduleRepository,
     private val settings: SchedulePreferences,
     private val attendanceCache: AttendanceCacheStore = InMemoryAttendanceCacheStore(),
+    private val gradesCache: GradesCacheStore = InMemoryGradesCacheStore(),
+    private val examSource: ExamSource = EmptyExamSource,
     private val widgetPublisher: WidgetPublisher = WidgetPublisher {},
     private val onSnapshotRefreshed: suspend (WidgetSnapshot) -> Unit = {},
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
@@ -97,6 +158,18 @@ class ScheduleViewModel(
                 filter = filter,
                 projection = project(current.snapshot, current.mode, filter)
             )
+        }
+    }
+
+    fun openEventDetails(event: ScheduleEvent) {
+        val details = buildEventDetails(event)
+        _uiState.update { it.copy(selectedEventDetails = details) }
+    }
+
+    fun closeEventDetails() {
+        _uiState.update { current ->
+            if (current.selectedEventDetails == null) current
+            else current.copy(selectedEventDetails = null)
         }
     }
 
@@ -233,6 +306,110 @@ class ScheduleViewModel(
     private fun loadAttendanceByCourse(): Map<String, CourseAttendance> =
         CourseMatcher.indexAttendance(attendanceCache.load()?.items.orEmpty())
 
+    private fun buildEventDetails(event: ScheduleEvent): EventDetailsUiState {
+        val dateLabel = EventFormat.dayLabelFull(event.start.take(10))
+        val timeRange = EventFormat.timeRange(event)
+        return when {
+            event.isExam -> buildExamDetails(event, dateLabel, timeRange)
+            event.isStudy -> buildStudyDetails(event, dateLabel, timeRange)
+            else -> buildWorkDetails(event, dateLabel, timeRange)
+        }
+    }
+
+    private fun buildExamDetails(
+        event: ScheduleEvent,
+        dateLabel: String,
+        timeRange: String
+    ): EventDetailsUiState.Exam {
+        val matchedEntry = examSource.load().firstOrNull { it.id == event.id }
+        val editableExam = matchedEntry?.takeIf {
+            it.source.isBlank() || it.source.equals(ExamEntry.SOURCE_MANUAL, ignoreCase = true)
+        }
+        val courseCode = matchedEntry?.courseCode?.trim()?.takeIf { it.isNotBlank() }
+            ?: CourseMatcher.extractNormalizedCode(event.title)
+        return EventDetailsUiState.Exam(
+            event = event,
+            dateLabel = dateLabel,
+            timeRange = timeRange,
+            courseCode = courseCode,
+            courseTitle = EventFormat.displayTitle(event),
+            room = event.location?.trim()?.takeIf { it.isNotBlank() },
+            editableExam = editableExam
+        )
+    }
+
+    private fun buildStudyDetails(
+        event: ScheduleEvent,
+        dateLabel: String,
+        timeRange: String
+    ): EventDetailsUiState.Study {
+        val attendance = CourseMatcher.matchAttendance(event, attendanceCache.load()?.items.orEmpty())
+        val matchedGradeCourse = CourseMatcher.matchGradeCourse(event, gradesCache.load()?.courses.orEmpty())
+        val courseCode = CourseMatcher.extractNormalizedCode(event.title)
+        val rawTitle = EventFormat.displayTitle(event)
+        val courseTitle = if (courseCode != null && rawTitle.equals(courseCode, ignoreCase = true)) {
+            matchedGradeCourse?.title?.trim()?.takeIf { it.isNotBlank() }
+                ?: attendance?.courseTitle?.trim()?.takeIf { it.isNotBlank() }
+                ?: rawTitle
+        } else {
+            rawTitle
+        }
+        return EventDetailsUiState.Study(
+            event = event,
+            dateLabel = dateLabel,
+            timeRange = timeRange,
+            courseCode = courseCode,
+            courseTitle = courseTitle,
+            teacher = event.subtitle?.trim()?.takeIf { it.isNotBlank() },
+            room = event.location?.trim()?.takeIf { it.isNotBlank() },
+            attendance = attendance,
+            attendanceSummaryText = attendance?.formatSummary(),
+            attendanceRisk = attendance?.riskLevel(),
+            matchedGradeCourse = matchedGradeCourse
+        )
+    }
+
+    private fun buildWorkDetails(
+        event: ScheduleEvent,
+        dateLabel: String,
+        timeRange: String
+    ): EventDetailsUiState.Work {
+        val sharePercent = IncomeCalculator.clampSharePercent(settings.masterSharePercent)
+        val currency = scheduleRepo.currencySymbol().trim()
+            .ifBlank { IncomeCalculator.DEFAULT_CURRENCY_SYMBOL }
+        val clientCents = IncomeCalculator.parsePositiveCents(event.price)
+        val clientPriceText = clientCents?.let { IncomeCalculator.formatMoney(it, currency) }
+        val masterShareText = if (!event.isCanceled && clientCents != null) {
+            IncomeCalculator.formatMoney(
+                IncomeCalculator.masterShareCents(clientCents, sharePercent),
+                currency
+            )
+        } else {
+            null
+        }
+        val employeeName = event.location?.trim()?.takeIf { it.isNotBlank() }
+        val fullComment = event.fullComment?.trim()?.takeIf { it.isNotBlank() }
+            ?: event.subtitle?.trim()?.takeIf { it.isNotBlank() && it != employeeName }
+        val statusText = event.statusText?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (event.isCanceled) "Отменена" else null
+
+        return EventDetailsUiState.Work(
+            event = event,
+            dateLabel = dateLabel,
+            timeRange = timeRange,
+            services = event.title.trim().ifBlank { "Запись" },
+            clientName = event.client?.trim()?.takeIf { it.isNotBlank() },
+            clientPhone = event.clientPhone?.trim()?.takeIf { it.isNotBlank() },
+            statusText = statusText,
+            isCanceled = event.isCanceled,
+            clientPriceText = clientPriceText,
+            masterShareText = masterShareText,
+            masterSharePercent = sharePercent,
+            fullComment = fullComment,
+            employeeName = employeeName
+        )
+    }
+
     private fun resolveSetupBannerText(): String? {
         val missingSonline = !scheduleRepo.isLoggedIn()
         val missingFinal = settings.finalLastSync == 0L
@@ -275,6 +452,8 @@ class ScheduleViewModel(
                     scheduleRepo = ScheduleRepository(app),
                     settings = prefs,
                     attendanceCache = PrefsAttendanceCacheStore(prefs),
+                    gradesCache = PrefsGradesCacheStore(prefs),
+                    examSource = ExamRepository(app),
                     widgetPublisher = WidgetPublisher { WidgetUpdater.publish(app) },
                     onSnapshotRefreshed = { snapshot ->
                         coordinator.onManualSnapshotRefreshed(snapshot)
