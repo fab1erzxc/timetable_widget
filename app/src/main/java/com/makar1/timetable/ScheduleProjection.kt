@@ -10,7 +10,10 @@ import com.makar1.timetable.data.ScheduleEvent
 import com.makar1.timetable.data.WidgetSnapshot
 import com.makar1.timetable.util.EventFormat
 import com.makar1.timetable.widget.WidgetMode
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlin.math.roundToInt
 
 enum class EventFilter { ALL, STUDY, WORK }
 
@@ -36,7 +39,8 @@ data class ScheduleDaySection(
     val title: String,
     val countText: String,
     val events: List<ScheduleEvent>,
-    val attendanceBadges: Map<String, AttendanceRiskBadge> = emptyMap()
+    val attendanceBadges: Map<String, AttendanceRiskBadge> = emptyMap(),
+    val date: String = ""
 ) {
     fun attendanceBadgeFor(event: ScheduleEvent): AttendanceRiskBadge? = attendanceBadges[event.id]
 }
@@ -45,8 +49,27 @@ data class ScheduleProjection(
     val sections: List<ScheduleDaySection>,
     val isEmpty: Boolean,
     val emptyTitle: String,
-    val emptySubtitle: String
+    val emptySubtitle: String,
+    val activeProgressByEventId: Map<String, Int> = emptyMap(),
+    val autoScrollTargetEventId: String? = null
 )
+
+/**
+ * Returns the completion percentage (`0..100`) for a currently ongoing, non-canceled [event]
+ * at [now], or `null` when [event] is canceled, not yet started, already finished, or invalid.
+ */
+fun eventProgressPercent(event: ScheduleEvent, now: LocalDateTime): Int? {
+    if (EventFormat.isCanceled(event)) return null
+    val start = EventFormat.parse(event.start) ?: return null
+    val end = EventFormat.parse(event.end) ?: return null
+    if (now.isBefore(start) || !now.isBefore(end)) return null
+    val totalSeconds = Duration.between(start, end).seconds
+    if (totalSeconds <= 0L) return null
+    val elapsedSeconds = Duration.between(start, now).seconds.coerceAtLeast(0L)
+    return ((elapsedSeconds.toDouble() / totalSeconds.toDouble()) * 100.0)
+        .roundToInt()
+        .coerceIn(0, 100)
+}
 
 /** Projects [snapshot] into day sections for the app's Schedule tab according to [mode] and [filter]. */
 fun projectSchedule(
@@ -55,7 +78,8 @@ fun projectSchedule(
     filter: EventFilter,
     masterSharePercent: Int = IncomeCalculator.DEFAULT_SHARE_PERCENT,
     currencySymbol: String = IncomeCalculator.DEFAULT_CURRENCY_SYMBOL,
-    attendanceByCourse: Map<String, CourseAttendance> = emptyMap()
+    attendanceByCourse: Map<String, CourseAttendance> = emptyMap(),
+    now: LocalDateTime? = null
 ): ScheduleProjection {
     val days: List<DayEvents> = when (mode) {
         WidgetMode.TODAY -> {
@@ -106,16 +130,59 @@ fun projectSchedule(
             title = formatDaySectionTitle(day.date, snapshot.date, mode, index),
             countText = countText,
             events = filtered,
-            attendanceBadges = badges
+            attendanceBadges = badges,
+            date = day.date
         )
+    }
+
+    val activeProgressByEventId = if (now == null) {
+        emptyMap()
+    } else {
+        buildMap {
+            for (section in sections) {
+                for (event in section.events) {
+                    val percent = eventProgressPercent(event, now)
+                    if (percent != null) {
+                        put(event.id, percent)
+                    }
+                }
+            }
+        }
+    }
+
+    val autoScrollTargetEventId = if (now == null) {
+        null
+    } else {
+        findAutoScrollTargetEventId(sections, snapshot.date, now)
     }
 
     return ScheduleProjection(
         sections = sections,
         isEmpty = sections.all { it.events.isEmpty() },
         emptyTitle = "Событий не найдено",
-        emptySubtitle = "В выбранном периоде и фильтре пусто."
+        emptySubtitle = "В выбранном периоде и фильтре пусто.",
+        activeProgressByEventId = activeProgressByEventId,
+        autoScrollTargetEventId = autoScrollTargetEventId
     )
+}
+
+private fun findAutoScrollTargetEventId(
+    sections: List<ScheduleDaySection>,
+    todayDate: String,
+    now: LocalDateTime
+): String? {
+    val todaySection = sections.firstOrNull { section ->
+        todayDate.isNotBlank() && section.date == todayDate
+    } ?: return null
+
+    val ongoing = todaySection.events.firstOrNull { event ->
+        !EventFormat.isCanceled(event) && EventFormat.isOngoing(event, now)
+    }
+    if (ongoing != null) return ongoing.id
+
+    return todaySection.events.firstOrNull { event ->
+        EventFormat.isActiveUpcoming(event, now)
+    }?.id
 }
 
 private fun formatDaySectionTitle(
