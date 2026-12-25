@@ -132,6 +132,7 @@ internal object WidgetUpdater {
         return Seeded(payload.snapshot, payload.mode, payload.showClients, payload.eveningSettings)
     }
 
+    @android.annotation.SuppressLint("RestrictedApi")
     private fun widgetIds(context: Context): List<GlanceId> {
         val manager = android.appwidget.AppWidgetManager.getInstance(context)
         val provider = android.content.ComponentName(context, TimetableWidgetReceiver::class.java)
